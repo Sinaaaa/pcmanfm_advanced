@@ -1084,13 +1084,71 @@ static void statusbar_apply_height(FmMainWin *win)
  * own and are not touched. The bar gets 2px above and below the text. */
 static GtkCssProvider *menubar_provider = NULL;
 
+/* ---- compact menus: the menus of the menu bar and the right click menu of the file view ----
+ * How compact they are, whatever the theme asks for, in pixels: the space above and below the
+ * text of an entry, and at its sides, and the gap in front of an accelerator ("Ctrl+N"). The arrow
+ * that GTK draws for a submenu is hidden (themes make it big, and it takes its own room); a ">"
+ * after the text of the entry takes its place, see menu_mark_submenu_label(). */
+#define MENU_PAD_TOP     1
+#define MENU_PAD_BOTTOM  2
+#define MENU_PAD_SIDE    4
+#define MENU_ACCEL_GAP   16
+
+/* the CSS for the menus (and submenus) that carry the class @cls: min sizes 0 and no fixed sizes,
+ * so that the entries follow the size of the font, up and down. The label of an entry is an
+ * "accellabel" node, which "label" does not match. Without the font: see the callers. */
+static char *compact_menu_css(const char *cls)
+{
+    return g_strdup_printf(
+        ".%s {padding: 2px 0; margin: 0;}"
+        ".%s menuitem {min-height: 0; min-width: 0; margin: 0; padding: %dpx %dpx %dpx %dpx;}"
+        ".%s menuitem label, .%s menuitem accellabel {min-height: 0; min-width: 0; margin: 0; padding: 0;}"
+        ".%s menuitem accelerator {min-height: 0; min-width: 0; margin: 0 0 0 %dpx; padding: 0;}"
+        ".%s menuitem arrow {min-height: 0; min-width: 0; margin: 0; padding: 0; opacity: 0;}"
+        ".%s separator {margin: 2px 0; min-height: 1px;}",
+        cls,
+        cls, MENU_PAD_TOP, MENU_PAD_SIDE, MENU_PAD_BOTTOM, MENU_PAD_SIDE,
+        cls, cls,
+        cls, MENU_ACCEL_GAP,
+        cls,
+        cls);
+}
+
+/* "Create New..." -> "Create New >": a ">" after the text of an entry that opens a submenu */
+static void menu_mark_submenu_label(GtkWidget *item)
+{
+    GtkWidget *label = gtk_bin_get_child(GTK_BIN(item));
+    const char *text;
+    char *marked;
+
+    if (!GTK_IS_LABEL(label))
+        return;
+    text = gtk_label_get_label(GTK_LABEL(label));
+    if (!text || g_str_has_suffix(text, " >"))
+        return;
+    marked = g_strdup(text);
+    if (g_str_has_suffix(marked, "...")) /* it only meant "more", the arrow does that now */
+        marked[strlen(marked) - 3] = '\0';
+    else if (g_str_has_suffix(marked, "\xe2\x80\xa6")) /* the one character version */
+        marked[strlen(marked) - 3] = '\0';
+    g_strchomp(marked);
+    {
+        char *with_mark = g_strconcat(marked, " >", NULL);
+
+        gtk_label_set_label(GTK_LABEL(label), with_mark);
+        g_free(with_mark);
+    }
+    g_free(marked);
+}
+
 static void menubar_style_reload(void)
 {
-    char *font, *css;
+    char *font, *css, *compact;
 
     if (!menubar_provider)
         return;
     font = font_to_css(fm_menubar_font, 0, TRUE); /* no font set: the theme's */
+    compact = compact_menu_css("fm-menubar-menu");
     css = g_strdup_printf("menubar {"
                           "  padding-top: 0px;"
                           "  padding-bottom: 0px;"
@@ -1119,9 +1177,11 @@ static void menubar_style_reload(void)
                           ".fm-menubar-menu menuitem,"
                           ".fm-menubar-menu menuitem label {"
                           "%s"
-                          "}", font, font, font);
+                          "}"
+                          "%s", font, font, font, compact);
     gtk_css_provider_load_from_data(menubar_provider, css, -1, NULL);
     g_free(css);
+    g_free(compact);
     g_free(font);
 }
 
@@ -1135,7 +1195,10 @@ static void menubar_tag_menu(GtkWidget *menu)
     if (!GTK_IS_MENU_SHELL(menu))
         return;
     if (GTK_IS_MENU(menu))
+    {
         gtk_style_context_add_class(gtk_widget_get_style_context(menu), "fm-menubar-menu");
+        gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE); /* no room for check marks that are not there */
+    }
     children = gtk_container_get_children(GTK_CONTAINER(menu));
     for (l = children; l; l = l->next)
         if (GTK_IS_MENU_ITEM(l->data))
@@ -1143,7 +1206,11 @@ static void menubar_tag_menu(GtkWidget *menu)
             GtkWidget *sub = gtk_menu_item_get_submenu(GTK_MENU_ITEM(l->data));
 
             if (sub)
+            {
+                if (GTK_IS_MENU(menu)) /* the titles of the menu bar itself keep their text */
+                    menu_mark_submenu_label(GTK_WIDGET(l->data));
                 menubar_tag_menu(sub);
+            }
         }
     g_list_free(children);
 }
@@ -1179,7 +1246,7 @@ static void menubar_style_init(GtkWidget *win)
         gtk_style_context_add_provider_for_screen(
             screen,
             GTK_STYLE_PROVIDER(menubar_provider),
-            GTK_STYLE_PROVIDER_PRIORITY_USER);
+            GTK_STYLE_PROVIDER_PRIORITY_USER + 1); /* above the user's own gtk.css */
     }
     menubar_style_reload();
 }
@@ -1844,34 +1911,19 @@ static void fill_marks_menu(GtkUIManager* ui, const char* path, FmMainWin* win)
 extern char* fm_ctxmenu_font; /* app-config.c */
 static GtkCssProvider* ctxmenu_provider = NULL;
 
-/* How compact the menu is, whatever the theme asks for, in pixels: the space above and below
- * the text of an entry, and at its sides. The arrow that GTK draws for a submenu is hidden
- * (themes make it big, and it takes its own room); a ">" after the text of the entry takes
- * its place, see ctx_tag_menu(). */
-#define CTX_PAD_TOP     1
-#define CTX_PAD_BOTTOM  2
-#define CTX_PAD_SIDE    4
-
 static void ctxmenu_style_reload(void)
 {
-    char *font, *css;
+    char *font, *css, *compact;
 
     if (!ctxmenu_provider)
         return;
     font = font_to_css(fm_ctxmenu_font, 0, TRUE); /* no font set: the theme's */
-    /* min sizes 0 and no fixed sizes: the entries follow the size of the font, up and down.
-       The label of an entry is an "accellabel" node, which "label" does not match. */
-    css = g_strdup_printf(
-        ".fm-ctx-menu, .fm-ctx-menu menuitem, .fm-ctx-menu menuitem label {%s}"
-        ".fm-ctx-menu {padding: 2px 0; margin: 0;}"
-        ".fm-ctx-menu menuitem {min-height: 0; min-width: 0; margin: 0; padding: %dpx %dpx %dpx %dpx;}"
-        ".fm-ctx-menu menuitem label, .fm-ctx-menu menuitem accellabel, .fm-ctx-menu menuitem accelerator"
-        " {min-height: 0; min-width: 0; margin: 0; padding: 0;}"
-        ".fm-ctx-menu menuitem arrow {min-height: 0; min-width: 0; margin: 0; padding: 0; opacity: 0;}"
-        ".fm-ctx-menu separator {margin: 2px 0; min-height: 1px;}",
-        font, CTX_PAD_TOP, CTX_PAD_SIDE, CTX_PAD_BOTTOM, CTX_PAD_SIDE);
+    compact = compact_menu_css("fm-ctx-menu");
+    css = g_strdup_printf(".fm-ctx-menu, .fm-ctx-menu menuitem, .fm-ctx-menu menuitem label {%s}%s",
+                          font, compact);
     gtk_css_provider_load_from_data(ctxmenu_provider, css, -1, NULL);
     g_free(css);
+    g_free(compact);
     g_free(font);
 }
 
@@ -1995,20 +2047,7 @@ static void ctx_tag_menu(GtkWidget* menu, GtkWidget* root)
 
             if (sub)
             {
-                GtkWidget* label = gtk_bin_get_child(GTK_BIN(l->data));
-
-                if (GTK_IS_LABEL(label))
-                {
-                    const char* text = gtk_label_get_label(GTK_LABEL(label));
-
-                    if (text && !g_str_has_suffix(text, " >"))
-                    {
-                        char* marked = g_strconcat(text, " >", NULL);
-
-                        gtk_label_set_label(GTK_LABEL(label), marked);
-                        g_free(marked);
-                    }
-                }
+                menu_mark_submenu_label(GTK_WIDGET(l->data));
                 ctx_tag_menu(sub, root);
             }
         }
@@ -2390,6 +2429,15 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
     if (ev)
         gdk_event_free(ev);
     ctx_graft_build(win, menu, fv);
+    {   /* the state of the actions is that of the selection as it is now, and "Extract to New
+           Subfolder" only has a place in the menu when there is an archive to extract */
+        GtkWidget* ex = gtk_ui_manager_get_widget(win->ui, "/FileViewPopup/ExtractToSubfolder");
+        GtkAction* ea = gtk_ui_manager_get_action(win->ui, "/menubar/ToolMenu/ExtractToSubfolder");
+
+        on_folder_view_sel_changed(fv, fm_folder_view_get_n_selected_files(fv), win);
+        if (ex && ea)
+            gtk_widget_set_visible(ex, gtk_action_is_sensitive(ea));
+    }
     ctx_tag_menu(menu, menu);
     gtk_menu_popup(GTK_MENU(menu), NULL, NULL, ctx_menu_position, pos, button, time); /* "show" updates the marks */
 }
