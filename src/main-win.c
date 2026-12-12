@@ -147,6 +147,8 @@ static void on_catfish_search(GtkAction* act, FmMainWin* win);
 void fm_main_win_apply_search_keys(void);
 static void on_extract_to_subfolder(GtkAction* act, FmMainWin* win);
 static void on_copy_file_name(GtkAction* act, FmMainWin* win);
+static void on_extract_here(GtkAction* act, FmMainWin* win);
+static void on_compress(GtkAction* act, FmMainWin* win);
 static void on_open_containing_folder(GtkAction* act, FmMainWin* win);
 static void on_show_file(GtkAction* act, FmMainWin* win);
 #if FM_CHECK_VERSION(1, 0, 2)
@@ -2372,6 +2374,126 @@ static void on_show_file(GtkAction* act, FmMainWin* win)
     fm_path_unref(parent);
 }
 
+/* ---- Extract Here, Compress ----
+ * What libfm's own menu does for these (see on_extract_here() and on_compress() in its
+ * fm-file-menu.c). "Extract Here" puts an archive into the folder that it is in, which is
+ * the folder of the tab, except in the results of a search. Archives of several folders are
+ * done one folder at a time. No new folder is made, that is "Extract to New Subfolder". */
+
+static void on_extract_here(GtkAction* act, FmMainWin* win)
+{
+    FmArchiver* archiver = fm_archiver_get_default();
+    FmFileInfoList* files;
+    GAppLaunchContext* ctx;
+    GList *l, *todo = NULL;
+
+    if (!archiver || !archiver->extract_to_cmd || !win->folder_view)
+        return;
+    files = fm_folder_view_dup_selected_files(win->folder_view);
+    if (!files)
+        return;
+    for (l = fm_file_info_list_peek_head_link(files); l; l = l->next)
+        if (fm_path_is_native(fm_file_info_get_path(FM_FILE_INFO(l->data)))
+            && is_extractable_archive(archiver, FM_FILE_INFO(l->data)))
+            todo = g_list_append(todo, l->data);
+    ctx = G_APP_LAUNCH_CONTEXT(gdk_display_get_app_launch_context(gtk_widget_get_display(GTK_WIDGET(win))));
+    while (todo)
+    {
+        FmPath* dest = fm_path_get_parent(fm_file_info_get_path(FM_FILE_INFO(todo->data)));
+        FmPathList* list = fm_path_list_new();
+        GList *rest = NULL;
+
+        for (l = todo; l; l = l->next) /* all that are in the same folder go in one go */
+        {
+            FmPath* path = fm_file_info_get_path(FM_FILE_INFO(l->data));
+
+            if (dest && fm_path_equal(fm_path_get_parent(path), dest))
+                fm_path_list_push_tail(list, path);
+            else
+                rest = g_list_append(rest, l->data);
+        }
+        if (dest && fm_path_list_get_length(list) > 0)
+            fm_archiver_extract_archives_to(archiver, ctx, list, dest); /* the result is not reliable, see above */
+        else if (!dest)
+            rest = g_list_remove(rest, todo->data); /* nowhere to go: skip it, do not loop */
+        fm_path_list_unref(list);
+        g_list_free(todo);
+        todo = rest;
+    }
+    g_object_unref(ctx);
+    fm_file_info_list_unref(files);
+}
+
+static void on_compress(GtkAction* act, FmMainWin* win)
+{
+    FmArchiver* archiver = fm_archiver_get_default();
+    FmFileInfoList* files;
+    FmPathList* list;
+    GAppLaunchContext* ctx;
+
+    if (!archiver || !archiver->create_cmd || !win->folder_view)
+        return;
+    files = fm_folder_view_dup_selected_files(win->folder_view);
+    if (!files)
+        return;
+    ctx = G_APP_LAUNCH_CONTEXT(gdk_display_get_app_launch_context(gtk_widget_get_display(GTK_WIDGET(win))));
+    list = fm_path_list_new_from_file_info_list(files);
+    fm_archiver_create_archive(archiver, ctx, list);
+    fm_path_list_unref(list);
+    g_object_unref(ctx);
+    fm_file_info_list_unref(files);
+}
+
+/* More files than this are not looked at (one by one) for the menu, as the status of a big
+ * selection is costly to list: no Extract and no Compress then. */
+#define CTX_ARCHIVE_SCAN_MAX 200
+
+/* "Extract >" for archives, "Compress..." for the rest, as libfm's menu does: only for local
+ * files, and only if the archiver program can do it */
+static void ctx_update_archive_items(FmMainWin* win, FmFolderView* fv)
+{
+    FmArchiver* archiver = fm_archiver_get_default();
+    gint n = fm_folder_view_get_n_selected_files(fv);
+    gboolean extract = FALSE, compress = FALSE;
+    GtkWidget* w;
+
+    if (archiver && n > 0 && n <= CTX_ARCHIVE_SCAN_MAX)
+    {
+        FmFileInfoList* files = fm_folder_view_dup_selected_files(fv);
+        gboolean all_native = TRUE, all_archives = TRUE;
+        GList* l;
+
+        for (l = files ? fm_file_info_list_peek_head_link(files) : NULL; l; l = l->next)
+        {
+            if (!fm_path_is_native(fm_file_info_get_path(FM_FILE_INFO(l->data))))
+            {
+                all_native = FALSE;
+                break;
+            }
+            if (!is_extractable_archive(archiver, FM_FILE_INFO(l->data)))
+                all_archives = FALSE;
+        }
+        if (files)
+            fm_file_info_list_unref(files);
+        extract = all_native && all_archives && archiver->extract_to_cmd;
+        compress = all_native && !all_archives && archiver->create_cmd;
+    }
+    if ((w = gtk_ui_manager_get_widget(win->ui, "/FileViewPopup/ExtractMenu")))
+        gtk_widget_set_visible(w, extract);
+    if ((w = gtk_ui_manager_get_widget(win->ui, "/FileViewPopup/Compress")))
+        gtk_widget_set_visible(w, compress);
+}
+
+/* a text of the right click menu that is not that of the action, which the other menus show too */
+static void ctx_set_label(GtkUIManager* ui, const char* path, const char* text)
+{
+    GtkWidget* item = gtk_ui_manager_get_widget(ui, path);
+    GtkWidget* label = item ? gtk_bin_get_child(GTK_BIN(item)) : NULL;
+
+    if (GTK_IS_LABEL(label))
+        gtk_label_set_label(GTK_LABEL(label), text);
+}
+
 static void ctx_menu_init(FmMainWin* win, GtkUIManager* ui)
 {
     GError* err = NULL;
@@ -2567,16 +2689,12 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
     if (ev)
         gdk_event_free(ev);
     ctx_graft_build(win, menu, fv);
-    {   /* the state of the actions is that of the selection as it is now, and "Extract to New
-           Subfolder" only has a place in the menu when there is an archive to extract */
-        GtkWidget* ex = gtk_ui_manager_get_widget(win->ui, "/FileViewPopup/ExtractToSubfolder");
-        GtkAction* ea = gtk_ui_manager_get_action(win->ui, "/menubar/ToolMenu/ExtractToSubfolder");
-
-        on_folder_view_sel_changed(fv, fm_folder_view_get_n_selected_files(fv), win);
-        ctx_update_location_actions(win, fv);
-        if (ex && ea)
-            gtk_widget_set_visible(ex, gtk_action_is_sensitive(ea));
-    }
+    /* the state of the actions is that of the selection as it is now */
+    on_folder_view_sel_changed(fv, fm_folder_view_get_n_selected_files(fv), win);
+    ctx_update_location_actions(win, fv);
+    ctx_update_archive_items(win, fv);
+    ctx_set_label(win->ui, "/FileViewPopup/FolderMarks", _("Marks")); /* ">" is added below */
+    ctx_set_label(win->ui, "/FileViewPopup/PasteRename", _("Paste, Auto Rename"));
     ctx_tag_menu(menu, menu);
     gtk_menu_popup(GTK_MENU(menu), NULL, NULL, ctx_menu_position, pos, button, time); /* "show" updates the marks */
 }

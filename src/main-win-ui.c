@@ -35,7 +35,7 @@
  * The color strips of "FolderMarks" are appended to it in fm_main_win_init(). For files, "Open"
  * and an "Open With" submenu of libfm's own menu are put in front of it each time it is shown,
  * see ctx_graft_build() in main-win.c. "Create New" is the File menu's, "Extract to New Subfolder"
- * the Tools menu's. "Copy File Name", "Open Containing Folder" and "Show File" are only here
+ * the Tools menu's, in a submenu with "Extract Here"; "Compress..." is libfm's. "Copy File Name", "Open Containing Folder" and "Show File" are only here
  * (the last two are for search results, see ctx_update_location_actions()). Left out of the Edit menu's list: Create Link, Move to,
  * Copy to, Select All, Invert Selection, Preferences. */
 static const char ctx_menu_xml[] =
@@ -61,7 +61,11 @@ static const char ctx_menu_xml[] =
     "<menuitem action='NewFolder'/>"
     "<menuitem action='NewBlank'/>"
   "</menu>"
-  "<menuitem action='ExtractToSubfolder'/>"  /* only shown for an archive, see ctx_menu_show() */
+  "<menu action='ExtractMenu'>"  /* only shown for archives, see ctx_update_archive_items() */
+    "<menuitem action='ExtractToSubfolder'/>"
+    "<menuitem action='ExtractHere'/>"
+  "</menu>"
+  "<menuitem action='Compress'/>"  /* only shown for other files */
   "<separator/>"
   "<menu action='FolderMarks'>"
     "<menuitem action='MarkClear'/>"
@@ -310,6 +314,9 @@ static GtkActionEntry main_win_actions[]=
         {"Term", "utilities-terminal", N_("Open Current Folder in _Terminal"), "F4", NULL, G_CALLBACK(on_open_in_terminal)},
         {"ExtractToSubfolder", NULL, N_("E_xtract to New Subfolder"), NULL, N_("Extract the selected archive into a new folder named after it"), G_CALLBACK(on_extract_to_subfolder)},
         /* the right click menu of the file view (ctx_menu_xml) */
+        {"ExtractMenu", NULL, N_("E_xtract"), NULL, NULL, NULL},
+        {"ExtractHere", NULL, N_("Extract _Here"), NULL, N_("Extract the selected archives into the folder they are in"), G_CALLBACK(on_extract_here)},
+        {"Compress", NULL, N_("Co_mpress..."), NULL, N_("Add the selected files to an archive"), G_CALLBACK(on_compress)},
         {"CopyFileName", NULL, N_("Copy File Name"), NULL, N_("Copy the name of the selected file to the clipboard"), G_CALLBACK(on_copy_file_name)},
         {"OpenContaining", NULL, N_("Open Containing Folder"), NULL, N_("Open the folder of the selected file in a new tab"), G_CALLBACK(on_open_containing_folder)},
         {"ShowFile", NULL, N_("Show File"), NULL, N_("Open the folder of the selected file in a new tab and select the file there"), G_CALLBACK(on_show_file)},
