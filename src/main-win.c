@@ -146,6 +146,9 @@ static void on_open_in_terminal(GtkAction* act, FmMainWin* win);
 static void on_catfish_search(GtkAction* act, FmMainWin* win);
 void fm_main_win_apply_search_keys(void);
 static void on_extract_to_subfolder(GtkAction* act, FmMainWin* win);
+static void on_copy_file_name(GtkAction* act, FmMainWin* win);
+static void on_open_containing_folder(GtkAction* act, FmMainWin* win);
+static void on_show_file(GtkAction* act, FmMainWin* win);
 #if FM_CHECK_VERSION(1, 0, 2)
 static void on_search(GtkAction* act, FmMainWin* win);
 #endif
@@ -1909,6 +1912,7 @@ static void fill_marks_menu(GtkUIManager* ui, const char* path, FmMainWin* win)
  * Every menu of ours (and the submenus, which are windows of their own) carries the class
  * "fm-ctx-menu", which a screen wide provider gives the font; see menubar_tag_menu(). */
 extern char* fm_ctxmenu_font; /* app-config.c */
+extern const int fm_ctxmenu_default_pt;
 static GtkCssProvider* ctxmenu_provider = NULL;
 
 static void ctxmenu_style_reload(void)
@@ -1917,7 +1921,7 @@ static void ctxmenu_style_reload(void)
 
     if (!ctxmenu_provider)
         return;
-    font = font_to_css(fm_ctxmenu_font, 0, TRUE); /* no font set: the theme's */
+    font = font_to_css(fm_ctxmenu_font, fm_ctxmenu_default_pt, TRUE); /* no font set: the theme's, at the default size */
     compact = compact_menu_css("fm-ctx-menu");
     css = g_strdup_printf(".fm-ctx-menu, .fm-ctx-menu menuitem, .fm-ctx-menu menuitem label {%s}%s",
                           font, compact);
@@ -2234,6 +2238,140 @@ static void ctx_graft_build(FmMainWin* win, GtkWidget* menu, FmFolderView* fv)
     g_list_free(pick);
 }
 
+/* ---- Copy File Name, Open Containing Folder, Show File ----
+ * The last two are for the files of a search, or any other list whose files are not in the
+ * folder that is shown: they are for one file, and only usable when the folder of that file
+ * is another one than the folder of this tab. */
+
+/* the one selected file of @fv, a new reference; NULL when it is not exactly one file */
+static FmFileInfo* ctx_single_selected(FmFolderView* fv)
+{
+    FmFileInfoList* files;
+    FmFileInfo* fi = NULL;
+
+    if (!fv || fm_folder_view_get_n_selected_files(fv) != 1)
+        return NULL;
+    files = fm_folder_view_dup_selected_files(fv);
+    if (files)
+    {
+        fi = fm_file_info_list_peek_head(files);
+        if (fi)
+            fm_file_info_ref(fi);
+        fm_file_info_list_unref(files);
+    }
+    return fi;
+}
+
+/* the folder of the one selected file when it is not the folder that @fv shows: a new
+ * reference, NULL if there is no such folder */
+static FmPath* ctx_other_folder_of_selected(FmFolderView* fv, FmPath** file)
+{
+    FmFileInfo* fi = ctx_single_selected(fv);
+    FmPath *parent = NULL, *cwd = fv ? fm_folder_view_get_cwd(fv) : NULL;
+
+    if (fi)
+    {
+        FmPath* path = fm_file_info_get_path(fi);
+        FmPath* up = path ? fm_path_get_parent(path) : NULL;
+
+        if (up && cwd && !fm_path_equal(up, cwd))
+        {
+            parent = fm_path_ref(up);
+            if (file)
+                *file = fm_path_ref(path);
+        }
+        fm_file_info_unref(fi);
+    }
+    return parent;
+}
+
+/* what can be done with the selection that is there now, before the menu is shown */
+static void ctx_update_location_actions(FmMainWin* win, FmFolderView* fv)
+{
+    FmPath* parent = ctx_other_folder_of_selected(fv, NULL);
+    GtkAction* act;
+
+    act = gtk_ui_manager_get_action(win->ui, "/FileViewPopup/OpenContaining");
+    if (act)
+        gtk_action_set_sensitive(act, parent != NULL);
+    act = gtk_ui_manager_get_action(win->ui, "/FileViewPopup/ShowFile");
+    if (act)
+        gtk_action_set_sensitive(act, parent != NULL);
+    act = gtk_ui_manager_get_action(win->ui, "/FileViewPopup/CopyFileName");
+    if (act)
+        gtk_action_set_sensitive(act, fv && fm_folder_view_get_n_selected_files(fv) > 0);
+    if (parent)
+        fm_path_unref(parent);
+}
+
+/* the names of the selected files, one per line */
+static void on_copy_file_name(GtkAction* act, FmMainWin* win)
+{
+    FmFileInfoList* files = win->folder_view ? fm_folder_view_dup_selected_files(win->folder_view) : NULL;
+    GString* text;
+    GList* l;
+
+    if (!files)
+        return;
+    text = g_string_new(NULL);
+    for (l = fm_file_info_list_peek_head_link(files); l; l = l->next)
+    {
+        FmPath* path = fm_file_info_get_path(FM_FILE_INFO(l->data));
+        const char* base = path ? fm_path_get_basename(path) : NULL;
+
+        if (!base)
+            continue;
+        if (text->len)
+            g_string_append_c(text, '\n');
+        if (g_utf8_validate(base, -1, NULL))
+            g_string_append(text, base);
+        else
+        {
+            char* disp = g_filename_display_name(base);
+
+            g_string_append(text, disp);
+            g_free(disp);
+        }
+    }
+    if (text->len)
+        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), text->str, text->len);
+    g_string_free(text, TRUE);
+    fm_file_info_list_unref(files);
+}
+
+static void on_open_containing_folder(GtkAction* act, FmMainWin* win)
+{
+    FmPath* parent = ctx_other_folder_of_selected(win->folder_view, NULL);
+
+    if (!parent)
+        return;
+    fm_main_win_add_tab(win, parent); /* the new tab is shown */
+    fm_path_unref(parent);
+}
+
+/* the same, and the file is selected and scrolled to once the folder is shown: the page
+ * does that by itself when it is loaded, see "fm-select-after-load" in update_scroll() */
+static void on_show_file(GtkAction* act, FmMainWin* win)
+{
+    FmPath* file = NULL;
+    FmPath* parent = ctx_other_folder_of_selected(win->folder_view, &file);
+    gint idx;
+
+    if (!parent)
+        return;
+    idx = fm_main_win_add_tab(win, parent);
+    if (idx >= 0 && file)
+    {
+        GtkWidget* page = gtk_notebook_get_nth_page(win->notebook, idx);
+
+        g_object_set_data_full(G_OBJECT(page), "fm-select-after-load", fm_path_ref(file),
+                               (GDestroyNotify)fm_path_unref);
+    }
+    if (file)
+        fm_path_unref(file);
+    fm_path_unref(parent);
+}
+
 static void ctx_menu_init(FmMainWin* win, GtkUIManager* ui)
 {
     GError* err = NULL;
@@ -2435,6 +2573,7 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
         GtkAction* ea = gtk_ui_manager_get_action(win->ui, "/menubar/ToolMenu/ExtractToSubfolder");
 
         on_folder_view_sel_changed(fv, fm_folder_view_get_n_selected_files(fv), win);
+        ctx_update_location_actions(win, fv);
         if (ex && ea)
             gtk_widget_set_visible(ex, gtk_action_is_sensitive(ea));
     }

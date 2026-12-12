@@ -59,7 +59,8 @@ char* fm_location_font = NULL; /* font of the location bar; NULL = the theme's *
 gint fm_toolbar_icon_size = 0; /* pixel size of the toolbar icons and size buttons; 0 = the theme's */
 char* fm_tabs_font = NULL; /* font of the tab labels; NULL = the theme's */
 gint fm_tab_height = 0; /* height of the tabs in pixels; 0 = the theme's */
-char* fm_ctxmenu_font = NULL; /* font of the right click menu of the file view; NULL = the theme's */
+char* fm_ctxmenu_font = NULL; /* font of the right click menu of the file view; NULL = the theme's font, at fm_ctxmenu_default_pt */
+const int fm_ctxmenu_default_pt = 8; /* the size of that menu while no font is chosen */
 char* fm_menubar_font = NULL; /* font of the menu titles (File, Edit, ...); NULL = the theme's */
 guint fm_cut_label_rgb = 0x000000; /* label color of files that are cut (waiting to be pasted), 0xRRGGBB */
 

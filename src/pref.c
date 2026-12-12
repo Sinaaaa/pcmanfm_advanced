@@ -891,6 +891,7 @@ extern char* fm_statusbar_font;
 extern char* fm_menubar_font;
 extern char* fm_tabs_font;
 extern char* fm_ctxmenu_font;
+extern const int fm_ctxmenu_default_pt;
 extern gint fm_tab_height;
 extern char* fm_location_font;
 extern gint fm_toolbar_icon_size;
@@ -1552,6 +1553,23 @@ static void on_tabs_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
 }
 
 /* right click menu of the file view: the theme's font while none is chosen */
+/* what the menu uses while no font is chosen: the system font, at the default size of this menu */
+static char* ctxmenu_default_font_name(void)
+{
+    char* sys = menu_font_default_name();
+    PangoFontDescription* d = sys ? pango_font_description_from_string(sys) : NULL;
+    char* res = NULL;
+
+    if (d)
+    {
+        pango_font_description_set_size(d, fm_ctxmenu_default_pt * PANGO_SCALE);
+        res = pango_font_description_to_string(d);
+        pango_font_description_free(d);
+    }
+    g_free(sys);
+    return res;
+}
+
 static void on_ctxmenu_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
 {
     char* font = gtk_font_chooser_get_font(GTK_FONT_CHOOSER(btn));
@@ -1565,7 +1583,7 @@ static void on_ctxmenu_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
 
 static void on_ctxmenu_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
 {
-    char* def = menu_font_default_name();
+    char* def = ctxmenu_default_font_name();
 
     g_free(fm_ctxmenu_font);
     fm_ctxmenu_font = NULL;
@@ -1752,10 +1770,10 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_font_button_set_use_font(GTK_FONT_BUTTON(btn), TRUE);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
     reset = gtk_button_new_with_label(_("Default"));
-    gtk_widget_set_tooltip_text(reset, _("Use the system font"));
+    gtk_widget_set_tooltip_text(reset, _("Use the default: the system font at a small size"));
     if (fm_ctxmenu_font && fm_ctxmenu_font[0])
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_ctxmenu_font);
-    else if ((def = menu_font_default_name()))
+    else if ((def = ctxmenu_default_font_name()))
     {
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
         g_free(def);

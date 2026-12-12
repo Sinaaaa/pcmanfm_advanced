@@ -35,7 +35,8 @@
  * The color strips of "FolderMarks" are appended to it in fm_main_win_init(). For files, "Open"
  * and an "Open With" submenu of libfm's own menu are put in front of it each time it is shown,
  * see ctx_graft_build() in main-win.c. "Create New" is the File menu's, "Extract to New Subfolder"
- * the Tools menu's. Left out of the Edit menu's list: Create Link, Move to,
+ * the Tools menu's. "Copy File Name", "Open Containing Folder" and "Show File" are only here
+ * (the last two are for search results, see ctx_update_location_actions()). Left out of the Edit menu's list: Create Link, Move to,
  * Copy to, Select All, Invert Selection, Preferences. */
 static const char ctx_menu_xml[] =
 "<popup name='FileViewPopup'>"
@@ -48,8 +49,12 @@ static const char ctx_menu_xml[] =
   "<menuitem action='ToTrash'/>"
   "<menuitem action='Del'/>"
   "<menuitem action='CopyPath'/>"
+  "<menuitem action='CopyFileName'/>"
   "<separator/>"
   "<menuitem action='FileProp'/>"
+  "<separator/>"
+  "<menuitem action='OpenContaining'/>"
+  "<menuitem action='ShowFile'/>"
   "<separator/>"
   "<menuitem action='Rename'/>"
   "<menu action='CreateNew'>"
@@ -304,6 +309,10 @@ static GtkActionEntry main_win_actions[]=
     {"ToolMenu", NULL, N_("Too_ls"), NULL, NULL, NULL},
         {"Term", "utilities-terminal", N_("Open Current Folder in _Terminal"), "F4", NULL, G_CALLBACK(on_open_in_terminal)},
         {"ExtractToSubfolder", NULL, N_("E_xtract to New Subfolder"), NULL, N_("Extract the selected archive into a new folder named after it"), G_CALLBACK(on_extract_to_subfolder)},
+        /* the right click menu of the file view (ctx_menu_xml) */
+        {"CopyFileName", NULL, N_("Copy File Name"), NULL, N_("Copy the name of the selected file to the clipboard"), G_CALLBACK(on_copy_file_name)},
+        {"OpenContaining", NULL, N_("Open Containing Folder"), NULL, N_("Open the folder of the selected file in a new tab"), G_CALLBACK(on_open_containing_folder)},
+        {"ShowFile", NULL, N_("Show File"), NULL, N_("Open the folder of the selected file in a new tab and select the file there"), G_CALLBACK(on_show_file)},
         {"Catfish", GTK_STOCK_FIND, N_("_Catfish Search..."), "<Ctrl>J", N_("Search with Catfish"), G_CALLBACK(on_catfish_search)},
 #if FM_CHECK_VERSION(1, 0, 2)
         {"Search", GTK_STOCK_FIND, N_("Fin_d Files..."), "<Ctrl>F", N_("Search file names for all entered words"), G_CALLBACK(on_search)},
