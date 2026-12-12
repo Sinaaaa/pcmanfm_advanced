@@ -1845,13 +1845,12 @@ extern char* fm_ctxmenu_font; /* app-config.c */
 static GtkCssProvider* ctxmenu_provider = NULL;
 
 /* How compact the menu is, whatever the theme asks for, in pixels: the space above and below
- * the text of an entry, at its sides, and between the text and the arrow of a submenu, and the
- * size of that arrow (it is not drawn at all when it has no room). */
+ * the text of an entry, and at its sides. The arrow that GTK draws for a submenu is hidden
+ * (themes make it big, and it takes its own room); a ">" after the text of the entry takes
+ * its place, see ctx_tag_menu(). */
 #define CTX_PAD_TOP     1
 #define CTX_PAD_BOTTOM  2
 #define CTX_PAD_SIDE    4
-#define CTX_ARROW_GAP   4
-#define CTX_ARROW_SIZE  10 /* the arrow of a submenu is drawn in a box of this size */
 
 static void ctxmenu_style_reload(void)
 {
@@ -1860,29 +1859,134 @@ static void ctxmenu_style_reload(void)
     if (!ctxmenu_provider)
         return;
     font = font_to_css(fm_ctxmenu_font, 0, TRUE); /* no font set: the theme's */
-    /* min-height 0 and no fixed sizes: the entries follow the size of the font, up and down */
+    /* min sizes 0 and no fixed sizes: the entries follow the size of the font, up and down.
+       The label of an entry is an "accellabel" node, which "label" does not match. */
     css = g_strdup_printf(
         ".fm-ctx-menu, .fm-ctx-menu menuitem, .fm-ctx-menu menuitem label {%s}"
-        ".fm-ctx-menu {padding-top: 2px; padding-bottom: 2px;}"
-        ".fm-ctx-menu menuitem {min-height: 0; margin: 0;"
-        " padding: %dpx %dpx %dpx %dpx;}"
-        ".fm-ctx-menu menuitem label, .fm-ctx-menu menuitem accelerator {min-height: 0; margin: 0; padding: 0;}"
-        ".fm-ctx-menu menuitem arrow {min-height: %dpx; min-width: %dpx; margin-left: %dpx; margin-right: 0;}"
-        ".fm-ctx-menu separator {margin-top: 2px; margin-bottom: 2px; min-height: 1px;}",
-        font, CTX_PAD_TOP, CTX_PAD_SIDE, CTX_PAD_BOTTOM, CTX_PAD_SIDE, CTX_ARROW_SIZE, CTX_ARROW_SIZE, CTX_ARROW_GAP);
+        ".fm-ctx-menu {padding: 2px 0; margin: 0;}"
+        ".fm-ctx-menu menuitem {min-height: 0; min-width: 0; margin: 0; padding: %dpx %dpx %dpx %dpx;}"
+        ".fm-ctx-menu menuitem label, .fm-ctx-menu menuitem accellabel, .fm-ctx-menu menuitem accelerator"
+        " {min-height: 0; min-width: 0; margin: 0; padding: 0;}"
+        ".fm-ctx-menu menuitem arrow {min-height: 0; min-width: 0; margin: 0; padding: 0; opacity: 0;}"
+        ".fm-ctx-menu separator {margin: 2px 0; min-height: 1px;}",
+        font, CTX_PAD_TOP, CTX_PAD_SIDE, CTX_PAD_BOTTOM, CTX_PAD_SIDE);
     gtk_css_provider_load_from_data(ctxmenu_provider, css, -1, NULL);
     g_free(css);
     g_free(font);
 }
 
-static void ctx_tag_menu(GtkWidget* menu)
+#define CTX_ROOT_KEY  "fm-ctx-root"   /* on a submenu: the menu of the file view it belongs to */
+#define CTX_WIRED_KEY "fm-ctx-wired"  /* on a submenu: its placement is in our hands */
+#define CTX_BUSY_KEY  "fm-ctx-busy"
+/* "rect-anchor-dx" only tells that it was set when its value is a different one, so it is kept at
+ * a value that GTK never sets while a submenu is not shown: then each popup is announced. */
+#define CTX_DX_PARKED 30000
+
+static void ctx_submenu_park(GtkWidget* sub)
+{
+    g_object_set_data(G_OBJECT(sub), CTX_BUSY_KEY, GINT_TO_POINTER(1));
+    g_object_set(sub, "rect-anchor-dx", CTX_DX_PARKED, NULL);
+    g_object_set_data(G_OBJECT(sub), CTX_BUSY_KEY, NULL);
+}
+
+/* the top left corner of @w on the screen, and its size */
+static gboolean ctx_widget_rect(GtkWidget* w, GdkRectangle* r);
+
+/* The size a menu will have, from its entries: gtk_widget_get_preferred_size() has nothing to tell
+ * about a submenu that has not been shown yet. */
+static void ctx_menu_size(GtkWidget* menu, int* w, int* h)
+{
+    GtkStyleContext* sc = gtk_widget_get_style_context(menu);
+    GtkBorder pad;
+    GList *kids = gtk_container_get_children(GTK_CONTAINER(menu)), *l;
+    int mw = 0, sh = 0;
+
+    gtk_style_context_get_padding(sc, gtk_style_context_get_state(sc), &pad);
+    for (l = kids; l; l = l->next)
+    {
+        int cmin, cnat, hmin, hnat;
+
+        if (!gtk_widget_get_visible(GTK_WIDGET(l->data)))
+            continue;
+        gtk_widget_get_preferred_width(GTK_WIDGET(l->data), &cmin, &cnat);
+        gtk_widget_get_preferred_height_for_width(GTK_WIDGET(l->data), cnat, &hmin, &hnat);
+        mw = MAX(mw, cnat);
+        sh += hnat;
+    }
+    g_list_free(kids);
+    *w = mw + pad.left + pad.right;
+    *h = sh + pad.top + pad.bottom;
+}
+
+/* Where a submenu goes. GTK sets "anchor-hints" and the offsets of a submenu right before it
+ * shows it, and lets the display flip it to whatever fits the monitor. The area that counts here
+ * is the visible part of the file view instead: to the right of the item that it belongs to if
+ * it fits in there, else to the left of it, and in any case moved until it is inside. So that
+ * is set again here, as soon as GTK has set the horizontal offset (the last of the three). */
+static void ctx_submenu_placed(GObject* obj, GParamSpec* pspec, gpointer data)
+{
+    GtkWidget* sub = GTK_WIDGET(obj);
+    GtkWidget* item = gtk_menu_get_attach_widget(GTK_MENU(sub));
+    GtkWidget* root = g_object_get_data(obj, CTX_ROOT_KEY);
+    CtxPos* p = root ? g_object_get_data(G_OBJECT(root), CTX_POS_KEY) : NULL;
+    GtkStyleContext* sc;
+    GtkBorder pad;
+    GdkRectangle ir;
+    int x, y, right, bottom, sw, sh;
+
+    if (g_object_get_data(obj, CTX_BUSY_KEY) || !item || !p || !p->have_area)
+        return;
+    if (gtk_widget_get_direction(item) != GTK_TEXT_DIR_LTR || !ctx_widget_rect(item, &ir))
+        return;
+    ctx_menu_size(sub, &sw, &sh);
+    sc = gtk_widget_get_style_context(sub);
+    gtk_style_context_get_padding(sc, gtk_style_context_get_state(sc), &pad);
+    right = p->area.x + p->area.width;
+    bottom = p->area.y + p->area.height;
+    x = ir.x + ir.width;                /* to the right of the item ... */
+    if (x + sw > right)
+        x = ir.x - sw;           /* ... or if that does not fit, to the left of it */
+    if (x + sw > right)
+        x = right - sw;
+    if (x < p->area.x)
+        x = p->area.x;
+    y = ir.y - pad.top;                 /* the first entry level with the item */
+    if (y + sh > bottom)
+        y = bottom - sh;
+    if (y < p->area.y)
+        y = p->area.y;
+    g_object_set_data(obj, CTX_BUSY_KEY, GINT_TO_POINTER(1));
+    /* the anchor of the right-hand placement GTK asks for is the top right corner of the item */
+    g_object_set(obj, "anchor-hints", GDK_ANCHOR_RESIZE,
+                 "rect-anchor-dx", x - (ir.x + ir.width),
+                 "rect-anchor-dy", y - ir.y, NULL);
+    g_object_set_data(obj, CTX_BUSY_KEY, NULL);
+}
+
+/* Every menu and submenu: the class for the font and the sizes; no room reserved for check
+ * marks and icons that are not there; ">" after the text of an entry that has a submenu;
+ * and the placement of the submenus. @root: the menu of the file view. Done each time the
+ * menu is shown, it is cheap, and the entries may have been renewed. */
+static void ctx_tag_menu(GtkWidget* menu, GtkWidget* root)
 {
     GList *children, *l;
 
     if (!GTK_IS_MENU_SHELL(menu))
         return;
     if (GTK_IS_MENU(menu))
+    {
         gtk_style_context_add_class(gtk_widget_get_style_context(menu), "fm-ctx-menu");
+        gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE);
+        if (menu != root && !g_object_get_data(G_OBJECT(menu), CTX_WIRED_KEY))
+        {
+            g_object_set_data(G_OBJECT(menu), CTX_WIRED_KEY, GINT_TO_POINTER(1));
+            g_signal_connect(menu, "notify::rect-anchor-dx", G_CALLBACK(ctx_submenu_placed), NULL);
+            g_signal_connect_swapped(menu, "hide", G_CALLBACK(ctx_submenu_park), menu);
+            ctx_submenu_park(menu);
+        }
+        if (menu != root)
+            g_object_set_data(G_OBJECT(menu), CTX_ROOT_KEY, root);
+    }
     children = gtk_container_get_children(GTK_CONTAINER(menu));
     for (l = children; l; l = l->next)
         if (GTK_IS_MENU_ITEM(l->data))
@@ -1890,7 +1994,23 @@ static void ctx_tag_menu(GtkWidget* menu)
             GtkWidget* sub = gtk_menu_item_get_submenu(GTK_MENU_ITEM(l->data));
 
             if (sub)
-                ctx_tag_menu(sub);
+            {
+                GtkWidget* label = gtk_bin_get_child(GTK_BIN(l->data));
+
+                if (GTK_IS_LABEL(label))
+                {
+                    const char* text = gtk_label_get_label(GTK_LABEL(label));
+
+                    if (text && !g_str_has_suffix(text, " >"))
+                    {
+                        char* marked = g_strconcat(text, " >", NULL);
+
+                        gtk_label_set_label(GTK_LABEL(label), marked);
+                        g_free(marked);
+                    }
+                }
+                ctx_tag_menu(sub, root);
+            }
         }
     g_list_free(children);
 }
@@ -2096,7 +2216,7 @@ static void ctx_menu_init(FmMainWin* win, GtkUIManager* ui)
     {
         ctxmenu_provider = gtk_css_provider_new();
         gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(ctxmenu_provider),
-                                                  GTK_STYLE_PROVIDER_PRIORITY_USER);
+                                                  GTK_STYLE_PROVIDER_PRIORITY_USER + 1); /* above the user's own gtk.css */
     }
     ctxmenu_style_reload();
     g_signal_connect(app_config, "changed::ctxmenu_style", G_CALLBACK(on_ctxmenu_style_changed), win);
@@ -2270,7 +2390,7 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
     if (ev)
         gdk_event_free(ev);
     ctx_graft_build(win, menu, fv);
-    ctx_tag_menu(menu);
+    ctx_tag_menu(menu, menu);
     gtk_menu_popup(GTK_MENU(menu), NULL, NULL, ctx_menu_position, pos, button, time); /* "show" updates the marks */
 }
 
