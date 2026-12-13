@@ -59,6 +59,7 @@ extern gint fm_statusbar_height;
 extern char* fm_menubar_font;
 extern char* fm_tabs_font;
 extern gint fm_tab_height;
+extern gint fm_menu_item_gap; /* app-config.c: Preferences > Display */
 extern char* fm_location_font;
 extern gint fm_toolbar_icon_size;
 
@@ -1095,9 +1096,7 @@ static GtkCssProvider *menubar_provider = NULL;
  * text of an entry, and at its sides, and the gap in front of an accelerator ("Ctrl+N"). The arrow
  * that GTK draws for a submenu is hidden (themes make it big, and it takes its own room); a ">"
  * after the text of the entry takes its place, see menu_mark_submenu_label(). */
-#define MENU_PAD_TOP     0
-#define MENU_PAD_BOTTOM  0
-#define MENU_PAD_SIDE    4
+#define MENU_PAD_SIDE    4 /* the room above and below is the setting fm_menu_item_gap, half each */
 
 /* the CSS for the menus (and submenus) that carry the class @cls: min sizes 0 and no fixed sizes,
  * so that the entries follow the size of the font, up and down. The label of an entry is an
@@ -1107,6 +1106,8 @@ static GtkCssProvider *menubar_provider = NULL;
  * Without the font: see the callers. */
 static char *compact_menu_css(const char *cls)
 {
+    int top = fm_menu_item_gap / 2, bottom = fm_menu_item_gap - top;
+
     return g_strdup_printf(
         ".%s {padding: 2px 0; margin: 0;}"
         ".%s menuitem {min-height: 0; min-width: 0; margin: 0; padding: %dpx %dpx %dpx %dpx;}"
@@ -1115,7 +1116,7 @@ static char *compact_menu_css(const char *cls)
         ".%s menuitem arrow {min-height: 0; min-width: 0; margin: 0; padding: 0; opacity: 0;}"
         ".%s separator {margin: 0; min-height: 0; border-width: 0;}",
         cls,
-        cls, MENU_PAD_TOP, MENU_PAD_SIDE, MENU_PAD_BOTTOM, MENU_PAD_SIDE,
+        cls, top, MENU_PAD_SIDE, bottom, MENU_PAD_SIDE,
         cls, cls,
         cls, cls,
         cls,
