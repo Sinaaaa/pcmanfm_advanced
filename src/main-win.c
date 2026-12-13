@@ -1163,12 +1163,26 @@ static void menu_inline_accel(GtkWidget *item)
 
     if (!GTK_IS_ACCEL_LABEL(label))
         return;
-    gtk_accel_label_get_accel(GTK_ACCEL_LABEL(label), &key, &mods);
+    /* the keys of an entry are the ones of its accelerator path in the accelerator map; the label only
+     * tells about a key that was set on it by hand */
+    {
+        const char *path = gtk_menu_item_get_accel_path(GTK_MENU_ITEM(item));
+        GtkAccelKey ak;
+
+        if (path && gtk_accel_map_lookup_entry(path, &ak) && ak.accel_key)
+        {
+            key = ak.accel_key;
+            mods = ak.accel_mods;
+        }
+        else
+            gtk_accel_label_get_accel(GTK_ACCEL_LABEL(label), &key, &mods);
+    }
     if (key)
     {
         accel = gtk_accelerator_get_label(key, mods);
         g_object_set_data_full(G_OBJECT(label), "fm-accel-text", g_strdup(accel), g_free);
-        gtk_accel_label_set_accel_closure(GTK_ACCEL_LABEL(label), NULL); /* only what it shows, not the key */
+        gtk_accel_label_set_accel_closure(GTK_ACCEL_LABEL(label), NULL); /* the label stops showing it ... */
+        gtk_accel_label_set_accel(GTK_ACCEL_LABEL(label), 0, 0);          /* ... the key itself still works */
     }
     else
         accel = g_strdup(g_object_get_data(G_OBJECT(label), "fm-accel-text")); /* done before */
@@ -2119,6 +2133,36 @@ static void ctx_submenu_placed(GObject* obj, GParamSpec* pspec, gpointer data)
     g_object_set_data(obj, CTX_BUSY_KEY, NULL);
 }
 
+/* This menu has no hotkeys: the "_" of the labels (the underlined letter, and the key that goes
+ * with it, "S" for "Propertie_s") is taken out, and with it the mnemonic. The label then shows its
+ * text as it is. The other menus have them and are not touched, they have their own labels. */
+static void ctx_strip_mnemonic(GtkWidget* item)
+{
+    GtkWidget* label = gtk_bin_get_child(GTK_BIN(item));
+    const char* text;
+    char *plain, *p;
+    const char* q;
+
+    if (!GTK_IS_LABEL(label) || !gtk_label_get_use_underline(GTK_LABEL(label)))
+        return;
+    text = gtk_label_get_label(GTK_LABEL(label));
+    plain = g_malloc(strlen(text) + 1);
+    for (p = plain, q = text; *q; q++)
+    {
+        if (*q == '_')
+        {
+            if (q[1] == '_') /* "__" is a "_" */
+                *p++ = *q++;
+            continue;
+        }
+        *p++ = *q;
+    }
+    *p = '\0';
+    gtk_label_set_use_underline(GTK_LABEL(label), FALSE);
+    gtk_label_set_label(GTK_LABEL(label), plain);
+    g_free(plain);
+}
+
 /* Every menu and submenu: the class for the font and the sizes; no room reserved for check
  * marks and icons that are not there; ">" after the text of an entry that has a submenu;
  * and the placement of the submenus. @root: the menu of the file view. Done each time the
@@ -2149,6 +2193,7 @@ static void ctx_tag_menu(GtkWidget* menu, GtkWidget* root)
         {
             GtkWidget* sub = gtk_menu_item_get_submenu(GTK_MENU_ITEM(l->data));
 
+            ctx_strip_mnemonic(GTK_WIDGET(l->data));
             if (sub)
             {
                 menu_mark_submenu_label(GTK_WIDGET(l->data));
