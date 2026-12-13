@@ -147,6 +147,7 @@ static void on_catfish_search(GtkAction* act, FmMainWin* win);
 void fm_main_win_apply_search_keys(void);
 static void on_extract_to_subfolder(GtkAction* act, FmMainWin* win);
 static void on_copy_file_name(GtkAction* act, FmMainWin* win);
+static void on_ctx_properties(GtkAction* act, FmMainWin* win);
 static void on_extract_here(GtkAction* act, FmMainWin* win);
 static void on_compress(GtkAction* act, FmMainWin* win);
 static void on_open_containing_folder(GtkAction* act, FmMainWin* win);
@@ -1094,29 +1095,121 @@ static GtkCssProvider *menubar_provider = NULL;
  * text of an entry, and at its sides, and the gap in front of an accelerator ("Ctrl+N"). The arrow
  * that GTK draws for a submenu is hidden (themes make it big, and it takes its own room); a ">"
  * after the text of the entry takes its place, see menu_mark_submenu_label(). */
-#define MENU_PAD_TOP     1
-#define MENU_PAD_BOTTOM  2
+#define MENU_PAD_TOP     0
+#define MENU_PAD_BOTTOM  0
 #define MENU_PAD_SIDE    4
-#define MENU_ACCEL_GAP   16
 
 /* the CSS for the menus (and submenus) that carry the class @cls: min sizes 0 and no fixed sizes,
  * so that the entries follow the size of the font, up and down. The label of an entry is an
- * "accellabel" node, which "label" does not match. Without the font: see the callers. */
+ * "accellabel" node, which "label" does not match. The check marks and radio buttons are as big as
+ * the text (themes give them a size of their own, which makes the rows of such entries taller).
+ * The separators are not drawn, they are hidden by the code (menu_hide_separators()).
+ * Without the font: see the callers. */
 static char *compact_menu_css(const char *cls)
 {
     return g_strdup_printf(
         ".%s {padding: 2px 0; margin: 0;}"
         ".%s menuitem {min-height: 0; min-width: 0; margin: 0; padding: %dpx %dpx %dpx %dpx;}"
         ".%s menuitem label, .%s menuitem accellabel {min-height: 0; min-width: 0; margin: 0; padding: 0;}"
-        ".%s menuitem accelerator {min-height: 0; min-width: 0; margin: 0 0 0 %dpx; padding: 0;}"
+        ".%s menuitem check, .%s menuitem radio {min-height: 0.9em; min-width: 0.9em; margin: 0 4px 0 0; padding: 0;}"
         ".%s menuitem arrow {min-height: 0; min-width: 0; margin: 0; padding: 0; opacity: 0;}"
-        ".%s separator {margin: 2px 0; min-height: 1px;}",
+        ".%s separator {margin: 0; min-height: 0; border-width: 0;}",
         cls,
         cls, MENU_PAD_TOP, MENU_PAD_SIDE, MENU_PAD_BOTTOM, MENU_PAD_SIDE,
         cls, cls,
-        cls, MENU_ACCEL_GAP,
+        cls, cls,
         cls,
         cls);
+}
+
+/* The lines between groups of entries are not wanted. The ui manager shows its separators again
+ * whenever it updates a menu, so a separator hides itself each time it is shown. */
+static void menu_kill_separator(GtkWidget *sep)
+{
+    if (!g_object_get_data(G_OBJECT(sep), "fm-sep-killed"))
+    {
+        g_object_set_data(G_OBJECT(sep), "fm-sep-killed", GINT_TO_POINTER(1));
+        g_signal_connect(sep, "show", G_CALLBACK(gtk_widget_hide), NULL);
+    }
+    gtk_widget_set_no_show_all(sep, TRUE);
+    gtk_widget_hide(sep);
+}
+
+static void menu_hide_separators(GtkWidget *menu)
+{
+    GList *children = gtk_container_get_children(GTK_CONTAINER(menu)), *l;
+
+    for (l = children; l; l = l->next)
+        if (GTK_IS_SEPARATOR_MENU_ITEM(l->data))
+            menu_kill_separator(GTK_WIDGET(l->data));
+    g_list_free(children);
+}
+
+/* The keys of an entry go right after its text in gray ("Undo  Ctrl+Z"), instead of in a column
+ * of their own at the right of the menu, which makes the menu as wide as the longest text plus
+ * the widest keys. The text comes from the action (it may have changed, like the one of Undo).
+ * The label stops showing the keys by itself. Harmless for an entry that has no keys. */
+static void menu_inline_accel(GtkWidget *item)
+{
+    GtkWidget *label = gtk_bin_get_child(GTK_BIN(item));
+    GtkAction *act;
+    guint key = 0;
+    GdkModifierType mods = 0;
+    char *accel, *plain, *text, *p;
+    const char *base, *q;
+    PangoAttrList *attrs;
+    PangoAttribute *gray;
+
+    if (!GTK_IS_ACCEL_LABEL(label))
+        return;
+    gtk_accel_label_get_accel(GTK_ACCEL_LABEL(label), &key, &mods);
+    if (key)
+    {
+        accel = gtk_accelerator_get_label(key, mods);
+        g_object_set_data_full(G_OBJECT(label), "fm-accel-text", g_strdup(accel), g_free);
+        gtk_accel_label_set_accel_closure(GTK_ACCEL_LABEL(label), NULL); /* only what it shows, not the key */
+    }
+    else
+        accel = g_strdup(g_object_get_data(G_OBJECT(label), "fm-accel-text")); /* done before */
+    if (!accel || !*accel)
+    {
+        g_free(accel);
+        return;
+    }
+    act = GTK_IS_ACTIVATABLE(item) ? gtk_activatable_get_related_action(GTK_ACTIVATABLE(item)) : NULL;
+    base = act ? gtk_action_get_label(act) : NULL;
+    if (!base) /* no action: the text as it was when we first saw it */
+    {
+        if (!g_object_get_data(G_OBJECT(label), "fm-accel-base"))
+            g_object_set_data_full(G_OBJECT(label), "fm-accel-base",
+                                   g_strdup(gtk_label_get_label(GTK_LABEL(label))), g_free);
+        base = g_object_get_data(G_OBJECT(label), "fm-accel-base");
+    }
+    /* the text as it is shown, to know where the keys start: "_" marks a mnemonic, "__" is a "_" */
+    plain = g_malloc(strlen(base) + 1);
+    for (p = plain, q = base; *q; q++)
+    {
+        if (*q == '_')
+        {
+            if (q[1] == '_')
+                *p++ = *q++;
+            continue;
+        }
+        *p++ = *q;
+    }
+    *p = '\0';
+    text = g_strdup_printf("%s  %s", base, accel);
+    gtk_label_set_text_with_mnemonic(GTK_LABEL(label), text);
+    attrs = pango_attr_list_new();
+    gray = pango_attr_foreground_alpha_new(0x8000); /* half of the color of the text */
+    gray->start_index = strlen(plain) + 2;
+    gray->end_index = PANGO_ATTR_INDEX_TO_TEXT_END;
+    pango_attr_list_insert(attrs, gray);
+    gtk_label_set_attributes(GTK_LABEL(label), attrs);
+    pango_attr_list_unref(attrs);
+    g_free(text);
+    g_free(plain);
+    g_free(accel);
 }
 
 /* "Create New..." -> "Create New >": a ">" after the text of an entry that opens a submenu */
@@ -1204,6 +1297,8 @@ static void menubar_tag_menu(GtkWidget *menu)
         gtk_style_context_add_class(gtk_widget_get_style_context(menu), "fm-menubar-menu");
         gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE); /* no room for check marks that are not there */
     }
+    if (GTK_IS_MENU(menu))
+        menu_hide_separators(menu);
     children = gtk_container_get_children(GTK_CONTAINER(menu));
     for (l = children; l; l = l->next)
         if (GTK_IS_MENU_ITEM(l->data))
@@ -1216,6 +1311,8 @@ static void menubar_tag_menu(GtkWidget *menu)
                     menu_mark_submenu_label(GTK_WIDGET(l->data));
                 menubar_tag_menu(sub);
             }
+            else if (GTK_IS_MENU(menu))
+                menu_inline_accel(GTK_WIDGET(l->data));
         }
     g_list_free(children);
 }
@@ -2494,6 +2591,63 @@ static void ctx_set_label(GtkUIManager* ui, const char* path, const char* text)
         gtk_label_set_label(GTK_LABEL(label), text);
 }
 
+/* ---- what the menu shows ----
+ * Every entry is shown and the ones that cannot be used now (greyed out in the other menus) are
+ * taken out, then the submenus that have nothing left. The separators are never shown. */
+static void ctx_show_all_items(GtkWidget* menu)
+{
+    GList *kids = gtk_container_get_children(GTK_CONTAINER(menu)), *l;
+
+    for (l = kids; l; l = l->next)
+    {
+        GtkWidget *w = l->data, *submenu;
+
+        if (GTK_IS_SEPARATOR_MENU_ITEM(w))
+        {
+            menu_kill_separator(w);
+            continue;
+        }
+        gtk_widget_show(w);
+        submenu = GTK_IS_MENU_ITEM(w) ? gtk_menu_item_get_submenu(GTK_MENU_ITEM(w)) : NULL;
+        if (submenu)
+            ctx_show_all_items(submenu);
+    }
+    g_list_free(kids);
+}
+
+/* returns whether anything is left in @menu */
+static gboolean ctx_hide_unusable(GtkWidget* menu)
+{
+    GList *kids = gtk_container_get_children(GTK_CONTAINER(menu)), *l;
+    gboolean any = FALSE;
+
+    for (l = kids; l; l = l->next)
+    {
+        GtkWidget *w = l->data, *submenu;
+
+        if (GTK_IS_SEPARATOR_MENU_ITEM(w) || !gtk_widget_get_visible(w)) /* left out on purpose */
+            continue;
+        submenu = GTK_IS_MENU_ITEM(w) ? gtk_menu_item_get_submenu(GTK_MENU_ITEM(w)) : NULL;
+        if (!gtk_widget_get_sensitive(w) || (submenu && !ctx_hide_unusable(submenu)))
+            gtk_widget_hide(w);
+        else
+            any = TRUE;
+    }
+    g_list_free(kids);
+    return any;
+}
+
+/* "Properties": of the selected files, or of the folder if there are none selected */
+static void on_ctx_properties(GtkAction* act, FmMainWin* win)
+{
+    gboolean files = win->folder_view && fm_folder_view_get_n_selected_files(win->folder_view) > 0;
+    GtkAction* target = gtk_ui_manager_get_action(win->ui, files ? "/menubar/EditMenu/FileProp"
+                                                                  : "/menubar/FileMenu/Prop");
+
+    if (target)
+        gtk_action_activate(target);
+}
+
 static void ctx_menu_init(FmMainWin* win, GtkUIManager* ui)
 {
     GError* err = NULL;
@@ -2689,12 +2843,21 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
     if (ev)
         gdk_event_free(ev);
     ctx_graft_build(win, menu, fv);
+    ctx_show_all_items(menu);
     /* the state of the actions is that of the selection as it is now */
     on_folder_view_sel_changed(fv, fm_folder_view_get_n_selected_files(fv), win);
     ctx_update_location_actions(win, fv);
     ctx_update_archive_items(win, fv);
     ctx_set_label(win->ui, "/FileViewPopup/FolderMarks", _("Marks")); /* ">" is added below */
     ctx_set_label(win->ui, "/FileViewPopup/PasteRename", _("Paste, Auto Rename"));
+    if (fm_folder_view_get_n_selected_files(fv) == 0) /* marks are for the selected files and folders */
+    {
+        GtkWidget* marks = gtk_ui_manager_get_widget(win->ui, "/FileViewPopup/FolderMarks");
+
+        if (marks)
+            gtk_widget_hide(marks);
+    }
+    ctx_hide_unusable(menu);
     ctx_tag_menu(menu, menu);
     gtk_menu_popup(GTK_MENU(menu), NULL, NULL, ctx_menu_position, pos, button, time); /* "show" updates the marks */
 }
