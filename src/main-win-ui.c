@@ -264,7 +264,7 @@ static GtkActionEntry main_win_actions[]=
         {"Cut", GTK_STOCK_CUT, N_("C_ut"), NULL, NULL, G_CALLBACK(bounce_action)},
         {"Copy", GTK_STOCK_COPY, NULL, NULL, NULL, G_CALLBACK(bounce_action)},
         {"Paste", GTK_STOCK_PASTE, NULL, NULL, NULL, G_CALLBACK(bounce_action)},
-        {"PasteRename", GTK_STOCK_PASTE, N_("Paste _with Auto Rename"), "<Ctrl><Shift>V", NULL, G_CALLBACK(on_paste_auto_rename)},
+        {"PasteRename", GTK_STOCK_PASTE, N_("Paste, Auto Rename"), "<Ctrl><Shift>V", NULL, G_CALLBACK(on_paste_auto_rename)},
         {"ToTrash", GTK_STOCK_DELETE, N_("Move to _Trash"), "", NULL, G_CALLBACK(on_trash)},
         {"Del", GTK_STOCK_REMOVE, NULL, "", NULL, G_CALLBACK(on_del)},
         {"CopyPath", NULL, N_("Copy Pat_h(s)"), NULL, NULL, G_CALLBACK(on_copy_path)},

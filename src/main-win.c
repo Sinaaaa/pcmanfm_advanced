@@ -2849,7 +2849,6 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
     ctx_update_location_actions(win, fv);
     ctx_update_archive_items(win, fv);
     ctx_set_label(win->ui, "/FileViewPopup/FolderMarks", _("Marks")); /* ">" is added below */
-    ctx_set_label(win->ui, "/FileViewPopup/PasteRename", _("Paste, Auto Rename"));
     if (fm_folder_view_get_n_selected_files(fv) == 0) /* marks are for the selected files and folders */
     {
         GtkWidget* marks = gtk_ui_manager_get_widget(win->ui, "/FileViewPopup/FolderMarks");
@@ -2857,7 +2856,8 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
         if (marks)
             gtk_widget_hide(marks);
     }
-    ctx_hide_unusable(menu);
+    update_folder_marks_menu(win); /* the strips are enabled by the selection, and "show" is too late: */
+    ctx_hide_unusable(menu);      /* what is not enabled here is left out */
     ctx_tag_menu(menu, menu);
     gtk_menu_popup(GTK_MENU(menu), NULL, NULL, ctx_menu_position, pos, button, time); /* "show" updates the marks */
 }
