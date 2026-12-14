@@ -2097,7 +2097,7 @@ static void fill_marks_menu(GtkUIManager* ui, const char* path, FmMainWin* win)
         item = gtk_menu_item_new();
         gtk_style_context_add_class(gtk_widget_get_style_context(item),
                             "fm-mark-strip-item");
-        gtk_widget_set_size_request(strip, 172, 14);
+        gtk_widget_set_size_request(strip, 132, 14);
         gtk_widget_set_halign(strip, GTK_ALIGN_START);
         gtk_widget_set_hexpand(strip, FALSE);
         gtk_widget_set_margin_top(strip, 2);

@@ -285,8 +285,8 @@ static GtkActionEntry main_win_actions[]=
         /* other see below: 'ShowHidden' 'ShowStatus' 'Fullscreen' 'IconView'... */
         {"FolderView", "view-choose", N_("Fo_lder View Mode"), NULL, NULL, NULL},
         {"Sort", NULL, N_("S_ort Files"), NULL, NULL, NULL},
-        {"FolderMarks", NULL, N_("Mar_king of the selected file"), NULL, NULL, NULL},
-        {"MarkClear", NULL, N_("_Clear Mark of Selected File"), NULL, N_("Remove the color mark of the selected items"), G_CALLBACK(on_folder_mark_clear)},
+        {"FolderMarks", NULL, N_("Mar_ks"), NULL, NULL, NULL},
+        {"MarkClear", NULL, N_("_Clear Marks of Selected"), NULL, N_("Remove the color mark of the selected items"), G_CALLBACK(on_folder_mark_clear)},
         {"SizeBigger", GTK_STOCK_ZOOM_IN, N_("Zoom _In"), "<Ctrl>KP_Add", NULL, G_CALLBACK(on_size_increment)},
         {"SizeSmaller", GTK_STOCK_ZOOM_OUT, N_("Zoom O_ut"), "<Ctrl>KP_Subtract", NULL, G_CALLBACK(on_size_decrement)},
         {"SizeDefault", GTK_STOCK_ZOOM_100, NULL, "<Ctrl>0", NULL, G_CALLBACK(on_size_default)},
