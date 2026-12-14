@@ -1114,7 +1114,15 @@ static char *compact_menu_css(const char *cls)
 
     /* ".<cls>.fm-fit-N menuitem": the entries of a menu whose column of check marks is N pixels wide */
     for (n = 1; n <= MENU_FIT_MAX; n++)
-        g_string_append_printf(fit, ".%s.fm-fit-%d menuitem {margin-right: -%dpx;}", cls, n, n);
+    {
+        g_string_append_printf(fit,
+            ".%s.fm-fit-%d menuitem {margin-right: -%dpx;}",
+            cls, n, n);
+
+        g_string_append_printf(fit,
+            ".%s.fm-fit-%d menuitem.fm-mark-strip-item {margin-right: 0;}",
+            cls, n);
+    }
     css = g_strdup_printf(
         ".%s {padding: 2px 0; margin: 0;}"
         ".%s menuitem {min-height: 0; min-width: 0; margin: 0; padding: %dpx %dpx %dpx %dpx;}"
@@ -2087,6 +2095,8 @@ static void fill_marks_menu(GtkUIManager* ui, const char* path, FmMainWin* win)
         gpointer color = GUINT_TO_POINTER(fm_folder_marks_color(mi));
 
         item = gtk_menu_item_new();
+        gtk_style_context_add_class(gtk_widget_get_style_context(item),
+                            "fm-mark-strip-item");
         gtk_widget_set_size_request(strip, 172, 14);
         gtk_widget_set_halign(strip, GTK_ALIGN_START);
         gtk_widget_set_hexpand(strip, FALSE);
