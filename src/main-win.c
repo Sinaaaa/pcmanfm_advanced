@@ -2593,6 +2593,18 @@ static void ctx_update_location_actions(FmMainWin* win, FmFolderView* fv)
         fm_path_unref(parent);
 }
 
+/* Go menu: refresh Open Containing Folder / Show File when the Go menu
+ * is about to be shown. ctx_update_location_actions() sets sensitivity
+ * on the shared GtkAction, so this updates both the right-click popup
+ * and the Go menu. In the Go menu the items stay visible and are just
+ * greyed out (the popup hides unusable items via ctx_hide_unusable(),
+ * which never runs on the menubar). */
+static void on_go_menu_show(GtkWidget* menu, FmMainWin* win)
+{
+    if (win->folder_view)
+        ctx_update_location_actions(win, win->folder_view);
+}
+
 /* the names of the selected files, one per line */
 static void on_copy_file_name(GtkAction* act, FmMainWin* win)
 {
@@ -3237,6 +3249,13 @@ static void fm_main_win_init(FmMainWin *win)
 
         if (view_menu)
             g_signal_connect(view_menu, "show", G_CALLBACK(on_view_menu_show), win);
+    }
+    {
+        GtkWidget* go_item = gtk_ui_manager_get_widget(ui, "/menubar/GoMenu");
+        GtkWidget* go_menu = go_item ? gtk_menu_item_get_submenu(GTK_MENU_ITEM(go_item)) : NULL;
+
+        if (go_menu)
+            g_signal_connect(go_menu, "show", G_CALLBACK(on_go_menu_show), win);
     }
     /* the color strips, one per palette entry, below "Clear" and the separator */
     fill_marks_menu(ui, "/menubar/ViewMenu/FolderMarks", win);
