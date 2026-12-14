@@ -131,75 +131,7 @@ static void hide_pref_label(GtkWidget* w)
     g_list_free(kids);
 }
 
-/* hide a combo of the preferences dialog together with its label */
-static void hide_pref_row(GtkBuilder* builder, const char* name)
-{
-    GtkWidget* combo = GTK_WIDGET(gtk_builder_get_object(builder, name));
 
-    if (!combo)
-        return;
-    hide_pref_label(combo);
-    gtk_widget_set_no_show_all(combo, TRUE);
-    gtk_widget_hide(combo);
-}
-
-/* Hide the bold section header above a hidden row. The header (e.g. "Default View"
- * in pref.ui) has no id of its own and is not the row's mnemonic label, so it is
- * found by position: the nearest bold label before the row's widget in its
- * parent container. Only a label with bold markup/attributes is hidden, so a
- * plain row label is never mistaken for a section header. */
-static void hide_pref_section_header(GtkBuilder* builder, const char* name)
-{
-    GtkWidget* w = GTK_WIDGET(gtk_builder_get_object(builder, name));
-    GtkWidget* parent;
-    GList *kids, *l;
-    GtkWidget* header = NULL;
-
-    if (!w)
-        return;
-    parent = gtk_widget_get_parent(w);
-    if (!parent || !GTK_IS_CONTAINER(parent))
-        return;
-    kids = gtk_container_get_children(GTK_CONTAINER(parent));
-    for (l = kids; l; l = l->next)
-    {
-        GtkWidget* kid = l->data;
-
-        if (kid == w)
-            break;
-        if (GTK_IS_LABEL(kid))
-        {
-            const char* text = gtk_label_get_label(GTK_LABEL(kid));
-            PangoAttrList* attrs = gtk_label_get_attributes(GTK_LABEL(kid));
-            gboolean bold = text && strstr(text, "<b>") != NULL;
-
-            if (!bold && attrs)
-            {
-                PangoAttrIterator* it = pango_attr_list_get_iterator(attrs);
-                GSList* list;
-
-                for (list = pango_attr_iterator_get_attrs(it); list; list = list->next)
-                {
-                    PangoAttribute* attr = list->data;
-
-                    if (attr->klass->type == PANGO_ATTR_WEIGHT
-                        && ((PangoAttrInt*)attr)->value >= PANGO_WEIGHT_BOLD)
-                        bold = TRUE;
-                }
-                g_slist_free_full(list, (GDestroyNotify)pango_attribute_destroy);
-                pango_attr_iterator_destroy(it);
-            }
-            if (bold)
-                header = kid; /* nearest bold label: a section header, not a row label */
-        }
-    }
-    g_list_free(kids);
-    if (header)
-    {
-        gtk_widget_set_no_show_all(header, TRUE);
-        gtk_widget_hide(header);
-    }
-}
 
 static void on_combo_changed(GtkComboBox* combo, gpointer _off)
 {
@@ -2236,18 +2168,10 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(gtk_builder_get_object(builder, "go_home_on_unmount")), TRUE);
         g_signal_connect(gtk_builder_get_object(builder, "close_on_unmount"),
                          "toggled", G_CALLBACK(on_close_on_unmount_toggled), app_config);
-        /* View Mode combo removed: redundant with the toolbar zoom / folder settings.
-         * Its "Default View" section header has no id in pref.ui, so hide it too,
-         * or it is left as a bold title with nothing under it. */
-        hide_pref_row(builder, "view_mode");
-        hide_pref_section_header(builder, "view_mode");
 
         /* 'Display' tab */
         /* the sizes of the file views are the zoom levels (icon_size_s/m/xl/xxl in
          * pcmanfm.conf, see tab-page.c); these three settings were not used for that */
-        hide_pref_row(builder, "big_icon_size");
-        hide_pref_row(builder, "small_icon_size");
-        hide_pref_row(builder, "thumbnail_size");
         INIT_ICON_SIZES(builder, pane_icon_size);
 
         INIT_BOOL(builder, FmConfig, show_thumbnail, NULL);
