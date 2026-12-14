@@ -894,6 +894,7 @@ extern char* fm_ctxmenu_font;
 extern const int fm_ctxmenu_default_pt;
 extern gint fm_tab_height;
 extern gint fm_menu_item_gap;
+extern gint fm_mark_strip_width;
 extern char* fm_location_font;
 extern gint fm_toolbar_icon_size;
 extern gint fm_statusbar_height;
@@ -1607,6 +1608,13 @@ static void on_menu_item_gap_set(GtkSpinButton* spin, gpointer unused)
     fm_config_emit_changed(fm_config, "ctxmenu_style");
 }
 
+/* width of the color strips in View > Marks */
+static void on_mark_strip_width_set(GtkSpinButton* spin, gpointer unused)
+{
+    fm_mark_strip_width = gtk_spin_button_get_value_as_int(spin);
+    /* applied the next time a Marks menu is opened (update_folder_marks_menu) */
+}
+
 static void on_tab_height_set(GtkSpinButton* spin, gpointer unused)
 {
     fm_tab_height = gtk_spin_button_get_value_as_int(spin);
@@ -1807,6 +1815,21 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_widget_set_tooltip_text(btn, _("The room above and below the text of each entry of the menus of the menu bar "
                                        "and of the right click menu, in total"));
     g_signal_connect(btn, "value-changed", G_CALLBACK(on_menu_item_gap_set), NULL);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    /* width of the color strips in View > Marks */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Marks color strip _width (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(24, 400, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_mark_strip_width);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Width of the color strips in View > Marks and in the file view's right-click menu"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_mark_strip_width_set), NULL);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
     gtk_widget_set_margin_top(row, 6);

@@ -59,6 +59,7 @@ char* fm_location_font = NULL; /* font of the location bar; NULL = the theme's *
 gint fm_toolbar_icon_size = 0; /* pixel size of the toolbar icons and size buttons; 0 = the theme's */
 char* fm_tabs_font = NULL; /* font of the tab labels; NULL = the theme's */
 gint fm_menu_item_gap = 2; /* space between the entries of the popup menus, in pixels (main-win.c) */
+gint fm_mark_strip_width = 132; /* width of the color strips in View > Marks, in pixels (main-win.c) */
 gint fm_tab_height = 0; /* height of the tabs in pixels; 0 = the theme's */
 char* fm_ctxmenu_font = NULL; /* font of the right click menu of the file view; NULL = the theme's font, at fm_ctxmenu_default_pt */
 const int fm_ctxmenu_default_pt = 8; /* the size of that menu while no font is chosen */
@@ -588,6 +589,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_tabs_font = NULL;
     fm_tab_height = 0;
     fm_menu_item_gap = 2;
+    fm_mark_strip_width = 132;
     fm_cut_label_rgb = 0x000000;
     cfg->splitter_pos = 123; /* width of the side pane, Preferences > Display */
     cfg->max_tab_chars = 32;
@@ -838,6 +840,8 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
         fm_tab_height = CLAMP(fm_tab_height, 0, 100);
         fm_key_file_get_int(kf, "ui", "menu_item_gap", &fm_menu_item_gap);
         fm_menu_item_gap = CLAMP(fm_menu_item_gap, 0, 20);
+        fm_key_file_get_int(kf, "ui", "mark_strip_width", &fm_mark_strip_width);
+        fm_mark_strip_width = CLAMP(fm_mark_strip_width, 24, 400);
         sf = g_key_file_get_string(kf, "ui", "location_font", NULL);
         if (sf)
         {
@@ -1406,7 +1410,8 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
             g_string_append_printf(buf, "statusbar_font=%s\n", fm_statusbar_font);
         if (fm_tabs_font && fm_tabs_font[0])
             g_string_append_printf(buf, "tab_font=%s\n", fm_tabs_font);
-        g_string_append_printf(buf, "tab_height=%d\nmenu_item_gap=%d\n", fm_tab_height, fm_menu_item_gap);
+        g_string_append_printf(buf, "tab_height=%d\nmenu_item_gap=%d\nmark_strip_width=%d\n",
+                               fm_tab_height, fm_menu_item_gap, fm_mark_strip_width);
         if (fm_location_font && fm_location_font[0])
             g_string_append_printf(buf, "location_font=%s\n", fm_location_font);
         g_string_append_printf(buf, "toolbar_icon_size=%d\n", fm_toolbar_icon_size);

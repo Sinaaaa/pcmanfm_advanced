@@ -60,6 +60,7 @@ extern char* fm_menubar_font;
 extern char* fm_tabs_font;
 extern gint fm_tab_height;
 extern gint fm_menu_item_gap; /* app-config.c: Preferences > Display */
+extern gint fm_mark_strip_width; /* app-config.c: Preferences > Display */
 extern char* fm_location_font;
 extern gint fm_toolbar_icon_size;
 
@@ -451,6 +452,7 @@ static void update_folder_marks_menu(FmMainWin* win)
                 continue;
             gtk_widget_set_sensitive(kid, n_sel > 0);
             strip = gtk_bin_get_child(GTK_BIN(kid));
+            gtk_widget_set_size_request(strip, fm_mark_strip_width, 14);
             g_object_set_data(G_OBJECT(strip), "fm-mark-checked", (common && color == common) ? GINT_TO_POINTER(1) : NULL);
             gtk_widget_queue_draw(strip);
         }
@@ -2097,7 +2099,7 @@ static void fill_marks_menu(GtkUIManager* ui, const char* path, FmMainWin* win)
         item = gtk_menu_item_new();
         gtk_style_context_add_class(gtk_widget_get_style_context(item),
                             "fm-mark-strip-item");
-        gtk_widget_set_size_request(strip, 132, 14);
+        gtk_widget_set_size_request(strip, fm_mark_strip_width, 14);
         gtk_widget_set_halign(strip, GTK_ALIGN_START);
         gtk_widget_set_hexpand(strip, FALSE);
         gtk_widget_set_margin_top(strip, 2);
