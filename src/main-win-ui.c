@@ -49,6 +49,7 @@ static const char ctx_menu_xml[] =
   "<menuitem action='Copy'/>"
   "<menuitem action='Paste'/>"
   "<menuitem action='PasteRename'/>"
+  "<menuitem action='EmptyTrash'/>"  /* only in the trash can, on empty space, see ctx_menu_show() */
   "<menuitem action='ToTrash'/>"
   "<menuitem action='Del'/>"
   "<menuitem action='CopyPath'/>"
@@ -332,6 +333,7 @@ static GtkActionEntry main_win_actions[]=
         {"ExtractHere", NULL, N_("Extract _Here"), NULL, N_("Extract the selected archives into the folder they are in"), G_CALLBACK(on_extract_here)},
         {"Compress", NULL, N_("Co_mpress..."), NULL, N_("Add the selected files to an archive"), G_CALLBACK(on_compress)},
         {"CtxProp", GTK_STOCK_PROPERTIES, N_("Propertie_s"), NULL, N_("Properties of the selected files, or of this folder if nothing is selected"), G_CALLBACK(on_ctx_properties)},
+        {"EmptyTrash", NULL, N_("Empty Trash Can"), NULL, N_("Delete everything in the trash can for good"), G_CALLBACK(on_empty_trash)},
         {"CopyFileName", NULL, N_("Copy File Name"), NULL, N_("Copy the name of the selected file to the clipboard"), G_CALLBACK(on_copy_file_name)},
         {"OpenContaining", NULL, N_("Open Containing Folder"), NULL, N_("Open the folder of the selected file in a new tab"), G_CALLBACK(on_open_containing_folder)},
         {"ShowFile", NULL, N_("Show File"), NULL, N_("Open the folder of the selected file in a new tab and select the file there"), G_CALLBACK(on_show_file)},

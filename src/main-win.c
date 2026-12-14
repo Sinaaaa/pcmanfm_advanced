@@ -150,6 +150,7 @@ static void on_catfish_search(GtkAction* act, FmMainWin* win);
 void fm_main_win_apply_search_keys(void);
 static void on_extract_to_subfolder(GtkAction* act, FmMainWin* win);
 static void on_copy_file_name(GtkAction* act, FmMainWin* win);
+static void on_empty_trash(GtkAction* act, FmMainWin* win);
 static void on_ctx_properties(GtkAction* act, FmMainWin* win);
 static void on_extract_here(GtkAction* act, FmMainWin* win);
 static void on_compress(GtkAction* act, FmMainWin* win);
@@ -2628,6 +2629,12 @@ static void on_go_menu_show(GtkWidget* menu, FmMainWin* win)
         ctx_update_location_actions(win, win->folder_view);
 }
 
+/* right-click menu on empty space in the trash can; libfm asks for the confirmation itself */
+static void on_empty_trash(GtkAction* act, FmMainWin* win)
+{
+    fm_empty_trash(GTK_WINDOW(win));
+}
+
 /* the names of the selected files, one per line */
 static void on_copy_file_name(GtkAction* act, FmMainWin* win)
 {
@@ -3079,6 +3086,12 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
 
         if (GTK_IS_LABEL(tl))
             gtk_label_set_use_underline(GTK_LABEL(tl), TRUE);
+    }
+    {   /* "Empty Trash Can": only while the trash can is shown, and only on empty space */
+        GtkAction* et = gtk_ui_manager_get_action(win->ui, "/FileViewPopup/EmptyTrash");
+
+        if (et)
+            gtk_action_set_sensitive(et, win_shows_trash(win) && fm_folder_view_get_n_selected_files(fv) == 0);
     }
     ctx_update_location_actions(win, fv);
     ctx_update_archive_items(win, fv);
