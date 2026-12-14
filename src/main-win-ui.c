@@ -140,16 +140,7 @@ static const char main_menu_xml[] =
       "<menuitem action='SortIgnoreCase'/>"
 #endif
     "</menu>"
-    "<menu action='FolderView'>"
-#if FM_CHECK_VERSION(1, 2, 0)
-      "<placeholder name='ViewModes'/>"
-#else
-      "<menuitem action='IconView'/>"
-      "<menuitem action='ThumbnailView'/>"
-      "<menuitem action='CompactView'/>"
-      "<menuitem action='ListView'/>"
-#endif
-    "</menu>"
+    /* FolderView (icon/list/...) removed: zoom buttons and per-folder settings cover this */
     "<menuitem action='SavePerFolder'/>"
     "<menu action='FolderMarks'>"
       "<menuitem action='MarkClear'/>"
@@ -183,10 +174,6 @@ static const char main_menu_xml[] =
     "<separator/>"
     "<menuitem action='DualPane'/>"
     "<menuitem action='Fullscreen' />"
-    "<separator/>"
-    "<menuitem action='SizeBigger'/>"
-    "<menuitem action='SizeSmaller'/>"
-    "<menuitem action='SizeDefault'/>"
 #if FM_CHECK_VERSION(1, 0, 2)
     "<separator/>"
     "<menuitem action='Filter'/>"
@@ -212,7 +199,10 @@ static const char main_menu_xml[] =
   "</menu>"
   "<menu action='ToolMenu'>"
     "<menuitem action='Term'/>"
-    "<menuitem action='ExtractToSubfolder'/>"
+    "<menu action='ExtractMenu'>"  /* same as the right-click menu; greyed out when not useful */
+      "<menuitem action='ExtractToSubfolder'/>"
+      "<menuitem action='ExtractHere'/>"
+    "</menu>"
     "<menuitem action='Catfish'/>"
 #if FM_CHECK_VERSION(1, 0, 2)
     "<menuitem action='Search'/>"
@@ -266,7 +256,7 @@ static GtkActionEntry main_win_actions[]=
         {"Paste", GTK_STOCK_PASTE, NULL, NULL, NULL, G_CALLBACK(bounce_action)},
         {"PasteRename", GTK_STOCK_PASTE, N_("Paste, Auto Rename"), "<Ctrl><Shift>V", NULL, G_CALLBACK(on_paste_auto_rename)},
         {"ToTrash", GTK_STOCK_DELETE, N_("Move to _Trash"), "", NULL, G_CALLBACK(on_trash)},
-        {"Del", GTK_STOCK_REMOVE, NULL, "", NULL, G_CALLBACK(on_del)},
+        {"Del", GTK_STOCK_REMOVE, N_("_Delete"), "", NULL, G_CALLBACK(on_del)},
         {"CopyPath", NULL, N_("Copy Pat_h(s)"), NULL, NULL, G_CALLBACK(on_copy_path)},
         {"Rename", NULL, N_("R_ename..."), "F2", NULL, G_CALLBACK(on_rename)},
         {"Duplicate", NULL, N_("D_uplicate..."), "<Ctrl>U", NULL, NULL},

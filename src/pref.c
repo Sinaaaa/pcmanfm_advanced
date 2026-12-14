@@ -1348,32 +1348,13 @@ static void init_open_confirm_row(GtkBuilder* builder)
     gtk_widget_show_all(row);
 }
 
-/* "[ ] Use the classic right click menu" */
-extern gboolean fm_classic_context_menu; /* app-config.c */
-
-static void on_classic_context_menu_toggled(GtkToggleButton* btn, gpointer unused)
-{
-    fm_classic_context_menu = gtk_toggle_button_get_active(btn); /* used from the next right click on */
-}
+/* classic right-click menu option removed: the custom menu is the default */
+extern gboolean fm_classic_context_menu; /* app-config.c — still loaded/saved, always off in the UI */
 
 static void init_classic_context_menu_row(GtkBuilder* builder)
 {
-    GtkWidget *box = find_advanced_box(builder), *btn;
-
-    if (!box)
-    {
-        g_warning("pref: no place found for the classic right click menu option");
-        return;
-    }
-    btn = gtk_check_button_new_with_mnemonic(_("Use the _classic right click menu in the file view"));
-    gtk_widget_set_tooltip_text(btn, _("Off: right clicking in the file view shows the menu of this program "
-                                       "(for now the same entries as the View menu). On: the menus of the "
-                                       "library are shown instead (Open, Cut, Copy, Paste, Properties, ...)."));
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(btn), fm_classic_context_menu);
-    g_signal_connect(btn, "toggled", G_CALLBACK(on_classic_context_menu_toggled), NULL);
-    gtk_widget_set_margin_top(btn, 3);
-    gtk_box_pack_start(GTK_BOX(box), btn, FALSE, FALSE, 0);
-    gtk_widget_show_all(btn);
+    /* no Preferences row any more */
+    (void)builder;
 }
 
 /* "[ ] Enable staged size calculation beyond the file limit" */
@@ -1612,7 +1593,6 @@ static void on_menu_item_gap_set(GtkSpinButton* spin, gpointer unused)
 static void on_mark_strip_width_set(GtkSpinButton* spin, gpointer unused)
 {
     fm_mark_strip_width = gtk_spin_button_get_value_as_int(spin);
-    /* applied the next time a Marks menu is opened (update_folder_marks_menu) */
 }
 
 static void on_tab_height_set(GtkSpinButton* spin, gpointer unused)
@@ -2198,8 +2178,8 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(gtk_builder_get_object(builder, "go_home_on_unmount")), TRUE);
         g_signal_connect(gtk_builder_get_object(builder, "close_on_unmount"),
                          "toggled", G_CALLBACK(on_close_on_unmount_toggled), app_config);
-        INIT_COMBO(builder, FmAppConfig, view_mode, NULL);
-        /* FIXME: translate FmStandardViewMode <-> GtkListStore index */
+        /* View Mode combo removed: redundant with the toolbar zoom / folder settings */
+        hide_pref_row(builder, "view_mode");
 
         /* 'Display' tab */
         /* the sizes of the file views are the zoom levels (icon_size_s/m/xl/xxl in

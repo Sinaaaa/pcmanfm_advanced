@@ -566,15 +566,50 @@ static void on_folder_view_sel_changed(FmFolderView* fv, gint n_sel, FmMainWin* 
 #endif
           if (!fm_file_info_is_shortcut(fi) && !fm_file_info_is_desktop_entry(fi))
             has_selected = TRUE;
-        /* 'Extract to New Subfolder' is for one archive, so nothing is looked at
-           when more than one file is selected (a big selection is costly to list) */
-        can_extract = archiver && is_extractable_archive(archiver, fi);
+        /* Extract to New Subfolder: one archive only */
+        can_extract = archiver && is_extractable_archive(archiver, fi)
+                      && fm_path_is_native(fm_file_info_get_path(fi));
         fm_file_info_list_unref(files);
+    }
+    else if (n_sel > 1 && n_sel <= 200) /* same limit as the right-click archive scan */
+    {
+        /* Extract Here: every selected item is a local archive */
+        FmArchiver *archiver = fm_archiver_get_default();
+        FmFileInfoList *files = archiver ? fm_folder_view_dup_selected_files(fv) : NULL;
+        gboolean all = (files != NULL);
+        GList *l;
+
+        for (l = files ? fm_file_info_list_peek_head_link(files) : NULL; l; l = l->next)
+        {
+            FmFileInfo *fi = FM_FILE_INFO(l->data);
+
+            if (!fm_path_is_native(fm_file_info_get_path(fi))
+                || !is_extractable_archive(archiver, fi))
+            {
+                all = FALSE;
+                break;
+            }
+        }
+        if (files)
+            fm_file_info_list_unref(files);
+        can_extract = all; /* parent Extract menu; subfolder entry stays off when n_sel != 1 */
     }
     act = gtk_ui_manager_get_action(win->ui, "/menubar/EditMenu/Rename");
     gtk_action_set_sensitive(act, has_selected);
-    act = gtk_ui_manager_get_action(win->ui, "/menubar/ToolMenu/ExtractToSubfolder");
-    gtk_action_set_sensitive(act, can_extract);
+    /* Tools > Extract submenu: grey out when not useful (do not hide) */
+    act = gtk_ui_manager_get_action(win->ui, "/menubar/ToolMenu/ExtractMenu");
+    if (act)
+        gtk_action_set_sensitive(act, can_extract);
+    act = gtk_ui_manager_get_action(win->ui, "/menubar/ToolMenu/ExtractMenu/ExtractToSubfolder");
+    if (!act)
+        act = gtk_ui_manager_get_action(win->ui, "/menubar/ToolMenu/ExtractToSubfolder");
+    if (act)
+        gtk_action_set_sensitive(act, can_extract && n_sel == 1);
+    act = gtk_ui_manager_get_action(win->ui, "/menubar/ToolMenu/ExtractMenu/ExtractHere");
+    if (!act)
+        act = gtk_ui_manager_get_action(win->ui, "/menubar/ToolMenu/ExtractHere");
+    if (act)
+        gtk_action_set_sensitive(act, can_extract);
     if (prof && n_sel >= 2)
         g_debug("selprof win: n=%d | menu actions and the rest of the window's handler %.2f ms",
                 n_sel, (g_get_monotonic_time() - t_enter) / 1000.0);
@@ -3066,11 +3101,12 @@ static void fm_main_win_init(FmMainWin *win)
     gtk_action_group_add_toggle_actions(act_grp, main_win_toggle_actions,
                                         G_N_ELEMENTS(main_win_toggle_actions), win);
 #if FM_CHECK_VERSION(1, 2, 0)
-    /* generate list of modes dynamically from FmStandardView widget data */
+    /* view-mode radio actions still exist for internal state / Ctrl+1..4, but are
+       no longer listed under View > Folder View Mode (removed from the menu) */
     radio_group = NULL;
     is_first = TRUE;
     str = g_string_new("ViewMode:");
-    xml = g_string_new("<menubar><menu action='ViewMenu'><menu action='FolderView'><placeholder name='ViewModes'>");
+    xml = g_string_new("<menubar><menu action='ViewMenu'>");
     accel_str[6] = '1';
     for(i = 0; i < fm_standard_view_get_n_modes(); i++)
     {
@@ -3094,12 +3130,11 @@ static void fm_main_win_init(FmMainWin *win)
             }
             is_first = FALSE;
             g_object_unref(mode_action);
-            g_string_append_printf(xml, "<menuitem action='%s'/>", str->str);
+            /* no <menuitem> — Folder View Mode submenu was removed */
             accel_str[6]++; /* <Ctrl>2 and so on */
             g_string_truncate(str, 9); /* reset it to just "ViewMode:" */
         }
     }
-    g_string_append(xml, "</placeholder></menu>"); /* it will be continued below */
 #else
     gtk_action_group_add_radio_actions(act_grp, main_win_mode_actions,
                                        G_N_ELEMENTS(main_win_mode_actions),
