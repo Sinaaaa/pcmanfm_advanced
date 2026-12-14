@@ -2984,8 +2984,8 @@ void fm_main_win_ctx_menu_key(FmMainWin* win, FmFolderView* fv)
     ctx_menu_show(win, fv, NULL);
 }
 
-/* @fi: the item that was clicked, NULL for the empty space (or the keyboard). Not used yet by the menu, which
- * is the same for both; the selection is already what it should be. */
+/* @fi: the item that was clicked, NULL for the empty space (or the keyboard). The menu is the same for both
+ * except "Sort", which is only shown when nothing is selected; the selection is already what it should be. */
 static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
 {
     GtkWidget* menu = g_object_get_data(G_OBJECT(win), CTX_MENU_KEY);
@@ -3039,6 +3039,13 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
     ctx_update_location_actions(win, fv);
     ctx_update_archive_items(win, fv);
     ctx_set_label(win->ui, "/FileViewPopup/FolderMarks", _("Marks")); /* ">" is added below */
+    if (fm_folder_view_get_n_selected_files(fv) > 0) /* Sort is for the folder, only on empty space */
+    {
+        GtkWidget* sort = gtk_ui_manager_get_widget(win->ui, "/FileViewPopup/Sort");
+
+        if (sort)
+            gtk_widget_hide(sort);
+    }
     if (fm_folder_view_get_n_selected_files(fv) == 0) /* marks are for the selected files and folders */
     {
         GtkWidget* marks = gtk_ui_manager_get_widget(win->ui, "/FileViewPopup/FolderMarks");

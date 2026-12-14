@@ -39,7 +39,8 @@
  * are never shown, and entries that cannot be used now are left out, see ctx_menu_show(). "Extract to
  * New Subfolder" is the Tools menu's, in a submenu with "Extract Here"; "Compress..." is libfm's. "Copy File Name", "Open Containing Folder" and "Show File" are only here
  * (the last two are for search results, see ctx_update_location_actions()). Left out of the Edit menu's list: Create Link, Move to,
- * Copy to, Select All, Invert Selection, Preferences. */
+ * Copy to, Select All, Invert Selection, Preferences. "Sort" is the View menu's Sort submenu, copied verbatim,
+ * and is only shown when nothing is selected, see ctx_menu_show() in main-win.c. */
 static const char ctx_menu_xml[] =
 "<popup name='FileViewPopup'>"
   "<menuitem action='Undo'/>"
@@ -68,6 +69,26 @@ static const char ctx_menu_xml[] =
     "<menuitem action='ExtractHere'/>"
   "</menu>"
   "<menuitem action='Compress'/>"  /* only shown for other files */
+  "<separator/>"
+  "<menu action='Sort'>"
+    "<menuitem action='Asc'/>"
+    "<menuitem action='Desc'/>"
+    "<separator/>"
+    "<menuitem action='ByName'/>"
+    "<menuitem action='ByMTime'/>"
+    "<menuitem action='BySize'/>"
+    "<menuitem action='ByType'/>"
+#if FM_CHECK_VERSION(1, 2, 0)
+    "<menuitem action='ByExt'/>"
+#endif
+#if FM_CHECK_VERSION(1, 0, 2)
+    "<separator/>"
+#if FM_CHECK_VERSION(1, 2, 0)
+    "<menuitem action='MingleDirs'/>"
+#endif
+    "<menuitem action='SortIgnoreCase'/>"
+#endif
+  "</menu>"
   "<separator/>"
   "<menu action='FolderMarks'>"
     "<menuitem action='MarkClear'/>"
