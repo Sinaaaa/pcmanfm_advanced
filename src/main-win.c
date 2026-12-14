@@ -467,9 +467,30 @@ static void on_view_menu_show(GtkWidget* menu, FmMainWin* win)
     update_folder_marks_menu(win);
 }
 
+/* "Move to Trash" is "Restore to Trash" while the trash can itself is shown. Both the Edit menu
+ * and the right-click menu use the one action "ToTrash", so setting it here changes both. */
+static gboolean win_shows_trash(FmMainWin* win)
+{
+    FmPath* cwd = win->folder_view ? fm_folder_view_get_cwd(win->folder_view) : NULL;
+
+    return cwd && fm_path_is_trash(cwd);
+}
+
+static void update_trash_action(FmMainWin* win, gboolean in_trash)
+{
+    GtkAction* act = gtk_ui_manager_get_action(win->ui, "/menubar/EditMenu/ToTrash");
+
+    if (!act)
+        return;
+    gtk_action_set_label(act, in_trash ? _("_Restore from Trash") : _("Move to _Trash"));
+    gtk_action_set_stock_id(act, in_trash ? GTK_STOCK_UNDELETE : GTK_STOCK_DELETE);
+}
+
 static void update_file_menu(FmMainWin* win, FmPath *path)
 {
     GtkAction *act;
+
+    update_trash_action(win, path && fm_path_is_trash(path));
     /* FmFolderView *fv = win->folder_view; */
     gboolean can_term = pcmanfm_can_open_path_in_terminal(path);
 
@@ -538,6 +559,7 @@ static void on_folder_view_sel_changed(FmFolderView* fv, gint n_sel, FmMainWin* 
     gtk_action_set_sensitive(act, has_selected);
     act = gtk_ui_manager_get_action(win->ui, "/menubar/EditMenu/Copy");
     gtk_action_set_sensitive(act, has_selected);
+    update_trash_action(win, win_shows_trash(win));
     act = gtk_ui_manager_get_action(win->ui, "/menubar/EditMenu/ToTrash");
     gtk_action_set_sensitive(act, has_selected);
     act = gtk_ui_manager_get_action(win->ui, "/menubar/EditMenu/Del");
@@ -3049,6 +3071,15 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
     ctx_show_all_items(menu);
     /* the state of the actions is that of the selection as it is now */
     on_folder_view_sel_changed(fv, fm_folder_view_get_n_selected_files(fv), win);
+    {   /* The action has just set its label again, "_" included, on an item whose "_" was taken
+         * out when the menu was last shown (use_underline is off then): turn it on, so that
+         * ctx_tag_menu() below strips it again. */
+        GtkWidget* ti = gtk_ui_manager_get_widget(win->ui, "/FileViewPopup/ToTrash");
+        GtkWidget* tl = ti ? gtk_bin_get_child(GTK_BIN(ti)) : NULL;
+
+        if (GTK_IS_LABEL(tl))
+            gtk_label_set_use_underline(GTK_LABEL(tl), TRUE);
+    }
     ctx_update_location_actions(win, fv);
     ctx_update_archive_items(win, fv);
     ctx_set_label(win->ui, "/FileViewPopup/FolderMarks", _("Marks")); /* ">" is added below */
@@ -3844,6 +3875,78 @@ static void pcmanfm_trash_files(GtkWindow* parent, FmPathList* files)
                     "Do you want to delete them permanently instead?"), FALSE))
         fm_delete_files(parent, unsupported);
     fm_path_list_unref(unsupported);
+}
+
+/* Put the given items of the trash can back where they were deleted from (the same as
+ * `gio trash --restore`): trash::orig-path is read from each item and the item is moved there.
+ * Missing parent folders are made again; an item is never overwritten. */
+static void pcmanfm_restore_files(GtkWindow* parent, FmPathList* files)
+{
+    GList* l;
+    char* first_error = NULL;
+    int n_failed = 0;
+
+    for (l = fm_path_list_peek_head_link(files); l; l = l->next)
+    {
+        FmPath* path = FM_PATH(l->data);
+        GFile* gf = fm_path_to_gfile(path);
+        GFileInfo* info = g_file_query_info(gf, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH,
+                                            G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+        const char* orig = info ? g_file_info_get_attribute_byte_string(info, G_FILE_ATTRIBUTE_TRASH_ORIG_PATH) : NULL;
+        char* msg = NULL;
+
+        if (!orig)
+            msg = g_strdup(_("the original location is not known (only items directly in the trash can can be restored)"));
+        else
+        {
+            GFile* dest = g_file_new_for_path(orig);
+            GFile* dir = g_file_get_parent(dest);
+            GError* err = NULL;
+
+            if (g_file_query_exists(dest, NULL) ||
+                g_file_query_file_type(dest, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL) != G_FILE_TYPE_UNKNOWN)
+                msg = g_strdup(_("a file with that name already exists at the original location"));
+            else if (dir && !g_file_query_exists(dir, NULL) &&
+                     !g_file_make_directory_with_parents(dir, NULL, &err))
+            {
+                msg = g_strdup(err->message);
+                g_error_free(err);
+            }
+            else if (!g_file_move(gf, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, &err))
+            {
+                msg = g_strdup(err->message);
+                g_error_free(err);
+            }
+            if (dir)
+                g_object_unref(dir);
+            g_object_unref(dest);
+        }
+        if (msg)
+        {
+            n_failed++;
+            if (!first_error)
+            {
+                char* name = fm_path_display_basename(path);
+
+                first_error = g_strdup_printf("%s: %s", name, msg);
+                g_free(name);
+            }
+            g_free(msg);
+        }
+        if (info)
+            g_object_unref(info);
+        g_object_unref(gf);
+    }
+    if (first_error)
+    {
+        char* text = n_failed > 1
+            ? g_strdup_printf(_("%s\n(%d items could not be restored)"), first_error, n_failed)
+            : g_strdup(first_error);
+
+        fm_show_error(parent, _("Cannot restore from trash can"), text);
+        g_free(text);
+        g_free(first_error);
+    }
 }
 
 #if FM_CHECK_VERSION(1, 0, 2)
@@ -4982,7 +5085,10 @@ static void on_trash(GtkAction* act, FmMainWin* win)
     FmPathList* files = fm_folder_view_dup_selected_file_paths(win->folder_view);
     if(files)
     {
-        pcmanfm_trash_files(GTK_WINDOW(win), files);
+        if (win_shows_trash(win))
+            pcmanfm_restore_files(GTK_WINDOW(win), files);
+        else
+            pcmanfm_trash_files(GTK_WINDOW(win), files);
         fm_path_list_unref(files);
     }
 }
@@ -5652,7 +5758,7 @@ static gboolean on_key_press_event(GtkWidget* w, GdkEventKey* evt)
         if (focus && !GTK_IS_EDITABLE(focus)
             && gtk_widget_is_ancestor(focus, GTK_WIDGET(win->folder_view)))
         {
-            if (modifier == GDK_SHIFT_MASK)
+            if (modifier == GDK_SHIFT_MASK || win_shows_trash(win)) /* in the trash: delete for good */
                 on_del(NULL, win);
             else
                 on_trash(NULL, win);
