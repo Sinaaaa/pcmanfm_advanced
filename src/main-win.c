@@ -1104,11 +1104,18 @@ static GtkCssProvider *menubar_provider = NULL;
  * the text (themes give them a size of their own, which makes the rows of such entries taller).
  * The separators are not drawn, they are hidden by the code (menu_hide_separators()).
  * Without the font: see the callers. */
+#define MENU_FIT_MAX 64 /* the widest column of check marks (menu_fit_toggle_column()) that is dealt with */
+
 static char *compact_menu_css(const char *cls)
 {
-    int top = fm_menu_item_gap / 2, bottom = fm_menu_item_gap - top;
+    int top = fm_menu_item_gap / 2, bottom = fm_menu_item_gap - top, n;
+    GString *fit = g_string_new(NULL);
+    char *css;
 
-    return g_strdup_printf(
+    /* ".<cls>.fm-fit-N menuitem": the entries of a menu whose column of check marks is N pixels wide */
+    for (n = 1; n <= MENU_FIT_MAX; n++)
+        g_string_append_printf(fit, ".%s.fm-fit-%d menuitem {margin-right: -%dpx;}", cls, n, n);
+    css = g_strdup_printf(
         ".%s {padding: 2px 0; margin: 0;}"
         ".%s menuitem {min-height: 0; min-width: 0; margin: 0; padding: %dpx %dpx %dpx %dpx;}"
         ".%s menuitem label, .%s menuitem accellabel {min-height: 0; min-width: 0; margin: 0; padding: 0;}"
@@ -1121,6 +1128,13 @@ static char *compact_menu_css(const char *cls)
         cls, cls,
         cls,
         cls);
+    {
+        char *all = g_strconcat(css, fit->str, NULL);
+
+        g_free(css);
+        g_string_free(fit, TRUE);
+        return all;
+    }
 }
 
 /* The lines between groups of entries are not wanted. The ui manager shows its separators again
@@ -1227,6 +1241,83 @@ static void menu_inline_accel(GtkWidget *item)
     g_free(accel);
 }
 
+/* GTK sizes a menu as "the widest entry + 2 x the width of the column of the check marks and
+ * icons + the keys", the column being there for the left side and once more, empty, for the right
+ * side (gtk_menu_get_preferred_width()): a menu with check marks is wider than its text by that
+ * width, as empty room at its right end. The entries are given a negative margin at their right
+ * of exactly that width, so that they ask for that much less. The width is worked out from the
+ * size that the menu asks for, each time it is shown, as it depends on the font and the theme.
+ * Menus without such a column are left as they are. */
+static void menu_fit_toggle_column(GtkWidget *menu)
+{
+    GtkStyleContext *sc = gtk_widget_get_style_context(menu);
+    GtkBorder pad;
+    GList *kids, *l;
+    int menu_min, menu_nat, widest = 0, keys = 0, toggle, old;
+    gboolean was_visible = gtk_widget_get_visible(menu);
+    char name[24];
+
+    if (g_object_get_data(G_OBJECT(menu), "fm-fit-busy")) /* our own show below */
+        return;
+    /* a menu that is not shown asks for no size at all: show it (it is in a window that is not) */
+    if (!was_visible)
+    {
+        g_object_set_data(G_OBJECT(menu), "fm-fit-busy", GINT_TO_POINTER(1));
+        gtk_widget_show(menu);
+    }
+    kids = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (l = kids; l; l = l->next)
+    {
+        GtkWidget *item = GTK_WIDGET(l->data), *label;
+        int cmin, cnat;
+
+        if (!gtk_widget_get_visible(item))
+            continue;
+        gtk_widget_get_preferred_width(item, &cmin, &cnat);
+        widest = MAX(widest, cnat);
+        label = GTK_IS_BIN(item) ? gtk_bin_get_child(GTK_BIN(item)) : NULL;
+        if (GTK_IS_ACCEL_LABEL(label))
+            keys = MAX(keys, (int)gtk_accel_label_get_accel_width(GTK_ACCEL_LABEL(label)));
+    }
+    g_list_free(kids);
+    gtk_widget_get_preferred_width(menu, &menu_min, &menu_nat);
+    gtk_style_context_get_padding(sc, gtk_style_context_get_state(sc), &pad);
+    toggle = (menu_nat - pad.left - pad.right - widest - keys) / 2;
+    if (toggle < 0 || toggle > MENU_FIT_MAX || widest == 0)
+        toggle = 0;
+    old = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(menu), "fm-fit-class"));
+    if (old != toggle)
+    {
+        if (old)
+        {
+            g_snprintf(name, sizeof(name), "fm-fit-%d", old);
+            gtk_style_context_remove_class(sc, name);
+        }
+        if (toggle)
+        {
+            g_snprintf(name, sizeof(name), "fm-fit-%d", toggle);
+            gtk_style_context_add_class(sc, name);
+        }
+        g_object_set_data(G_OBJECT(menu), "fm-fit-class", GINT_TO_POINTER(toggle));
+        /* the entries take on the new style (and so the width that they ask for) only when they are asked
+           for their size again: the window of the menu is sized from that, once, as it opens */
+        kids = gtk_container_get_children(GTK_CONTAINER(menu));
+        for (l = kids; l; l = l->next)
+        {
+            int cmin, cnat;
+
+            gtk_widget_queue_resize(GTK_WIDGET(l->data));
+            gtk_widget_get_preferred_width(GTK_WIDGET(l->data), &cmin, &cnat);
+        }
+        g_list_free(kids);
+    }
+    if (!was_visible)
+    {
+        gtk_widget_hide(menu);
+        g_object_set_data(G_OBJECT(menu), "fm-fit-busy", NULL);
+    }
+}
+
 /* "Create New..." -> "Create New >": a ">" after the text of an entry that opens a submenu */
 static void menu_mark_submenu_label(GtkWidget *item)
 {
@@ -1311,6 +1402,12 @@ static void menubar_tag_menu(GtkWidget *menu)
     {
         gtk_style_context_add_class(gtk_widget_get_style_context(menu), "fm-menubar-menu");
         gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE); /* no room for check marks that are not there */
+        if (!g_object_get_data(G_OBJECT(menu), "fm-fit-wired"))
+        {
+            g_object_set_data(G_OBJECT(menu), "fm-fit-wired", GINT_TO_POINTER(1));
+            g_signal_connect(menu, "show", G_CALLBACK(menu_fit_toggle_column), NULL);
+        }
+        menu_fit_toggle_column(menu); /* before it opens: its window is sized only once */
     }
     if (GTK_IS_MENU(menu))
         menu_hide_separators(menu);
