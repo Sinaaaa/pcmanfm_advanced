@@ -29,6 +29,7 @@
 
 #include <unistd.h> /* for get euid */
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <ctype.h>
 #include <string.h>
 #include <errno.h>
@@ -3591,6 +3592,7 @@ static void on_about(GtkAction* act, FmMainWin* win)
         g_string_append_printf(comments, _("using LibFM ver. %s\n"), fm_version());
 #endif
         g_string_append(comments, _("\nDeveloped by Hon Jen Yee (PCMan)"));
+        g_string_append(comments, _("\nAdditionally slopcoded by Sina in 2026"));        
         gtk_about_dialog_set_comments(about_dlg, comments->str);
         g_string_free(comments, TRUE);
         g_object_unref(builder);
@@ -3882,13 +3884,11 @@ static char* regex_literal(const char* word)
     return g_string_free(out, FALSE);
 }
 
-static FmPath* build_search_path(FmPath* dir, const char* query, gboolean recursive,
-                                 gboolean exclude_folders)
+/* "cat dog" -> (?i)^(?=.*cat)(?=.*dog) ; NULL if the query holds no word */
+static char* build_search_regex(const char* query)
 {
     GString* regex = g_string_new("(?i)^");
     char** words = g_strsplit_set(query, " \t\r\n", -1);
-    char *dir_str, *esc_dir, *esc_regex, *uri;
-    FmPath* result = NULL;
     int i, n_words = 0;
 
     for (i = 0; words[i]; i++)
@@ -3903,13 +3903,36 @@ static FmPath* build_search_path(FmPath* dir, const char* query, gboolean recurs
         n_words++;
     }
     g_strfreev(words);
+    return g_string_free(regex, n_words == 0);
+}
 
-    if (n_words > 0)
+/* @extra_dirs (may be NULL): native paths of more folders to search in, see
+ * collect_matching_dirs() */
+static FmPath* build_search_path(FmPath* dir, const char* query, gboolean recursive,
+                                 gboolean exclude_folders, GPtrArray* extra_dirs)
+{
+    char* regex = build_search_regex(query);
+    char *dir_str, *esc_regex, *uri;
+    GString* dirs;
+    FmPath* result = NULL;
+    guint i;
+
+    if (regex)
     {
         dir_str = fm_path_to_str(dir);
-        /* ',' separates several paths in search:// so it must be escaped */
-        esc_dir = g_uri_escape_string(dir_str, "/", FALSE);
-        esc_regex = g_uri_escape_string(regex->str, NULL, FALSE);
+        dirs = g_string_new(NULL);
+        for (i = 0; i <= (extra_dirs ? extra_dirs->len : 0); i++)
+        {
+            /* ',' separates several paths in search:// so it must be escaped */
+            char* esc = g_uri_escape_string(i == 0 ? dir_str : g_ptr_array_index(extra_dirs, i - 1),
+                                            "/", FALSE);
+
+            if (i > 0)
+                g_string_append_c(dirs, ',');
+            g_string_append(dirs, esc);
+            g_free(esc);
+        }
+        esc_regex = g_uri_escape_string(regex, NULL, FALSE);
         /* hidden files and folders are always searched too */
         /* libfm's search never lets a folder match once a size limit is set,
            yet it still descends into it. A max_size no file can exceed
@@ -3917,8 +3940,8 @@ static FmPath* build_search_path(FmPath* dir, const char* query, gboolean recurs
            min_size=1, keeps empty files). It also avoids libfm not searching
            inside a folder whose own name matched. */
         uri = g_strdup_printf("search://%s%s?recursive=%d&show_hidden=1%s&name_regex=%s",
-                              esc_dir,
-                              g_str_has_suffix(esc_dir, "/") ? "" : "/",
+                              dirs->str,
+                              g_str_has_suffix(dirs->str, "/") ? "" : "/",
                               recursive ? 1 : 0,
                               exclude_folders ? "&max_size=9223372036854775807" : "",
                               esc_regex);
@@ -3926,11 +3949,100 @@ static FmPath* build_search_path(FmPath* dir, const char* query, gboolean recurs
         result = fm_path_new_for_uri(uri);
         g_free(uri);
         g_free(esc_regex);
-        g_free(esc_dir);
+        g_string_free(dirs, TRUE);
         g_free(dir_str);
+        g_free(regex);
     }
-    g_string_free(regex, TRUE);
     return result;
+}
+
+/* ---- folders whose own name matches ----
+ *
+ * When folders are part of the results, libfm does not look inside a folder
+ * whose name matches: /foobug/foocat/foomouse/foo.txt searched for "foo" would
+ * give only foobug. We cannot change that, so we work around it: before the
+ * search tab is opened, a background thread walks the tree and collects every
+ * folder whose name matches (same regular expression, same case rules).
+ * Each of them is then added to the search:// URI as one more folder to search
+ * in. libfm searches every root on its own and still stops at matching
+ * folders, but a stop is now only the border between two roots: every
+ * folder's content is covered by exactly one root (the nearest matching
+ * folder above it, or the folder the search was started in), so nothing is
+ * missing and nothing is listed twice. Symlinks are not followed. */
+#define SEARCH_MAX_EXTRA_DIRS 20000
+
+typedef struct
+{
+    FmMainWin* win; /* weak pointer: NULL once the window is gone */
+    FmPath* cwd;
+    char* query;
+    char* title;
+    char* root;
+    char* regex;
+    GPtrArray* found;
+} SearchPrep;
+
+static void search_prep_free(SearchPrep* sp)
+{
+    if (sp->win)
+        g_object_remove_weak_pointer(G_OBJECT(sp->win), (gpointer*)&sp->win);
+    fm_path_unref(sp->cwd);
+    g_free(sp->query);
+    g_free(sp->title);
+    g_free(sp->root);
+    g_free(sp->regex);
+    g_ptr_array_free(sp->found, TRUE);
+    g_free(sp);
+}
+
+static void collect_matching_dirs(const char* root, GRegex* re, GPtrArray* out)
+{
+    GQueue todo = G_QUEUE_INIT;
+
+    g_queue_push_tail(&todo, g_strdup(root));
+    while (!g_queue_is_empty(&todo))
+    {
+        char* dir = g_queue_pop_head(&todo);
+        GDir* d = g_dir_open(dir, 0, NULL); /* unreadable folders are skipped */
+        const char* name;
+
+        if (d)
+        {
+            while ((name = g_dir_read_name(d)) != NULL)
+            {
+                char* full = g_build_filename(dir, name, NULL);
+                GStatBuf st;
+
+                if (g_lstat(full, &st) == 0 && S_ISDIR(st.st_mode))
+                {
+                    char* disp = g_filename_display_name(name);
+
+                    if (out->len < SEARCH_MAX_EXTRA_DIRS && g_regex_match(re, disp, 0, NULL))
+                        g_ptr_array_add(out, g_strdup(full));
+                    g_free(disp);
+                    g_queue_push_tail(&todo, full);
+                }
+                else
+                    g_free(full);
+            }
+            g_dir_close(d);
+        }
+        g_free(dir);
+    }
+}
+
+static void search_prep_thread(GTask* task, gpointer source, gpointer task_data,
+                               GCancellable* cancellable)
+{
+    SearchPrep* sp = task_data;
+    GRegex* re = g_regex_new(sp->regex, 0, 0, NULL);
+
+    if (re)
+    {
+        collect_matching_dirs(sp->root, re, sp->found);
+        g_regex_unref(re);
+    }
+    g_task_return_boolean(task, TRUE);
 }
 
 /* "cat  dog" -> "S: cat, dog" */
@@ -4116,14 +4228,52 @@ static void on_search_page_loaded(FmTabPage* page, gpointer user_data)
 }
 #endif
 
+static void open_search_tab(FmMainWin* win, FmPath* cwd, const char* query, const char* title,
+                            gboolean recursive, gboolean exclude_folders, GPtrArray* extra_dirs)
+{
+    FmPath* search = build_search_path(cwd, query, recursive, exclude_folders, extra_dirs);
+    gint idx;
+
+    if (!search)
+        return;
+    idx = fm_main_win_add_tab(win, search);
+    if (idx >= 0)
+    {
+        FmTabPage* page = FM_TAB_PAGE(gtk_notebook_get_nth_page(win->notebook, idx));
+        fm_tab_label_set_text(page->tab_label, title);
+#if FM_CHECK_VERSION(1, 2, 0)
+        g_signal_connect(page, "loaded", G_CALLBACK(on_search_page_loaded), NULL);
+#endif
+        /* wide columns (path) should scroll sideways, not get squeezed */
+        if (GTK_IS_SCROLLED_WINDOW(page->folder_view))
+            gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(page->folder_view),
+                                           GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+        gtk_notebook_set_current_page(win->notebook, idx);
+    }
+    fm_path_unref(search);
+}
+
+static void on_search_prep_done(GObject* source, GAsyncResult* res, gpointer user_data)
+{
+    SearchPrep* sp = user_data;
+
+    if (sp->win)
+    {
+        GdkWindow* gw = gtk_widget_get_window(GTK_WIDGET(sp->win));
+
+        if (gw)
+            gdk_window_set_cursor(gw, NULL);
+        open_search_tab(sp->win, sp->cwd, sp->query, sp->title, TRUE, FALSE, sp->found);
+    }
+    search_prep_free(sp);
+}
+
 static void on_search(GtkAction* act, FmMainWin* win)
 {
     FmPath* cwd;
-    FmPath* search;
     char* query = NULL;
     char* title;
     gboolean recursive, exclude_folders;
-    gint idx;
 
     if (!win->current_page)
         return;
@@ -4137,27 +4287,42 @@ static void on_search(GtkAction* act, FmMainWin* win)
     if (!ask_search_options(win, &query, &recursive, &exclude_folders))
         return;
 
-    search = build_search_path(cwd, query, recursive, exclude_folders);
     title = format_search_tab_title(query);
-    g_free(query);
-    if (search)
+    if (recursive && !exclude_folders)
     {
-        idx = fm_main_win_add_tab(win, search);
-        if (idx >= 0)
+        /* folders are in the results: find the matching ones first, see
+         * "folders whose own name matches" above */
+        SearchPrep* sp = g_new0(SearchPrep, 1);
+        GdkWindow* gw = gtk_widget_get_window(GTK_WIDGET(win));
+        GTask* task;
+
+        sp->win = win;
+        g_object_add_weak_pointer(G_OBJECT(win), (gpointer*)&sp->win);
+        sp->cwd = fm_path_ref(cwd);
+        sp->query = query;
+        sp->title = title;
+        sp->root = fm_path_to_str(cwd);
+        sp->regex = build_search_regex(query);
+        sp->found = g_ptr_array_new_with_free_func(g_free);
+        if (gw)
         {
-            FmTabPage* page = FM_TAB_PAGE(gtk_notebook_get_nth_page(win->notebook, idx));
-            fm_tab_label_set_text(page->tab_label, title);
-#if FM_CHECK_VERSION(1, 2, 0)
-            g_signal_connect(page, "loaded", G_CALLBACK(on_search_page_loaded), NULL);
+            GdkCursor* cur = gdk_cursor_new_for_display(gtk_widget_get_display(GTK_WIDGET(win)),
+                                                        GDK_WATCH);
+            gdk_window_set_cursor(gw, cur);
+#if GTK_CHECK_VERSION(3, 0, 0)
+            g_object_unref(cur);
+#else
+            gdk_cursor_unref(cur);
 #endif
-            /* wide columns (path) should scroll sideways, not get squeezed */
-            if (GTK_IS_SCROLLED_WINDOW(page->folder_view))
-                gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(page->folder_view),
-                                               GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
-            gtk_notebook_set_current_page(win->notebook, idx);
         }
-        fm_path_unref(search);
+        task = g_task_new(NULL, NULL, on_search_prep_done, sp);
+        g_task_set_task_data(task, sp, NULL); /* freed in the callback */
+        g_task_run_in_thread(task, search_prep_thread);
+        g_object_unref(task);
+        return;
     }
+    open_search_tab(win, cwd, query, title, recursive, exclude_folders, NULL);
+    g_free(query);
     g_free(title);
 }
 #endif
