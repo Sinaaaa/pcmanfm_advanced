@@ -26,6 +26,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <stdlib.h>  /* realpath */
+#include <errno.h>
+#include <unistd.h>
 
 #define UNDO_MAX        10 /* how many operations are remembered */
 #define UNDO_BAD_KEY    "fm-undo-bad"
@@ -1318,6 +1320,116 @@ static char* check_entry(UndoEntry* e)
     return NULL;
 }
 
+/* ---- restoring from the trash can ----
+ *
+ * Moving an item out of trash:/// through GVfs (g_file_move(), or copy + delete) leaves gvfsd-trash
+ * with an out-of-date picture of the trash can: the next item trashed under the same name is not
+ * shown in trash:///, and undo cannot find it. So an item is put back by renaming it on the
+ * disk, like `mv`, and removing its .trashinfo, which gvfsd-trash follows without trouble.
+ *
+ * Where the item is on the disk is in its name in trash:///: an item of the home trash can is just
+ * "name", one of another mounted drive is its full path in that drive's trash can with "\" for
+ * every "/" ("\run\media\g\Disk\.Trash-1000\files\name"). Where it was (Path= of its
+ * .trashinfo, relative to the drive for those) is compared with where it is to go, with the symlinks
+ * of the folder it is in resolved, as GIO writes them resolved. Anything not found this way, or a
+ * rename that fails (across file systems), goes through GIO as before. */
+
+/* Put an item of the trash can back. @trashed is the item as trash:///name, @dest where it was. */
+gboolean fm_undo_untrash(GFile* trashed, GFile* dest, GError** error)
+{
+    char* name = g_file_get_basename(trashed);
+    char* dpath = g_file_get_path(dest);
+    char *parent = NULL, *rparent = NULL, *base = NULL, *dst = NULL;
+    char *src = NULL, *tdir = NULL, *item = NULL, *info = NULL, *topdir = NULL;
+    gboolean done = FALSE;
+    GStatBuf st;
+
+    if (dpath)
+    {
+        parent = g_path_get_dirname(dpath);
+        base = g_path_get_basename(dpath);
+        rparent = realpath(parent, NULL);
+        if (rparent)
+            dst = g_build_filename(rparent, base, NULL);
+    }
+    if (name && *name == '\\') /* another drive's trash can */
+    {
+        src = g_strdup(name);
+        g_strdelimit(src, "\\", '/');
+        item = g_path_get_basename(src);
+        {
+            char* files = g_path_get_dirname(src);
+
+            tdir = g_path_get_dirname(files); /* .../.Trash-1000 or .../.Trash/1000 */
+            g_free(files);
+        }
+        {
+            char* tname = g_path_get_basename(tdir);
+            char* up = g_path_get_dirname(tdir);
+
+            if (g_str_has_prefix(tname, ".Trash-"))
+                topdir = up;
+            else /* $topdir/.Trash/$uid */
+            {
+                topdir = g_path_get_dirname(up);
+                g_free(up);
+            }
+            g_free(tname);
+        }
+    }
+    else if (name)
+    {
+        tdir = g_build_filename(g_get_user_data_dir(), "Trash", NULL);
+        item = g_strdup(name);
+        src = g_build_filename(tdir, "files", item, NULL);
+    }
+    if (dst && src && tdir && item && g_path_is_absolute(src))
+    {
+        char* infoname = g_strconcat(item, ".trashinfo", NULL);
+        GKeyFile* kf = g_key_file_new();
+
+        info = g_build_filename(tdir, "info", infoname, NULL);
+        g_free(infoname);
+        if (g_lstat(src, &st) == 0 && g_key_file_load_from_file(kf, info, G_KEY_FILE_NONE, NULL))
+        {
+            char* esc = g_key_file_get_string(kf, "Trash Info", "Path", NULL);
+            char* orig = esc ? g_uri_unescape_string(esc, NULL) : NULL;
+
+            if (orig && !g_path_is_absolute(orig) && topdir) /* relative to the mount point */
+            {
+                char* full = g_build_filename(topdir, orig, NULL);
+
+                g_free(orig);
+                orig = full;
+            }
+            if (orig && g_path_is_absolute(orig) && strcmp(orig, dst) == 0
+                && g_lstat(dst, &st) != 0 && errno == ENOENT /* never over something */
+                && g_rename(src, dst) == 0)
+            {
+                g_unlink(info);
+                done = TRUE;
+            }
+            g_free(orig);
+            g_free(esc);
+        }
+        g_key_file_free(kf);
+    }
+    if (!done)
+        done = g_file_move(trashed, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, error);
+    g_free(name);
+    g_free(dpath);
+    g_free(parent);
+    g_free(base);
+    free(rparent);
+    g_free(dst);
+    g_free(src);
+    g_free(tdir);
+    g_free(item);
+    g_free(info);
+    g_free(topdir);
+    return done;
+}
+
 /* returns NULL on success, else what went wrong (g_free it) */
 static char* run_entry(UndoEntry* e)
 {
@@ -1336,7 +1448,8 @@ static char* run_entry(UndoEntry* e)
         if (e->type != UNDO_TRASH)
             flags |= G_FILE_COPY_NO_FALLBACK_FOR_MOVE;
 
-        if (!g_file_move(to, from, flags, NULL, NULL, NULL, &err))
+        if (!(e->type == UNDO_TRASH ? fm_undo_untrash(to, from, &err)
+                                    : g_file_move(to, from, flags, NULL, NULL, NULL, &err)))
         {
             char* problem = g_strdup_printf(_("%u of %u items were put back, then: %s"),
                                             i, e->from->len, err->message);
@@ -1344,8 +1457,6 @@ static char* run_entry(UndoEntry* e)
             g_error_free(err);
             return problem;
         }
-        if (e->type == UNDO_TRASH && i < e->info->len)
-            g_unlink(g_ptr_array_index(e->info, i));
     }
     return NULL;
 }

@@ -32,6 +32,7 @@
 #include <sys/stat.h>
 #include <ctype.h>
 #include <string.h>
+#include <stdlib.h>
 #include <errno.h>
 #include <glib/gstdio.h>
 #include <execinfo.h> /* backtrace(), for the find popup diagnostics */
@@ -468,6 +469,14 @@ static void on_view_menu_show(GtkWidget* menu, FmMainWin* win)
     update_folder_marks_menu(win);
 }
 
+/* A .desktop launcher or link on a local disk. libfm leaves "Rename" off for them (the name shown is
+ * the Name= of the entry, which GIO cannot change), but the file name can be renamed like any other. */
+static gboolean is_local_desktop_entry(FmFileInfo* fi)
+{
+    return fi && fm_path_is_native(fm_file_info_get_path(fi))
+           && (fm_file_info_is_desktop_entry(fi) || fm_file_info_is_shortcut(fi));
+}
+
 /* "Move to Trash" is "Restore to Trash" while the trash can itself is shown. Both the Edit menu
  * and the right-click menu use the one action "ToTrash", so setting it here changes both. */
 static gboolean win_shows_trash(FmMainWin* win)
@@ -585,6 +594,9 @@ static void on_folder_view_sel_changed(FmFolderView* fv, gint n_sel, FmMainWin* 
         FmFileInfoList *files = fm_folder_view_dup_selected_files(fv);
         FmFileInfo *fi = fm_file_info_list_peek_head(files);
         FmArchiver *archiver = fm_archiver_get_default();
+        if (is_local_desktop_entry(fi))
+            has_selected = TRUE; /* the file name is renamed, not the Name= */
+        else
 #if FM_CHECK_VERSION(1, 2, 0)
         if (fm_file_info_can_set_name(fi))
 #endif
@@ -3893,6 +3905,9 @@ static void pcmanfm_trash_files(GtkWindow* parent, FmPathList* files)
 /* Put the given items of the trash can back where they were deleted from (the same as
  * `gio trash --restore`): trash::orig-path is read from each item and the item is moved there.
  * Missing parent folders are made again; an item is never overwritten. */
+/* undo.c: put an item of the trash can back; @trashed is trash:///name */
+gboolean fm_undo_untrash(GFile* trashed, GFile* dest, GError** error);
+
 static void pcmanfm_restore_files(GtkWindow* parent, FmPathList* files)
 {
     GList* l;
@@ -3925,7 +3940,7 @@ static void pcmanfm_restore_files(GtkWindow* parent, FmPathList* files)
                 msg = g_strdup(err->message);
                 g_error_free(err);
             }
-            else if (!g_file_move(gf, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, &err))
+            else if (!fm_undo_untrash(gf, dest, &err)) /* not g_file_move(): see undo.c */
             {
                 msg = g_strdup(err->message);
                 g_error_free(err);
