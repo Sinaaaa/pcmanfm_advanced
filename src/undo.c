@@ -45,7 +45,10 @@ typedef struct
     GPtrArray* info; /* char*: the .trashinfo files (trashed items only) */
     char* problem;   /* if set, this can't be undone, and that is why */
     gint64 time;     /* when it was done (monotonic, microseconds) */
+    struct LookupJob* job; /* trash: the lookup of "to" that is still running in the background */
 } UndoEntry;
+
+static void lookup_job_orphan(struct LookupJob* job); /* the entry is gone: nobody waits for it */
 
 /* Resolve symlinks in the parent directory: the item itself is gone
  * (it's in the trash), so only the parent can be canonicalized. */
@@ -83,6 +86,8 @@ static UndoEntry* entry_new(UndoType type)
 
 static void entry_free(UndoEntry* e)
 {
+    if (e->job)
+        lookup_job_orphan(e->job);
     g_ptr_array_free(e->from, TRUE);
     g_ptr_array_free(e->to, TRUE);
     g_ptr_array_free(e->info, TRUE);
@@ -285,6 +290,85 @@ static gboolean trash_find_all_retry(GList* gfiles, GPtrArray* to, GPtrArray* in
     return FALSE;
 }
 
+/* The lookup of the trashed items in trash:/// runs in a thread of its own. When trash:/// is out
+ * of date it kills and restarts gvfsd-trash, which takes a while and makes calls into GVfs wait,
+ * and the window must not freeze meanwhile. An undo that comes before it is done waits for it
+ * (wait_lookup()) while the window keeps being served. */
+struct LookupJob
+{
+    UndoEntry* e;       /* NULL once the entry was freed */
+    GList* gfiles;      /* GFile*: own references */
+    GPtrArray *to, *info;
+    gboolean ok;
+};
+
+static void lookup_job_free(struct LookupJob* j)
+{
+    g_list_free_full(j->gfiles, g_object_unref);
+    if (j->to)
+        g_ptr_array_free(j->to, TRUE);
+    if (j->info)
+        g_ptr_array_free(j->info, TRUE);
+    g_free(j);
+}
+
+static void lookup_job_orphan(struct LookupJob* job)
+{
+    job->e = NULL; /* the thread finishes, lookup_done() throws the result away */
+}
+
+/* back in the main thread */
+static gboolean lookup_done(gpointer data)
+{
+    struct LookupJob* j = data;
+    UndoEntry* e = j->e;
+
+    if (e)
+    {
+        g_ptr_array_free(e->to, TRUE);
+        g_ptr_array_free(e->info, TRUE);
+        e->to = j->to;
+        e->info = j->info;
+        j->to = j->info = NULL;
+        if (!j->ok && !e->problem)
+            e->problem = g_strdup(_("some of the trashed items can't be found in your trash can any more"));
+        e->job = NULL;
+    }
+    lookup_job_free(j);
+    return G_SOURCE_REMOVE;
+}
+
+static gpointer lookup_thread(gpointer data)
+{
+    struct LookupJob* j = data;
+
+    j->to = g_ptr_array_new_with_free_func(g_object_unref);
+    j->info = g_ptr_array_new_with_free_func(g_free);
+    j->ok = trash_find_all_retry(j->gfiles, j->to, j->info);
+    g_main_context_invoke(NULL, lookup_done, j);
+    return NULL;
+}
+
+/* look for the items of @e (what is in e->from) in the trash can; sets e->to, or e->problem */
+static void lookup_start(UndoEntry* e)
+{
+    struct LookupJob* j = g_new0(struct LookupJob, 1);
+    guint i;
+
+    for (i = 0; i < e->from->len; i++)
+        j->gfiles = g_list_prepend(j->gfiles, g_object_ref(g_ptr_array_index(e->from, i)));
+    j->gfiles = g_list_reverse(j->gfiles);
+    j->e = e;
+    e->job = j;
+    g_thread_unref(g_thread_new("undo-trash-lookup", lookup_thread, j));
+}
+
+static void wait_lookup(UndoEntry* e)
+{
+    while (e->job)
+        g_main_context_iteration(NULL, TRUE);
+}
+
 static void record_trash_files(GList* gfiles, const char* problem)
 {
     UndoEntry* e;
@@ -297,8 +381,8 @@ static void record_trash_files(GList* gfiles, const char* problem)
         g_ptr_array_add(e->from, g_object_ref(l->data));
     if (problem)
         e->problem = g_strdup_printf(_("the operation can't be undone because %s"), problem);
-    else if (!trash_find_all_retry(gfiles, e->to, e->info))
-        e->problem = g_strdup(_("some of the trashed items can't be found in your trash can any more"));
+    else
+        lookup_start(e); /* in the background: see below */
     history_push(e);
 }
 
@@ -1419,6 +1503,7 @@ void fm_undo_last(GtkWindow* parent)
         show_info(parent, _("Nothing to undo."));
         return;
     }
+    wait_lookup(e); /* a trash that was only just done */
     if (e->problem)
         problem = g_strdup(e->problem);
     else
@@ -1427,19 +1512,11 @@ void fm_undo_last(GtkWindow* parent)
         if (problem && e->type == UNDO_TRASH)
         {
             /* maybe only gvfsd-trash is out of date: restart it and look the items up again */
-            GList* gfiles = NULL;
-            guint i;
-
-            for (i = 0; i < e->from->len; i++)
-                gfiles = g_list_prepend(gfiles, g_ptr_array_index(e->from, i));
-            gfiles = g_list_reverse(gfiles);
+            g_free(problem);
             g_ptr_array_set_size(e->to, 0);
-            if (trash_find_all_retry(gfiles, e->to, e->info))
-            {
-                g_free(problem);
-                problem = check_entry(e);
-            }
-            g_list_free(gfiles); /* the entry keeps the files */
+            lookup_start(e);
+            wait_lookup(e);
+            problem = e->problem ? g_strdup(e->problem) : check_entry(e);
         }
         if (!problem)
             problem = run_entry(e);
