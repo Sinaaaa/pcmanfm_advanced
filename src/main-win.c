@@ -3905,9 +3905,6 @@ static void pcmanfm_trash_files(GtkWindow* parent, FmPathList* files)
 /* Put the given items of the trash can back where they were deleted from (the same as
  * `gio trash --restore`): trash::orig-path is read from each item and the item is moved there.
  * Missing parent folders are made again; an item is never overwritten. */
-/* undo.c: put an item of the trash can back; @trashed is trash:///name */
-gboolean fm_undo_untrash(GFile* trashed, GFile* dest, GError** error);
-
 static void pcmanfm_restore_files(GtkWindow* parent, FmPathList* files)
 {
     GList* l;
@@ -3940,7 +3937,7 @@ static void pcmanfm_restore_files(GtkWindow* parent, FmPathList* files)
                 msg = g_strdup(err->message);
                 g_error_free(err);
             }
-            else if (!fm_undo_untrash(gf, dest, &err)) /* not g_file_move(): see undo.c */
+            else if (!g_file_move(gf, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, &err))
             {
                 msg = g_strdup(err->message);
                 g_error_free(err);
