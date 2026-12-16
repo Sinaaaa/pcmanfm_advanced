@@ -722,6 +722,66 @@ gboolean pcmanfm_can_open_path_in_terminal(FmPath* dir)
     return (wd != NULL);
 }
 
+/* fm_launch_files_simple(), except, if the option "open .desktop files with their default application"
+ * is on (fm_edit_desktop_files, off by default), for .desktop files on a local disk. libfm does not
+ * open those, it runs them as the launchers they are (and, for an editor's own launcher, that starts
+ * the editor with an empty file). Then they are opened with the default application for
+ * application/x-desktop, like any other file, with the file as its argument; if there is no
+ * such application, libfm does as it always did. "Open With" is not touched by this. */
+extern gboolean fm_edit_desktop_files; /* app-config.c, Preferences > General */
+
+void pcmanfm_launch_files(GtkWindow* parent, GList* files, FmLaunchFolderFunc func, gpointer user_data)
+{
+    GList *rest = NULL, *desk = NULL, *l;
+    GAppInfo* app = NULL;
+
+    if (!fm_edit_desktop_files)
+    {
+        fm_launch_files_simple(parent, NULL, files, func, user_data); /* as libfm does it */
+        return;
+    }
+    for (l = files; l; l = l->next)
+    {
+        FmFileInfo* fi = FM_FILE_INFO(l->data);
+
+        if (fm_file_info_is_desktop_entry(fi) && fm_path_is_native(fm_file_info_get_path(fi)))
+            desk = g_list_prepend(desk, fi);
+        else
+            rest = g_list_prepend(rest, fi);
+    }
+    desk = g_list_reverse(desk);
+    rest = g_list_reverse(rest);
+    if (desk)
+        app = g_app_info_get_default_for_type("application/x-desktop", FALSE);
+    if (app)
+    {
+        GdkAppLaunchContext* ctx = gdk_display_get_app_launch_context(
+            parent ? gtk_widget_get_display(GTK_WIDGET(parent)) : gdk_display_get_default());
+        GList* gfiles = NULL;
+        GError* err = NULL;
+
+        for (l = desk; l; l = l->next)
+            gfiles = g_list_prepend(gfiles, fm_path_to_gfile(fm_file_info_get_path(FM_FILE_INFO(l->data))));
+        gfiles = g_list_reverse(gfiles);
+        if (!g_app_info_launch(app, gfiles, G_APP_LAUNCH_CONTEXT(ctx), &err))
+        {
+            fm_show_error(parent, NULL, err->message);
+            g_error_free(err);
+        }
+        g_list_free_full(gfiles, g_object_unref);
+        g_object_unref(ctx);
+        g_object_unref(app);
+        g_list_free(desk);
+    }
+    else
+        rest = g_list_concat(desk, rest); /* no application for them: libfm decides */
+    if (rest)
+    {
+        fm_launch_files_simple(parent, NULL, rest, func, user_data);
+        g_list_free(rest);
+    }
+}
+
 void pcmanfm_open_folder_in_terminal(GtkWindow* parent, FmPath* dir)
 {
 #if !FM_CHECK_VERSION(1, 2, 0)

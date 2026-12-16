@@ -37,6 +37,7 @@ gint fm_startup_veil_ms = 300; /* fade-in time of the veiled view in ms; 0 = sho
 gboolean fm_drop_rebuild = TRUE;      /* refresh the file view after a drag and drop ends (tab-page.c) */
 gboolean fm_drop_complete_failed = TRUE; /* key drop_complete_failed: do a drop the system cancelled with an error (tab-page.c) */
 gboolean fm_sel_size_staged = TRUE; /* key sel_size_staged: above the limit, the size of a selection is added up once the program has been idle for a moment (tab-page.c) */
+gboolean fm_edit_desktop_files = FALSE; /* key edit_desktop_files: opening a local .desktop file opens it in the application for application/x-desktop and does not run it (pcmanfm.c) */
 gboolean fm_classic_context_menu = FALSE; /* key classic_context_menu: right click shows libfm's own file and folder menus instead of ours (main-win.c) */
 int fm_open_confirm_limit = 10; /* key open_confirm_limit: Enter on more selected files than this asks first, 0 = never asks (tab-page.c) */
 int fm_sel_size_limit = 500; /* key sel_size_limit: the statusbar shows the size of a selection of up to this many files, 0 = never (tab-page.c) */
@@ -569,6 +570,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_sel_size_limit = 500;
     fm_open_confirm_limit = 10;
     fm_classic_context_menu = FALSE;
+    fm_edit_desktop_files = FALSE;
     fm_sel_size_staged = TRUE;
     fm_rubber_ramp = FALSE;
     fm_rubber_ramp_factor = 3;
@@ -809,6 +811,7 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_sel_size_limit = CLAMP(fm_sel_size_limit, 0, 1000000);
     fm_key_file_get_int(kf, "ui", "open_confirm_limit", &fm_open_confirm_limit);
     fm_key_file_get_bool(kf, "ui", "classic_context_menu", &fm_classic_context_menu);
+    fm_key_file_get_bool(kf, "ui", "edit_desktop_files", &fm_edit_desktop_files);
     fm_open_confirm_limit = CLAMP(fm_open_confirm_limit, 0, 1000000);
     fm_key_file_get_bool(kf, "ui", "sel_size_staged", &fm_sel_size_staged);
     fm_key_file_get_bool(kf, "ui", "rubber_ramp", &fm_rubber_ramp);
@@ -1401,6 +1404,7 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         g_string_append_printf(buf, "rubber_scroll_speed=%d\nrubber_scroll_rate=%d\nrubber_scroll_sync=%d\n", fm_rubber_scroll_speed, fm_rubber_scroll_rate, fm_rubber_scroll_sync);
         g_string_append_printf(buf, "sel_size_limit=%d\nsel_size_staged=%d\n", fm_sel_size_limit, fm_sel_size_staged);
         g_string_append_printf(buf, "open_confirm_limit=%d\nclassic_context_menu=%d\n", fm_open_confirm_limit, fm_classic_context_menu);
+        g_string_append_printf(buf, "edit_desktop_files=%d\n", fm_edit_desktop_files);
         g_string_append_printf(buf, "rubber_ramp=%d\nrubber_ramp_factor=%d\nrubber_ramp_seconds=%d\n",
                                fm_rubber_ramp, fm_rubber_ramp_factor, fm_rubber_ramp_secs);
         g_string_append_printf(buf, "icon_size_s=%d\nicon_size_m=%d\nicon_size_xl=%d\nicon_size_xxl=%d\n",

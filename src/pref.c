@@ -1338,6 +1338,48 @@ static void init_open_confirm_row(GtkBuilder* builder)
     gtk_widget_show_all(row);
 }
 
+/* "Open .desktop files in the editor instead of running them": right under "don't ask options on
+ * launch of executable files" (quick_exec) of the General tab */
+extern gboolean fm_edit_desktop_files; /* app-config.c */
+
+static void on_edit_desktop_files_toggled(GtkToggleButton* btn, gpointer unused)
+{
+    fm_edit_desktop_files = gtk_toggle_button_get_active(btn); /* used from the next open on */
+}
+
+static void init_edit_desktop_row(GtkBuilder* builder)
+{
+    GtkWidget* quick = GTK_WIDGET(gtk_builder_get_object(builder, "quick_exec"));
+    GtkWidget *parent = quick ? gtk_widget_get_parent(quick) : NULL, *check;
+
+    if (!parent)
+    {
+        g_warning("pref: no place found for the .desktop files option");
+        return;
+    }
+    check = gtk_check_button_new_with_mnemonic(_("Open .desktop files with their default application instead of running them"));
+    gtk_widget_set_tooltip_text(check, _("Off: opening a .desktop file runs the launcher, as libfm does. "
+                                         "On: it is opened like any other file, by the application set for "
+                                         "application/x-desktop, e.g. a text editor. \"Open With\" always works the latter way."));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_edit_desktop_files);
+    g_signal_connect(check, "toggled", G_CALLBACK(on_edit_desktop_files_toggled), NULL);
+    if (GTK_IS_GRID(parent))
+        gtk_grid_insert_next_to(GTK_GRID(parent), quick, GTK_POS_BOTTOM);
+    if (GTK_IS_BOX(parent))
+    {
+        gint pos = 0;
+
+        gtk_container_child_get(GTK_CONTAINER(parent), quick, "position", &pos, NULL);
+        gtk_box_pack_start(GTK_BOX(parent), check, FALSE, FALSE, 0);
+        gtk_box_reorder_child(GTK_BOX(parent), check, pos + 1);
+    }
+    else if (GTK_IS_GRID(parent))
+        gtk_grid_attach_next_to(GTK_GRID(parent), check, quick, GTK_POS_BOTTOM, 1, 1);
+    else
+        gtk_container_add(GTK_CONTAINER(parent), check);
+    gtk_widget_show(check);
+}
+
 /* classic right-click menu option removed: the custom menu is the default */
 extern gboolean fm_classic_context_menu; /* app-config.c — still loaded/saved, always off in the UI */
 
@@ -2031,6 +2073,7 @@ static void init_rubber_rate_row(GtkBuilder* builder) { }
 static void init_rubber_ramp_row(GtkBuilder* builder) { }
 static void init_sel_size_limit_row(GtkBuilder* builder) { }
 static void init_open_confirm_row(GtkBuilder* builder) { }
+static void init_edit_desktop_row(GtkBuilder* builder) { }
 static void init_classic_context_menu_row(GtkBuilder* builder) { }
 static void init_sel_size_staged_row(GtkBuilder* builder) { }
 static void init_status_and_zoom_rows(GtkBuilder* builder) { }
@@ -2151,6 +2194,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
 #if FM_CHECK_VERSION(1, 2, 0)
         INIT_BOOL_SHOW(builder, FmConfig, quick_exec, NULL);
 #endif
+        init_edit_desktop_row(builder);
 
         INIT_COMBO(builder, FmAppConfig, bm_open_method, NULL);
 #if FM_CHECK_VERSION(1, 2, 0)

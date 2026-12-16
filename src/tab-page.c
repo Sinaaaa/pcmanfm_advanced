@@ -120,6 +120,8 @@ static void on_drag_end_child_added(GtkContainer* c, GtkWidget* child, FmTabPage
 static void on_drag_end_child_removed(GtkContainer* c, GtkWidget* child, FmTabPage* page);
 static void _detach_drag_end(GtkWidget* w, FmTabPage* page);
 static gboolean open_folder_func(GAppLaunchContext* ctx, GList* folder_infos, gpointer user_data, GError** err);
+/* pcmanfm.c: like fm_launch_files_simple(), but .desktop files are opened, not run */
+void pcmanfm_launch_files(GtkWindow* parent, GList* files, FmLaunchFolderFunc func, gpointer user_data);
 static void dnd_install_hooks(void);
 
 #if GTK_CHECK_VERSION(3, 0, 0)
@@ -976,8 +978,7 @@ static gboolean gate_confirm(GtkWidget* top, guint n)
 
 static void gate_launch(FmFolderView* fv, GtkWidget* top, FmFileInfoList* files, FmFileInfo* clicked)
 {
-    fm_launch_files_simple(GTK_WINDOW(top), NULL, fm_file_info_list_peek_head_link(files),
-                           open_folder_func, top);
+    pcmanfm_launch_files(GTK_WINDOW(top), fm_file_info_list_peek_head_link(files), open_folder_func, top);
     g_signal_emit_by_name(fv, "clicked", FM_FV_ACTIVATED, clicked); /* as libfm does after launching */
 }
 
@@ -1006,6 +1007,8 @@ static void gate_open_selected(FmFolderView* fv, GtkWidget* top, FmFileInfo* cli
     fm_file_info_list_unref(files);
 }
 
+extern gboolean fm_edit_desktop_files; /* app-config.c, Preferences > General */
+
 static void gate_activated(GtkTreePath* path, FmTabPage* page)
 {
     FmFolderView* fv = page->folder_view;
@@ -1020,6 +1023,37 @@ static void gate_activated(GtkTreePath* path, FmTabPage* page)
     top = gtk_widget_get_toplevel(GTK_WIDGET(fv));
     if (fm_folder_view_get_n_selected_files(fv) < 2 || !G_TYPE_CHECK_INSTANCE_TYPE(top, fm_main_win_get_type()))
     {
+        if (fm_edit_desktop_files && G_TYPE_CHECK_INSTANCE_TYPE(top, fm_main_win_get_type()))
+        {
+            /* libfm would run a .desktop file: do what it does (the selection, or else the activated
+             * item, is launched, then "clicked" is sent), but through pcmanfm_launch_files() */
+            gboolean handled = FALSE;
+
+            files = fm_folder_view_dup_selected_files(fv);
+            fi = gate_info_at(fv, path);
+            if (!files && fi)
+            {
+                files = fm_file_info_list_new();
+                fm_file_info_list_push_tail(files, fi);
+            }
+            if (files)
+            {
+                GList* l;
+
+                for (l = fm_file_info_list_peek_head_link(files); l && !handled; l = l->next)
+                    handled = fm_file_info_is_desktop_entry(FM_FILE_INFO(l->data))
+                              && fm_path_is_native(fm_file_info_get_path(FM_FILE_INFO(l->data)));
+                if (handled)
+                {
+                    g_object_ref(fv);
+                    gate_launch(fv, top, files, fi);
+                    g_object_unref(fv);
+                }
+                fm_file_info_list_unref(files);
+            }
+            if (handled)
+                return;
+        }
         fm_folder_view_item_clicked(fv, path, FM_FV_ACTIVATED); /* what libfm would have done */
         return;
     }
