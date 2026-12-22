@@ -5049,19 +5049,26 @@ static void on_folder_unmount(FmFolder* folder, FmTabPage* page)
 
 static void on_folder_removed(FmFolder* folder, FmTabPage* page)
 {
-    if (app_config->close_on_unmount)
-        gtk_widget_destroy(GTK_WIDGET(page));
-    else
-#if FM_CHECK_VERSION(1, 2, 0)
-    if (app_config->home_path && app_config->home_path[0])
-    {
-        FmPath *path = fm_path_new_for_str(app_config->home_path);
+    /* The folder was deleted or moved away. This used to follow
+     * close_on_unmount and destroy the page, which closed the whole window
+     * when it was the only tab. Go to the nearest folder above it that is
+     * still there instead; unmounting keeps its own setting. */
+    FmPath* path = fm_folder_get_path(folder);
+    FmPath* parent = path ? fm_path_get_parent(path) : NULL;
 
-        fm_tab_page_chdir(page, path);
-        fm_path_unref(path);
+    while (parent && fm_path_is_native(parent))
+    {
+        char* str = fm_path_to_str(parent);
+        gboolean is_dir = g_file_test(str, G_FILE_TEST_IS_DIR);
+
+        g_free(str);
+        if (is_dir)
+            break;
+        parent = fm_path_get_parent(parent);
     }
+    if (parent)
+        fm_tab_page_chdir(page, parent);
     else
-#endif
         fm_tab_page_chdir(page, fm_path_get_home());
 }
 
@@ -5608,7 +5615,8 @@ static void fm_tab_page_chdir_without_history(FmTabPage* page, FmPath* path)
     g_signal_connect(page->folder, "finish-loading", G_CALLBACK(on_folder_finish_loading), page);
     g_signal_connect(page->folder, "error", G_CALLBACK(on_folder_error), page);
     g_signal_connect(page->folder, "fs-info", G_CALLBACK(on_folder_fs_info), page);
-    /* destroy the page when the folder is unmounted or deleted. */
+    /* deleted: go to the folder above it; unmounted: close or go home,
+     * as set in Preferences */
     g_signal_connect(page->folder, "removed", G_CALLBACK(on_folder_removed), page);
     g_signal_connect(page->folder, "unmount", G_CALLBACK(on_folder_unmount), page);
     g_signal_connect(page->folder, "content-changed", G_CALLBACK(on_folder_content_changed), page);
