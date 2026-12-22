@@ -109,6 +109,7 @@ static void zoom_regenerate(FmTabPage* page, FmStandardViewMode mode, guint size
 static void zoom_set_model(FmTabPage* page, FmFolderView* fv, FmFolderModel* model);
 static void name_trunc_update(FmTabPage* page); /* shortened names at zoom level S */
 static gboolean labels_for_new_view = FALSE; /* set while zoom_regenerate() updates the labels of a view it has just made */
+static void icon_square_install_hook(void);
 static void on_view_gap_changed(FmAppConfig* cfg, FmTabPage* page);
 static void view_labels_update(FmTabPage* page); /* font + shortened names of the file view labels */
 static void on_view_font_changed(FmAppConfig* cfg, FmTabPage* page);
@@ -4645,6 +4646,96 @@ static void view_spacing_apply(FmTabPage* page)
 static void on_view_gap_changed(FmAppConfig* cfg, FmTabPage* page)
 {
     view_spacing_apply(page);
+    if (page->folder_view)
+        gtk_widget_queue_draw(GTK_WIDGET(page->folder_view)); /* square_icons */
+}
+
+/* ---- square icons ----
+ *
+ * The empty bands of a wide or tall thumbnail, and the transparent parts of
+ * a theme icon, look like free room but belong to the item: a rubber band
+ * can only be started outside the icon's square slot. So, with "Make icons
+ * square" on, the icon renderer's "render" is wrapped and in the icon views
+ * every picture is drawn centred on a square of the "Square background
+ * color", the size of its slot. That square is the real boundary. */
+extern gboolean fm_square_icons; /* app-config.c */
+extern guint fm_square_bg_rgb;    /* app-config.c, 0xRRGGBB */
+
+#define ICON_SQUARE_KEY "fm-icon-square" /* cached on the icon itself */
+#define ICON_SQUARE_RGB_KEY "fm-icon-square-rgb" /* its color, + 1; 0 = nothing cached */
+
+static void (*icon_square_render_orig)(GtkCellRenderer*, cairo_t*, GtkWidget*, const GdkRectangle*,
+                                       const GdkRectangle*, GtkCellRendererState);
+
+static GdkPixbuf* icon_squared(GdkPixbuf* pix, int side)
+{
+    int w = gdk_pixbuf_get_width(pix), h = gdk_pixbuf_get_height(pix);
+    int dw = w, dh = h;
+    GdkPixbuf* sq;
+
+    if (w == side && h == side && !gdk_pixbuf_get_has_alpha(pix))
+        return NULL; /* fills its slot already, no background would show */
+    if (w > side || h > side)
+    {
+        /* bigger than its slot: shrink it to fit instead of leaving it out */
+        double scale = MIN((double)side / w, (double)side / h);
+
+        dw = MAX(1, (int)(w * scale + 0.5));
+        dh = MAX(1, (int)(h * scale + 0.5));
+    }
+    sq = g_object_get_data(G_OBJECT(pix), ICON_SQUARE_KEY);
+    if (sq && gdk_pixbuf_get_width(sq) == side
+        && GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(pix), ICON_SQUARE_RGB_KEY))
+           == fm_square_bg_rgb + 1)
+        return sq;
+    sq = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, side, side);
+    if (!sq)
+        return NULL;
+    gdk_pixbuf_fill(sq, (fm_square_bg_rgb << 8) | 0xff);
+    gdk_pixbuf_composite(pix, sq, (side - dw) / 2, (side - dh) / 2, dw, dh,
+                         (side - dw) / 2, (side - dh) / 2,
+                         (double)dw / w, (double)dh / h,
+                         (dw == w && dh == h) ? GDK_INTERP_NEAREST : GDK_INTERP_BILINEAR, 255);
+    g_object_set_data_full(G_OBJECT(pix), ICON_SQUARE_KEY, sq, g_object_unref);
+    g_object_set_data(G_OBJECT(pix), ICON_SQUARE_RGB_KEY,
+                      GUINT_TO_POINTER(fm_square_bg_rgb + 1));
+    return sq;
+}
+
+static void icon_square_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
+                               const GdkRectangle* bg, const GdkRectangle* area,
+                               GtkCellRendererState flags)
+{
+    GdkPixbuf *pix = NULL, *sq = NULL;
+    int side = 0;
+
+    if (fm_square_icons && strcmp(G_OBJECT_TYPE_NAME(widget), "ExoIconView") == 0)
+    {
+        /* libfm keeps the slot size to itself; its get_size reports it */
+        int x, y, h;
+        GTK_CELL_RENDERER_GET_CLASS(cell)->get_size(cell, widget, NULL, &x, &y, &side, &h);
+        g_object_get(cell, "pixbuf", &pix, NULL);
+        if (pix && side > 0)
+            sq = icon_squared(pix, side);
+    }
+    if (sq)
+        g_object_set(cell, "pixbuf", sq, NULL);
+    icon_square_render_orig(cell, cr, widget, bg, area, flags);
+    if (sq)
+        g_object_set(cell, "pixbuf", pix, NULL);
+    if (pix)
+        g_object_unref(pix);
+}
+
+static void icon_square_install_hook(void)
+{
+    GtkCellRendererClass* klass;
+
+    if (icon_square_render_orig)
+        return;
+    klass = g_type_class_ref(fm_cell_renderer_pixbuf_get_type()); /* kept for good */
+    icon_square_render_orig = klass->render;
+    klass->render = icon_square_render;
 }
 
 /* everything that is set on the label renderers of the file view; called after each
@@ -5335,6 +5426,7 @@ static void fm_tab_page_init(FmTabPage *page)
     AtkRelation *relation;
     FmSidePaneMode mode = app_config->side_pane_mode;
 
+    icon_square_install_hook();
     name_trunc_install_hooks(); /* once; must run before the first folder view is created */
     cut_watch_install(); /* once */
     g_signal_connect(app_config, "changed::view_font", G_CALLBACK(on_view_font_changed), page);

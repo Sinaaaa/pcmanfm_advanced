@@ -56,6 +56,10 @@ gboolean fm_drop_rebuild_full = TRUE;  /* key drop_rebuild_view: make a new view
 gint fm_zoom_sizes[4] = { 24, 64, 128, 192 };
 gint fm_view_column_gap = 0; /* keys view_column_gap, view_row_gap: extra pixels between the */
 gint fm_view_row_gap = 0;    /* columns and rows of the icon views (tab-page.c) */
+gboolean fm_square_icons = TRUE; /* key square_icons (was thumbnail_bars): every icon and */
+guint fm_square_bg_rgb = 0xd3d3d3; /* thumbnail is drawn on a square of this color, 0xRRGGBB,
+                                    * key square_bg_color; light gray by default (tab-page.c) */
+const guint fm_square_bg_default_rgb = 0xd3d3d3; /* that light gray */
 char* fm_statusbar_font = NULL;
 gint fm_statusbar_height = 0;
 char* fm_location_font = NULL; /* font of the location bar; NULL = the theme's */
@@ -579,6 +583,8 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_rubber_ramp_secs = 5;
     fm_drop_complete_failed = TRUE;
     fm_view_column_gap = fm_view_row_gap = 0;
+    fm_square_icons = TRUE;
+    fm_square_bg_rgb = fm_square_bg_default_rgb;
     fm_zoom_sizes[0] = 24; fm_zoom_sizes[1] = 64; fm_zoom_sizes[2] = 128; fm_zoom_sizes[3] = 192;
     g_free(fm_statusbar_font);
     fm_statusbar_font = NULL;
@@ -824,6 +830,8 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_rubber_ramp_secs = CLAMP(fm_rubber_ramp_secs, 3, 20);
     fm_key_file_get_int(kf, "ui", "view_column_gap", &fm_view_column_gap);
     fm_key_file_get_int(kf, "ui", "view_row_gap", &fm_view_row_gap);
+    fm_key_file_get_bool(kf, "ui", "thumbnail_bars", &fm_square_icons); /* the old name */
+    fm_key_file_get_bool(kf, "ui", "square_icons", &fm_square_icons);
     fm_view_column_gap = CLAMP(fm_view_column_gap, 0, 100);
     fm_view_row_gap = CLAMP(fm_view_row_gap, 0, 100);
     {
@@ -867,6 +875,17 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
 
             if (gdk_rgba_parse(&rgba, sf))
                 fm_cut_label_rgb = (((guint)(rgba.red * 255.0 + 0.5) & 0xff) << 16)
+                                 | (((guint)(rgba.green * 255.0 + 0.5) & 0xff) << 8)
+                                 |  ((guint)(rgba.blue * 255.0 + 0.5) & 0xff);
+            g_free(sf);
+        }
+        sf = g_key_file_get_string(kf, "ui", "square_bg_color", NULL);
+        if (sf)
+        {
+            GdkRGBA rgba;
+
+            if (gdk_rgba_parse(&rgba, sf))
+                fm_square_bg_rgb = (((guint)(rgba.red * 255.0 + 0.5) & 0xff) << 16)
                                  | (((guint)(rgba.green * 255.0 + 0.5) & 0xff) << 8)
                                  |  ((guint)(rgba.blue * 255.0 + 0.5) & 0xff);
             g_free(sf);
@@ -1414,6 +1433,8 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         g_string_append_printf(buf, "edit_desktop_files=%d\n", fm_edit_desktop_files);
         g_string_append_printf(buf, "rubber_ramp=%d\nrubber_ramp_factor=%d\nrubber_ramp_seconds=%d\n",
                                fm_rubber_ramp, fm_rubber_ramp_factor, fm_rubber_ramp_secs);
+        g_string_append_printf(buf, "square_icons=%d\nsquare_bg_color=#%06X\n",
+                               fm_square_icons, fm_square_bg_rgb & 0xffffff);
         g_string_append_printf(buf, "view_column_gap=%d\nview_row_gap=%d\n", fm_view_column_gap, fm_view_row_gap);
         g_string_append_printf(buf, "icon_size_s=%d\nicon_size_m=%d\nicon_size_xl=%d\nicon_size_xxl=%d\n",
                                fm_zoom_sizes[0], fm_zoom_sizes[1], fm_zoom_sizes[2], fm_zoom_sizes[3]);

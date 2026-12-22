@@ -878,6 +878,9 @@ extern gint fm_folder_veil_ms;
 extern gint fm_folder_veil_settle_ms;
 extern gint fm_zoom_sizes[4];
 extern gint fm_view_column_gap, fm_view_row_gap;
+extern gboolean fm_square_icons;
+extern guint fm_square_bg_rgb; /* app-config.c, 0xRRGGBB */
+extern const guint fm_square_bg_default_rgb; /* light gray */
 extern char* fm_statusbar_font;
 extern char* fm_menubar_font;
 extern char* fm_tabs_font;
@@ -1654,6 +1657,41 @@ static void on_view_gap_set(GtkSpinButton* btn, gint* gap)
     fm_config_emit_changed(fm_config, "view_gap"); /* tab pages re-space their views */
 }
 
+static void on_square_icons_toggled(GtkToggleButton* btn, GtkWidget* color_row)
+{
+    fm_square_icons = gtk_toggle_button_get_active(btn);
+    gtk_widget_set_sensitive(color_row, fm_square_icons);
+    fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
+}
+
+static void on_square_bg_color_set(GtkColorButton* btn, GtkWidget* reset_btn)
+{
+    GdkRGBA c;
+
+    gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(btn), &c);
+    fm_square_bg_rgb = (((guint)(c.red * 255.0 + 0.5) & 0xff) << 16)
+                     | (((guint)(c.green * 255.0 + 0.5) & 0xff) << 8)
+                     |  ((guint)(c.blue * 255.0 + 0.5) & 0xff);
+    gtk_widget_set_sensitive(reset_btn, fm_square_bg_rgb != fm_square_bg_default_rgb);
+    fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
+}
+
+static void on_square_bg_color_reset(GtkButton* reset_btn, GtkColorButton* btn)
+{
+    GdkRGBA c;
+
+    fm_square_bg_rgb = fm_square_bg_default_rgb;
+    c.red = ((fm_square_bg_default_rgb >> 16) & 0xff) / 255.0;
+    c.green = ((fm_square_bg_default_rgb >> 8) & 0xff) / 255.0;
+    c.blue = (fm_square_bg_default_rgb & 0xff) / 255.0;
+    c.alpha = 1.0;
+    g_signal_handlers_block_by_func(btn, on_square_bg_color_set, reset_btn);
+    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(btn), &c);
+    g_signal_handlers_unblock_by_func(btn, on_square_bg_color_set, reset_btn);
+    gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
+    fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
+}
+
 static void add_view_gap_row(GtkWidget* box, const char* text, gint* gap)
 {
     GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -1674,7 +1712,8 @@ static void add_view_gap_row(GtkWidget* box, const char* text, gint* gap)
 static void init_status_and_zoom_rows(GtkBuilder* builder)
 {
     GObject* anchor = gtk_builder_get_object(builder, "si_unit"); /* a Display tab option */
-    GtkWidget *box = NULL, *w, *row, *label, *btn, *reset;
+    GtkWidget *box = NULL, *w, *row, *label, *btn, *reset, *check;
+    GdkRGBA c;
     static const char* const names[4] = { "S", "M", "L", "H" };
     char* def;
     int i;
@@ -1923,6 +1962,44 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
 
     add_view_gap_row(box, _("Extra space between _columns (px):"), &fm_view_column_gap);
     add_view_gap_row(box, _("Extra space between ro_ws (px):"), &fm_view_row_gap);
+
+    check = gtk_check_button_new_with_mnemonic(_("Make icons s_quare"));
+    gtk_widget_set_tooltip_text(check, _("Every icon and thumbnail is drawn on a square "
+                                          "background, so the boundary of the icon is "
+                                          "visible: a rubber band can only be started "
+                                          "outside it"));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_square_icons);
+    gtk_widget_set_margin_top(check, 6);
+    gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
+    gtk_widget_show(check);
+
+    /* the color of that square, below the checkbox */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Square _background color:"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    c.red = ((fm_square_bg_rgb >> 16) & 0xff) / 255.0;
+    c.green = ((fm_square_bg_rgb >> 8) & 0xff) / 255.0;
+    c.blue = (fm_square_bg_rgb & 0xff) / 255.0;
+    c.alpha = 1.0;
+    btn = gtk_color_button_new_with_rgba(&c);
+    gtk_color_button_set_title(GTK_COLOR_BUTTON(btn), _("Square background color"));
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Background color of the square behind every icon "
+                                        "and thumbnail"));
+    reset = gtk_button_new_with_label(_("Default"));
+    gtk_widget_set_tooltip_text(reset, _("Use light gray"));
+    gtk_widget_set_sensitive(reset, fm_square_bg_rgb != fm_square_bg_default_rgb);
+    g_signal_connect(btn, "color-set", G_CALLBACK(on_square_bg_color_set), reset);
+    g_signal_connect(reset, "clicked", G_CALLBACK(on_square_bg_color_reset), btn);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
+    gtk_widget_set_sensitive(row, fm_square_icons);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    g_signal_connect(check, "toggled", G_CALLBACK(on_square_icons_toggled), row);
 }
 
 static void init_side_font_row(GtkBuilder* builder)
