@@ -882,6 +882,8 @@ extern gboolean fm_square_icons;
 extern gboolean fm_icon_label_bg;
 extern guint fm_square_bg_rgb; /* app-config.c, 0xRRGGBB */
 extern const guint fm_square_bg_default_rgb; /* #333A47 */
+extern guint fm_icon_label_bg_rgb; /* app-config.c, 0xRRGGBB */
+extern const guint fm_icon_label_bg_default_rgb; /* #292F3A */
 extern char* fm_statusbar_font;
 extern char* fm_menubar_font;
 extern char* fm_tabs_font;
@@ -1661,14 +1663,14 @@ static void on_view_gap_set(GtkSpinButton* btn, gint* gap)
 static void on_square_icons_toggled(GtkToggleButton* btn, GtkWidget* color_row)
 {
     fm_square_icons = gtk_toggle_button_get_active(btn);
-    gtk_widget_set_sensitive(color_row, fm_square_icons || fm_icon_label_bg);
+    gtk_widget_set_sensitive(color_row, fm_square_icons);
     fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
 }
 
 static void on_icon_label_bg_toggled(GtkToggleButton* btn, GtkWidget* color_row)
 {
     fm_icon_label_bg = gtk_toggle_button_get_active(btn);
-    gtk_widget_set_sensitive(color_row, fm_square_icons || fm_icon_label_bg);
+    gtk_widget_set_sensitive(color_row, fm_icon_label_bg);
     fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
 }
 
@@ -1696,6 +1698,34 @@ static void on_square_bg_color_reset(GtkButton* reset_btn, GtkColorButton* btn)
     g_signal_handlers_block_by_func(btn, on_square_bg_color_set, reset_btn);
     gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(btn), &c);
     g_signal_handlers_unblock_by_func(btn, on_square_bg_color_set, reset_btn);
+    gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
+    fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
+}
+
+static void on_icon_label_bg_color_set(GtkColorButton* btn, GtkWidget* reset_btn)
+{
+    GdkRGBA c;
+
+    gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(btn), &c);
+    fm_icon_label_bg_rgb = (((guint)(c.red * 255.0 + 0.5) & 0xff) << 16)
+                         | (((guint)(c.green * 255.0 + 0.5) & 0xff) << 8)
+                         |  ((guint)(c.blue * 255.0 + 0.5) & 0xff);
+    gtk_widget_set_sensitive(reset_btn, fm_icon_label_bg_rgb != fm_icon_label_bg_default_rgb);
+    fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
+}
+
+static void on_icon_label_bg_color_reset(GtkButton* reset_btn, GtkColorButton* btn)
+{
+    GdkRGBA c;
+
+    fm_icon_label_bg_rgb = fm_icon_label_bg_default_rgb;
+    c.red = ((fm_icon_label_bg_default_rgb >> 16) & 0xff) / 255.0;
+    c.green = ((fm_icon_label_bg_default_rgb >> 8) & 0xff) / 255.0;
+    c.blue = (fm_icon_label_bg_default_rgb & 0xff) / 255.0;
+    c.alpha = 1.0;
+    g_signal_handlers_block_by_func(btn, on_icon_label_bg_color_set, reset_btn);
+    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(btn), &c);
+    g_signal_handlers_unblock_by_func(btn, on_icon_label_bg_color_set, reset_btn);
     gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
     fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
 }
@@ -1981,16 +2011,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
     gtk_widget_show(check);
 
-    label_check = gtk_check_button_new_with_mnemonic(_("_Icon label background"));
-    gtk_widget_set_tooltip_text(label_check, _("Show a background under the label of every icon, "
-                                               "matching the area that can be clicked or "
-                                               "rubber-banded, in the icon background color"));
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(label_check), fm_icon_label_bg);
-    gtk_widget_set_margin_top(label_check, 6);
-    gtk_box_pack_start(GTK_BOX(box), label_check, FALSE, FALSE, 0);
-    gtk_widget_show(label_check);
-
-    /* the color of that square and of the label background, below the checkboxes */
+    /* the color of that square, below its checkbox */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new_with_mnemonic(_("Icon back_ground color:"));
     gtk_widget_set_halign(label, GTK_ALIGN_START);
@@ -2002,7 +2023,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_color_button_set_title(GTK_COLOR_BUTTON(btn), _("Icon background color"));
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
     gtk_widget_set_tooltip_text(btn, _("Background color of the square behind every icon "
-                                        "and thumbnail, and of the icon label background"));
+                                        "and thumbnail"));
     reset = gtk_button_new_with_label(_("Default"));
     gtk_widget_set_tooltip_text(reset, _("Use #333A47"));
     gtk_widget_set_sensitive(reset, fm_square_bg_rgb != fm_square_bg_default_rgb);
@@ -2011,12 +2032,45 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
-    gtk_widget_set_sensitive(row, fm_square_icons || fm_icon_label_bg);
+    gtk_widget_set_sensitive(row, fm_square_icons);
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
-
     g_signal_connect(check, "toggled", G_CALLBACK(on_square_icons_toggled), row);
+
+    label_check = gtk_check_button_new_with_mnemonic(_("_Icon label background"));
+    gtk_widget_set_tooltip_text(label_check, _("Show a background under the label of every icon, "
+                                               "matching the area that can be clicked or "
+                                               "rubber-banded"));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(label_check), fm_icon_label_bg);
+    gtk_widget_set_margin_top(label_check, 6);
+    gtk_box_pack_start(GTK_BOX(box), label_check, FALSE, FALSE, 0);
+    gtk_widget_show(label_check);
+
+    /* the color of that label background, below its checkbox */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Icon label background colo_r:"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    c.red = ((fm_icon_label_bg_rgb >> 16) & 0xff) / 255.0;
+    c.green = ((fm_icon_label_bg_rgb >> 8) & 0xff) / 255.0;
+    c.blue = (fm_icon_label_bg_rgb & 0xff) / 255.0;
+    c.alpha = 1.0;
+    btn = gtk_color_button_new_with_rgba(&c);
+    gtk_color_button_set_title(GTK_COLOR_BUTTON(btn), _("Icon label background color"));
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Background color under the label of every icon"));
+    reset = gtk_button_new_with_label(_("Default"));
+    gtk_widget_set_tooltip_text(reset, _("Use #292F3A"));
+    gtk_widget_set_sensitive(reset, fm_icon_label_bg_rgb != fm_icon_label_bg_default_rgb);
+    g_signal_connect(btn, "color-set", G_CALLBACK(on_icon_label_bg_color_set), reset);
+    g_signal_connect(reset, "clicked", G_CALLBACK(on_icon_label_bg_color_reset), btn);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
+    gtk_widget_set_sensitive(row, fm_icon_label_bg);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
     g_signal_connect(label_check, "toggled", G_CALLBACK(on_icon_label_bg_toggled), row);
 }
 

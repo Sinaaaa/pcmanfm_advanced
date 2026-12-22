@@ -61,7 +61,10 @@ guint fm_square_bg_rgb = 0x333a47; /* thumbnail is drawn on a square of this col
                                     * key square_bg_color; #333A47 by default (tab-page.c) */
 const guint fm_square_bg_default_rgb = 0x333a47; /* that #333A47 */
 gboolean fm_icon_label_bg = FALSE; /* key icon_label_background: a background under
-                                    * the icon label too, in fm_square_bg_rgb */
+                                    * the icon label too, of this color: */
+guint fm_icon_label_bg_rgb = 0x292f3a; /* key icon_label_background_color, 0xRRGGBB,
+                                    * #292F3A by default (tab-page.c) */
+const guint fm_icon_label_bg_default_rgb = 0x292f3a; /* that #292F3A */
 char* fm_statusbar_font = NULL;
 gint fm_statusbar_height = 0;
 char* fm_location_font = NULL; /* font of the location bar; NULL = the theme's */
@@ -588,6 +591,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_square_icons = FALSE;
     fm_icon_label_bg = FALSE;
     fm_square_bg_rgb = fm_square_bg_default_rgb;
+    fm_icon_label_bg_rgb = fm_icon_label_bg_default_rgb;
     fm_zoom_sizes[0] = 24; fm_zoom_sizes[1] = 64; fm_zoom_sizes[2] = 128; fm_zoom_sizes[3] = 192;
     g_free(fm_statusbar_font);
     fm_statusbar_font = NULL;
@@ -892,6 +896,17 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
                 fm_square_bg_rgb = (((guint)(rgba.red * 255.0 + 0.5) & 0xff) << 16)
                                  | (((guint)(rgba.green * 255.0 + 0.5) & 0xff) << 8)
                                  |  ((guint)(rgba.blue * 255.0 + 0.5) & 0xff);
+            g_free(sf);
+        }
+        sf = g_key_file_get_string(kf, "ui", "icon_label_background_color", NULL);
+        if (sf)
+        {
+            GdkRGBA rgba;
+
+            if (gdk_rgba_parse(&rgba, sf))
+                fm_icon_label_bg_rgb = (((guint)(rgba.red * 255.0 + 0.5) & 0xff) << 16)
+                                     | (((guint)(rgba.green * 255.0 + 0.5) & 0xff) << 8)
+                                     |  ((guint)(rgba.blue * 255.0 + 0.5) & 0xff);
             g_free(sf);
         }
         fm_key_file_get_int(kf, "ui", "toolbar_icon_size", &fm_toolbar_icon_size);
@@ -1438,9 +1453,11 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         g_string_append_printf(buf, "rubber_ramp=%d\nrubber_ramp_factor=%d\nrubber_ramp_seconds=%d\n",
                                fm_rubber_ramp, fm_rubber_ramp_factor, fm_rubber_ramp_secs);
         g_string_append_printf(buf, "square_icons=%d\nicon_label_background=%d\n"
-                                    "square_bg_color=#%06X\n",
+                                    "square_bg_color=#%06X\n"
+                                    "icon_label_background_color=#%06X\n",
                                fm_square_icons, fm_icon_label_bg,
-                               fm_square_bg_rgb & 0xffffff);
+                               fm_square_bg_rgb & 0xffffff,
+                               fm_icon_label_bg_rgb & 0xffffff);
         g_string_append_printf(buf, "view_column_gap=%d\nview_row_gap=%d\n", fm_view_column_gap, fm_view_row_gap);
         g_string_append_printf(buf, "icon_size_s=%d\nicon_size_m=%d\nicon_size_xl=%d\nicon_size_xxl=%d\n",
                                fm_zoom_sizes[0], fm_zoom_sizes[1], fm_zoom_sizes[2], fm_zoom_sizes[3]);

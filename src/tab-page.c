@@ -3661,7 +3661,7 @@ typedef void (*LabelRenderFunc)(GtkCellRenderer*, cairo_t*, GtkWidget*,
 static GHashTable* label_render_orig = NULL; /* GtkCellRendererClass* -> original render */
 
 extern gboolean fm_icon_label_bg; /* app-config.c */
-extern guint fm_square_bg_rgb;    /* app-config.c, 0xRRGGBB, the icon background color */
+extern guint fm_icon_label_bg_rgb; /* app-config.c, 0xRRGGBB */
 
 static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
                               const GdkRectangle* background_area, const GdkRectangle* cell_area,
@@ -3674,8 +3674,8 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
         return;
     if (fm_icon_label_bg && strcmp(G_OBJECT_TYPE_NAME(widget), "ExoIconView") == 0)
     {
-        /* "Icon label background": paint the label's hitbox in the icon
-         * background color, before the label itself. The hitbox is the
+        /* "Icon label background": paint the label's hitbox in its own
+         * color, before the label itself. The hitbox is the
          * box ExoIconView hit-tests, for clicks and for the rubber
          * band: the size the renderer reports for itself, at the offset
          * it reports within the cell area. It is not quite the
@@ -3690,9 +3690,9 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
         if (w > 0 && h > 0)
         {
             cairo_save(cr);
-            cairo_set_source_rgb(cr, ((fm_square_bg_rgb >> 16) & 0xff) / 255.0,
-                                     ((fm_square_bg_rgb >> 8) & 0xff) / 255.0,
-                                     (fm_square_bg_rgb & 0xff) / 255.0);
+            cairo_set_source_rgb(cr, ((fm_icon_label_bg_rgb >> 16) & 0xff) / 255.0,
+                                     ((fm_icon_label_bg_rgb >> 8) & 0xff) / 255.0,
+                                     (fm_icon_label_bg_rgb & 0xff) / 255.0);
             cairo_rectangle(cr, cell_area->x + x, cell_area->y + y, w, h);
             cairo_fill(cr);
             cairo_restore(cr);
@@ -4687,11 +4687,12 @@ static void on_view_gap_changed(FmAppConfig* cfg, FmTabPage* page)
  * square" on, the icon renderer's "render" is wrapped and in the icon views
  * every picture is drawn centred on a square of the "Icon background
  * color", the size of its slot. That square is the real boundary. The
- * label background is painted in label_cell_render() above, in the
- * same color. */
+ * label background is painted in label_cell_render() above, in its
+ * own color. */
 extern gboolean fm_square_icons; /* app-config.c */
 extern gboolean fm_icon_label_bg; /* app-config.c */
 extern guint fm_square_bg_rgb;    /* app-config.c, 0xRRGGBB */
+extern guint fm_icon_label_bg_rgb; /* app-config.c, 0xRRGGBB */
 
 #define ICON_SQUARE_KEY "fm-icon-square" /* cached on the icon itself */
 #define ICON_SQUARE_RGB_KEY "fm-icon-square-rgb" /* its color, + 1; 0 = nothing cached */
