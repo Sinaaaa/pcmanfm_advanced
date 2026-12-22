@@ -889,6 +889,16 @@ static gboolean on_rubber_motion(GtkWidget* w, GdkEventMotion* ev, RubberState* 
     return FALSE;
 }
 
+/* No wheel scrolling while a rubber band is up: the view only moves by the autoscroll above.
+ * Connected to the icon views and the list view, so it runs before their own handlers (the
+ * compact view scrolls by itself) and before the scrolled window gets the event. */
+static gboolean on_rubber_scroll(GtkWidget* w, GdkEventScroll* ev, gpointer unused)
+{
+    if (GTK_IS_TREE_VIEW(w))
+        return gtk_tree_view_is_rubber_banding_active(GTK_TREE_VIEW(w));
+    return gtk_widget_has_grab(w); /* see on_rubber_motion() */
+}
+
 static void rubber_state_free(gpointer data)
 {
     g_free(data);
@@ -897,8 +907,11 @@ static void rubber_state_free(gpointer data)
 static void rubber_attach(GtkWidget* w)
 {
     RubberState* st;
+    gboolean icons = strcmp(G_OBJECT_TYPE_NAME(w), "ExoIconView") == 0;
 
-    if (strcmp(G_OBJECT_TYPE_NAME(w), "ExoIconView") != 0 /* the tree view of the list is fine */
+    if (icons || GTK_IS_TREE_VIEW(w))
+        g_signal_connect(w, "scroll-event", G_CALLBACK(on_rubber_scroll), NULL);
+    if (!icons /* the tree view of the list is fine without the autoscroll of ours */
         || g_object_get_data(G_OBJECT(w), RUBBER_KEY))
         return;
     st = g_new0(RubberState, 1);
@@ -911,6 +924,7 @@ static void rubber_detach(GtkWidget* w)
 {
     RubberState* st = g_object_get_data(G_OBJECT(w), RUBBER_KEY);
 
+    g_signal_handlers_disconnect_by_func(w, on_rubber_scroll, NULL); /* nothing on other widgets */
     if (!st)
         return;
     rubber_stop(st);
