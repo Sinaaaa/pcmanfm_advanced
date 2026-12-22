@@ -849,6 +849,44 @@ static gint win_get_splitter_pos(FmMainWin* win)
     return app_config->splitter_pos > 0 ? app_config->splitter_pos : SPLITTER_POS_DEFAULT;
 }
 
+/* ---- keeping the side pane width through retiling ----
+ *
+ * When the window gets narrower than the side pane, GtkPaned pushes the divider
+ * in and leaves it there when the window grows again. So such a forced position
+ * is not remembered, and the wanted one is put back once there is room. */
+#define SPLITTER_FIX_KEY "fm-splitter-fix-pending"
+
+static gboolean splitter_fix_idle(gpointer data)
+{
+    GtkWidget* page = data;
+    GtkWidget* top = gtk_widget_get_toplevel(page);
+    GdkWindow* handle;
+    int max = 0, want;
+
+    g_object_set_data(G_OBJECT(page), SPLITTER_FIX_KEY, NULL);
+    if (!IS_FM_MAIN_WIN(top) || !gtk_widget_get_mapped(page))
+        return G_SOURCE_REMOVE;
+    g_object_get(page, "max-position", &max, NULL);
+    want = MIN(win_get_splitter_pos((FmMainWin*)top), max);
+    if (gtk_paned_get_position(GTK_PANED(page)) < want)
+        gtk_paned_set_position(GTK_PANED(page), want);
+    /* keep the resize handle above whatever was laid out next to it */
+    handle = gtk_paned_get_handle_window(GTK_PANED(page));
+    if (handle && gdk_window_is_visible(handle))
+        gdk_window_raise(handle);
+    return G_SOURCE_REMOVE;
+}
+
+/* not from inside size-allocate: the position can't be changed there */
+static void on_tab_page_size_allocate(GtkWidget* page, GdkRectangle* alloc, gpointer data)
+{
+    if (g_object_get_data(G_OBJECT(page), SPLITTER_FIX_KEY))
+        return;
+    g_object_set_data(G_OBJECT(page), SPLITTER_FIX_KEY, GINT_TO_POINTER(1));
+    gdk_threads_add_idle_full(G_PRIORITY_DEFAULT_IDLE, splitter_fix_idle,
+                              g_object_ref(page), g_object_unref);
+}
+
 static void on_tab_page_splitter_pos_changed(GtkPaned* paned, GParamSpec* ps, FmMainWin* win)
 {
     GList *children, *child;
@@ -858,6 +896,13 @@ static void on_tab_page_splitter_pos_changed(GtkPaned* paned, GParamSpec* ps, Fm
         return;
 
     pos = gtk_paned_get_position(paned);
+    {
+        int max = 0;
+
+        g_object_get(paned, "max-position", &max, NULL);
+        if (pos >= max && pos < win_get_splitter_pos(win))
+            return; /* only pushed in by a narrow window */
+    }
     g_object_set_data(G_OBJECT(win), SPLITTER_POS_KEY, GINT_TO_POINTER(pos + 1));
 
     /* apply the pos to all other pages as well */
@@ -5625,6 +5670,8 @@ static void on_notebook_page_added(GtkNotebook* nb, GtkWidget* page, guint num, 
 
     g_signal_connect(tab_page, "notify::position",
                      G_CALLBACK(on_tab_page_splitter_pos_changed), win);
+    g_signal_connect_after(tab_page, "size-allocate",
+                           G_CALLBACK(on_tab_page_size_allocate), NULL);
     g_signal_connect(tab_page, "chdir",
                      G_CALLBACK(on_tab_page_chdir), win);
     g_signal_connect(tab_page, "status",
@@ -5674,6 +5721,8 @@ static void on_notebook_page_removed(GtkNotebook* nb, GtkWidget* page, guint num
     /* disconnect from previous active page */
     g_signal_handlers_disconnect_by_func(tab_page,
                                          on_tab_page_splitter_pos_changed, win);
+    g_signal_handlers_disconnect_by_func(tab_page,
+                                         on_tab_page_size_allocate, NULL);
     g_signal_handlers_disconnect_by_func(tab_page,
                                          on_tab_page_chdir, win);
     g_signal_handlers_disconnect_by_func(tab_page,

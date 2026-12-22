@@ -5231,6 +5231,36 @@ static void on_side_width_changed(FmAppConfig* cfg, FmTabPage* page)
         gtk_paned_set_position(GTK_PANED(page), cfg->splitter_pos);
 }
 
+#if GTK_CHECK_VERSION(3, 16, 0)
+/* libfm's side pane has an overlay scrollbar, which hardly shows and lies right
+ * next to the resize handle: give it an ordinary one with its own space */
+static void side_scrollbar_no_border(GtkWidget* bar)
+{
+    GtkCssProvider* css = gtk_css_provider_new();
+
+    gtk_css_provider_load_from_data(css,
+        "scrollbar, scrollbar contents, scrollbar trough"
+        "{ border: none; box-shadow: none; outline: none; }", -1, NULL);
+    /* above the user's gtk.css, too */
+    gtk_style_context_add_provider(gtk_widget_get_style_context(bar), GTK_STYLE_PROVIDER(css),
+                                   GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+    g_object_unref(css);
+}
+
+static void side_solid_scrollbar(GtkWidget* w, gpointer data)
+{
+    if (GTK_IS_SCROLLED_WINDOW(w))
+    {
+        gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(w), FALSE);
+        /* the content goes to the right, so the scrollbar is on the left edge */
+        gtk_scrolled_window_set_placement(GTK_SCROLLED_WINDOW(w), GTK_CORNER_TOP_RIGHT);
+        side_scrollbar_no_border(gtk_scrolled_window_get_vscrollbar(GTK_SCROLLED_WINDOW(w)));
+    }
+    else if (GTK_IS_CONTAINER(w))
+        gtk_container_forall(GTK_CONTAINER(w), side_solid_scrollbar, data);
+}
+#endif
+
 static void fm_tab_page_init(FmTabPage *page)
 {
     GtkPaned* paned = GTK_PANED(page);
@@ -5252,6 +5282,9 @@ static void fm_tab_page_init(FmTabPage *page)
     fm_side_pane_set_mode(page->side_pane, (mode & FM_SP_MODE_MASK));
     g_signal_connect(page->side_pane, "mode-changed", G_CALLBACK(on_side_pane_mode_labels), page);
     side_pane_labels_update(page);
+#if GTK_CHECK_VERSION(3, 16, 0)
+    side_solid_scrollbar(GTK_WIDGET(page->side_pane), NULL);
+#endif
 #if FM_CHECK_VERSION(1, 2, 0)
     fm_side_pane_set_popup_updater(page->side_pane, _update_sidepane_popup, page);
     if (app_config->home_path && app_config->home_path[0])
