@@ -536,6 +536,8 @@ static gboolean widget_in_views(GtkWidget* w, FmTabPage* page)
     return FALSE;
 }
 
+void fm_undo_note_drop_list(FmPathList* files); /* undo.c */
+
 /* Sometimes a drop that was hovering over one of our own file views is not taken
  * by anybody (Wayland: cancelled with an error, X11: "no target"), and nothing happens.
  * We know the files (the selection of the source view, which a drag does not
@@ -617,6 +619,7 @@ static void complete_failed_drop(GtkWidget* src_widget)
         same_fs = FALSE; /* unknown: the copy cannot lose anything */
     DND_LOG("failed drop: completing it myself, %s %u file(s) into the folder of page %p",
             same_fs ? "moving" : "copying", fm_path_list_get_length(paths), (void*)target);
+    fm_undo_note_drop_list(paths); /* a drop: undo.c's checks apply to it */
     if (same_fs)
         fm_move_files(GTK_WINDOW(top), paths, dest);
     else

@@ -399,15 +399,68 @@ void fm_undo_record_trash(GList* gfiles)
 gboolean fm_tab_page_drag_active(void); /* tab-page.c */
 int fm_tab_page_drag_state(void);     /* tab-page.c: 0 none, 1 open, 2 too old */
 int fm_tab_page_drag_max_age(void);   /* tab-page.c, seconds */
-static gboolean stale_too_old = FALSE; /* why the pending stale drop is one */
 void fm_dnd_log(const char* fmt, ...) G_GNUC_PRINTF(1, 2); /* tab-page.c, stderr */
-static gint64 stale_drop_time = 0;
-#define STALE_DROP_WINDOW_S 5
 
-static gboolean stale_drop_pending(void)
+/* ---- which jobs come from a drop ----
+ *
+ * The guards below are for drag and drop only; a paste (or anything else) must
+ * never be judged by what was dragged earlier. libfm's job holds the very
+ * FmPathList that the drop handed over (job->srcs is a reference to it), while
+ * a paste always makes a new list. So the lists of the recent drops are kept,
+ * and only a job working on one of them is checked. The reference held here
+ * also makes sure that no later list can get the same address. */
+#define DROP_LISTS_MAX 16
+#define UNDO_DROP_KEY  "fm-undo-drop" /* set on a job: it is a drop of our own files */
+
+typedef struct
 {
-    return stale_drop_time != 0
-           && g_get_monotonic_time() - stale_drop_time < STALE_DROP_WINDOW_S * G_USEC_PER_SEC;
+    FmPathList* files;
+    gboolean own;     /* our files: may be compared with what was dragged */
+    gboolean stale;   /* does not belong to an open drag: must do nothing */
+    gboolean too_old; /* why it is stale */
+} DropList;
+
+static GQueue drop_lists = G_QUEUE_INIT; /* newest first */
+
+static DropList* drop_list_find(FmPathList* files)
+{
+    GList* l;
+
+    for (l = drop_lists.head; l; l = l->next)
+        if (((DropList*)l->data)->files == files)
+            return l->data;
+    return NULL;
+}
+
+/* libfm may hand over the same list again: then the newest drop counts */
+static DropList* drop_list_note(FmPathList* files, gboolean own)
+{
+    DropList* d = drop_list_find(files);
+
+    if (d)
+        g_queue_remove(&drop_lists, d);
+    else
+    {
+        d = g_new0(DropList, 1);
+        d->files = fm_path_list_ref(files);
+    }
+    d->own = own;
+    d->stale = d->too_old = FALSE;
+    g_queue_push_head(&drop_lists, d);
+    while (g_queue_get_length(&drop_lists) > DROP_LISTS_MAX)
+    {
+        DropList* old = g_queue_pop_tail(&drop_lists);
+
+        fm_path_list_unref(old->files);
+        g_free(old);
+    }
+    return d;
+}
+
+/* for a drop that tab-page.c completes itself, without "files-dropped" */
+void fm_undo_note_drop_list(FmPathList* files)
+{
+    drop_list_note(files, TRUE);
 }
 
 /* ---- a move that took the wrong file ----
@@ -444,6 +497,7 @@ void fm_undo_note_drag_source(GFile* file, const char* id)
 }
 
 static gboolean revert_stale = FALSE; /* the move that just finished was a stale drop */
+static gboolean judge_drop = FALSE;   /* it was a drop of our own files */
 
 static gboolean wrong_file_moved(GFile* from, GFile* to)
 {
@@ -500,7 +554,7 @@ static void record_move_job(FmFileOpsJob* job, const char* problem)
             g_object_unref(to);
             continue;
         }
-        if (!problem && (revert_stale || wrong_file_moved(from, to)) && !file_present(from)
+        if (!problem && (revert_stale || (judge_drop && wrong_file_moved(from, to))) && !file_present(from)
             && g_file_move(to, from, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, NULL))
         {
             char* name = g_file_get_basename(from);
@@ -560,27 +614,31 @@ static gboolean hook_job_prepared(GSignalInvocationHint* ihint, guint n, const G
 {
     GObject* obj = n > 0 ? g_value_get_object(&pv[0]) : NULL;
     FmFileOpsJob* job;
+    DropList* drop;
     GList* l;
 
     if (!obj || !FM_IS_FILE_OPS_JOB(obj))
         return TRUE;
     job = FM_FILE_OPS_JOB(obj);
-    fm_dnd_log("undo: 'prepared' seen, job type %d, dragged sources known: %s",
-            (int)job->type, drag_srcs ? "yes" : "no");
-    if (stale_drop_pending() && (job->type == FM_FILE_OP_MOVE || job->type == FM_FILE_OP_COPY))
+    drop = job->srcs ? drop_list_find(job->srcs) : NULL;
+    fm_dnd_log("undo: 'prepared' seen, job type %d, from a drop: %s",
+            (int)job->type, drop ? "yes" : "no");
+    if (!drop || (job->type != FM_FILE_OP_MOVE && job->type != FM_FILE_OP_COPY))
+        return TRUE; /* paste and the like: none of our business */
+    if (drop->stale)
     {
-        stale_drop_time = 0;
         g_object_set_data(obj, UNDO_VETO_KEY, GINT_TO_POINTER(1));
         fm_job_cancel(FM_JOB(job));
-        g_idle_add(show_wrong_move_idle, stale_too_old
+        g_idle_add(show_wrong_move_idle, drop->too_old
             ? g_strdup_printf(_("Drops later than %d seconds after the drag began are rejected to avoid wrong moves from stale drag & drop states. Nothing was moved."),
                               fm_tab_page_drag_max_age())
             : g_strdup(_("This drop does not belong to a drag that is open (stale drag & drop state), so it was rejected to avoid a wrong move. Nothing was moved.")));
         return TRUE;
     }
-    if ((job->type != FM_FILE_OP_MOVE && job->type != FM_FILE_OP_COPY)
-        || !job->srcs || !drag_srcs
-        || g_get_monotonic_time() - drag_srcs_time > 300 * G_USEC_PER_SEC)
+    if (!drop->own)
+        return TRUE;
+    g_object_set_data(obj, UNDO_DROP_KEY, GINT_TO_POINTER(1));
+    if (!drag_srcs || g_get_monotonic_time() - drag_srcs_time > 300 * G_USEC_PER_SEC)
         return TRUE;
     fm_dnd_log("undo: job prepared, checking its sources against the dragged files");
     for (l = fm_path_list_peek_head_link(job->srcs); l; l = l->next)
@@ -788,9 +846,14 @@ static gboolean hook_files_dropped(GSignalInvocationHint* ihint, guint n, const 
 
     fm_dnd_log("undo: files-dropped seen (%u values), info type %u, dragged sources known: %s, drag open: %s",
             n, info_type, fresh ? "yes" : "no", fm_tab_page_drag_active() ? "yes" : "no");
-    stale_drop_time = 0;
+    DropList* drop;
+    gboolean own;
+
     if (!files)
         return TRUE;
+    /* files from another program are not compared with what we dragged before */
+    own = info_type == FM_DND_DEST_TARGET_FM_LIST || fm_tab_page_drag_active();
+    drop = drop_list_note(files, own);
     if (info_type == FM_DND_DEST_TARGET_FM_LIST) /* files of ours */
     {
         gboolean open = fm_tab_page_drag_active();
@@ -829,14 +892,14 @@ static gboolean hook_files_dropped(GSignalInvocationHint* ihint, guint n, const 
         }
         if (stale)
         {
-            stale_too_old = fm_tab_page_drag_state() == 2;
+            drop->stale = TRUE;
+            drop->too_old = fm_tab_page_drag_state() == 2;
             fm_dnd_log("undo: this drop will be stopped (%s)",
-                       stale_too_old ? "the drag took too long" : "it does not belong to an open drag");
-            stale_drop_time = g_get_monotonic_time();
+                       drop->too_old ? "the drag took too long" : "it does not belong to an open drag");
             return TRUE;
         }
     }
-    if (!fresh)
+    if (!fresh || !own)
         return TRUE;
     for (l = fm_path_list_peek_head_link(files); l; l = l->next)
     {
@@ -895,13 +958,20 @@ static gboolean hook_job_finished(GSignalInvocationHint* ihint, guint n, const G
     else if (g_object_get_data(obj, UNDO_BAD_KEY))
         problem = _("an error or a name conflict came up while it ran");
 
-    revert_stale = stale_drop_pending() && job->type == FM_FILE_OP_MOVE;
-    stale_drop_time = 0;
+    /* a stale drop whose job was never "prepared" is moved back afterwards */
+    judge_drop = g_object_get_data(obj, UNDO_DROP_KEY) != NULL;
+    if (!judge_drop)
+    {
+        DropList* drop = drop_list_find(job->srcs);
+
+        judge_drop = drop && drop->own;
+        revert_stale = drop && drop->stale && job->type == FM_FILE_OP_MOVE;
+    }
     if (job->type == FM_FILE_OP_MOVE)
         record_move_job(job, problem);
     else
         record_trash_job(job, problem);
-    revert_stale = FALSE;
+    revert_stale = judge_drop = FALSE;
     return TRUE;
 }
 
