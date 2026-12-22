@@ -3660,6 +3660,9 @@ typedef void (*LabelRenderFunc)(GtkCellRenderer*, cairo_t*, GtkWidget*,
                                 const GdkRectangle*, const GdkRectangle*, GtkCellRendererState);
 static GHashTable* label_render_orig = NULL; /* GtkCellRendererClass* -> original render */
 
+extern gboolean fm_icon_label_bg; /* app-config.c */
+extern guint fm_square_bg_rgb;    /* app-config.c, 0xRRGGBB, the icon background color */
+
 static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
                               const GdkRectangle* background_area, const GdkRectangle* cell_area,
                               GtkCellRendererState flags)
@@ -3669,6 +3672,32 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
 
     if (!orig)
         return;
+    if (fm_icon_label_bg && strcmp(G_OBJECT_TYPE_NAME(widget), "ExoIconView") == 0)
+    {
+        /* "Icon label background": paint the label's hitbox in the icon
+         * background color, before the label itself. The hitbox is the
+         * box ExoIconView hit-tests, for clicks and for the rubber
+         * band: the size the renderer reports for itself, at the offset
+         * it reports within the cell area. It is not quite the
+         * selection rectangle, which is padded around the text, so the
+         * text sticks out past its right and bottom edges by that
+         * padding. A selected label paints its selection background
+         * over this. */
+        int x, y, w, h;
+
+        GTK_CELL_RENDERER_GET_CLASS(cell)->get_size(cell, widget, cell_area,
+                                                    &x, &y, &w, &h);
+        if (w > 0 && h > 0)
+        {
+            cairo_save(cr);
+            cairo_set_source_rgb(cr, ((fm_square_bg_rgb >> 16) & 0xff) / 255.0,
+                                     ((fm_square_bg_rgb >> 8) & 0xff) / 255.0,
+                                     (fm_square_bg_rgb & 0xff) / 255.0);
+            cairo_rectangle(cr, cell_area->x + x, cell_area->y + y, w, h);
+            cairo_fill(cr);
+            cairo_restore(cr);
+        }
+    }
     if (!rgb || ((flags & GTK_CELL_RENDERER_SELECTED) && !LABEL_MARK_ON_SELECTED && !(rgb & LABEL_MARK_ALSO_SELECTED)))
     {
         orig(cell, cr, widget, background_area, cell_area, flags);
@@ -4656,9 +4685,12 @@ static void on_view_gap_changed(FmAppConfig* cfg, FmTabPage* page)
  * a theme icon, look like free room but belong to the item: a rubber band
  * can only be started outside the icon's square slot. So, with "Make icons
  * square" on, the icon renderer's "render" is wrapped and in the icon views
- * every picture is drawn centred on a square of the "Square background
- * color", the size of its slot. That square is the real boundary. */
+ * every picture is drawn centred on a square of the "Icon background
+ * color", the size of its slot. That square is the real boundary. The
+ * label background is painted in label_cell_render() above, in the
+ * same color. */
 extern gboolean fm_square_icons; /* app-config.c */
+extern gboolean fm_icon_label_bg; /* app-config.c */
 extern guint fm_square_bg_rgb;    /* app-config.c, 0xRRGGBB */
 
 #define ICON_SQUARE_KEY "fm-icon-square" /* cached on the icon itself */
