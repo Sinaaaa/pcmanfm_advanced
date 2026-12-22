@@ -880,7 +880,7 @@ extern gint fm_zoom_sizes[4];
 extern gint fm_view_column_gap, fm_view_row_gap;
 extern gboolean fm_square_icons;
 extern guint fm_square_bg_rgb; /* app-config.c, 0xRRGGBB */
-extern const guint fm_square_bg_default_rgb; /* light gray */
+extern const guint fm_square_bg_default_rgb; /* #333A47 */
 extern char* fm_statusbar_font;
 extern char* fm_menubar_font;
 extern char* fm_tabs_font;
@@ -1987,7 +1987,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_widget_set_tooltip_text(btn, _("Background color of the square behind every icon "
                                         "and thumbnail"));
     reset = gtk_button_new_with_label(_("Default"));
-    gtk_widget_set_tooltip_text(reset, _("Use light gray"));
+    gtk_widget_set_tooltip_text(reset, _("Use #333A47"));
     gtk_widget_set_sensitive(reset, fm_square_bg_rgb != fm_square_bg_default_rgb);
     g_signal_connect(btn, "color-set", G_CALLBACK(on_square_bg_color_set), reset);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_square_bg_color_reset), btn);

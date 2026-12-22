@@ -56,10 +56,10 @@ gboolean fm_drop_rebuild_full = TRUE;  /* key drop_rebuild_view: make a new view
 gint fm_zoom_sizes[4] = { 24, 64, 128, 192 };
 gint fm_view_column_gap = 0; /* keys view_column_gap, view_row_gap: extra pixels between the */
 gint fm_view_row_gap = 0;    /* columns and rows of the icon views (tab-page.c) */
-gboolean fm_square_icons = TRUE; /* key square_icons (was thumbnail_bars): every icon and */
-guint fm_square_bg_rgb = 0xd3d3d3; /* thumbnail is drawn on a square of this color, 0xRRGGBB,
-                                    * key square_bg_color; light gray by default (tab-page.c) */
-const guint fm_square_bg_default_rgb = 0xd3d3d3; /* that light gray */
+gboolean fm_square_icons = FALSE; /* key square_icons (was thumbnail_bars): every icon and */
+guint fm_square_bg_rgb = 0x333a47; /* thumbnail is drawn on a square of this color, 0xRRGGBB,
+                                    * key square_bg_color; #333A47 by default (tab-page.c) */
+const guint fm_square_bg_default_rgb = 0x333a47; /* that #333A47 */
 char* fm_statusbar_font = NULL;
 gint fm_statusbar_height = 0;
 char* fm_location_font = NULL; /* font of the location bar; NULL = the theme's */
@@ -583,7 +583,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_rubber_ramp_secs = 5;
     fm_drop_complete_failed = TRUE;
     fm_view_column_gap = fm_view_row_gap = 0;
-    fm_square_icons = TRUE;
+    fm_square_icons = FALSE;
     fm_square_bg_rgb = fm_square_bg_default_rgb;
     fm_zoom_sizes[0] = 24; fm_zoom_sizes[1] = 64; fm_zoom_sizes[2] = 128; fm_zoom_sizes[3] = 192;
     g_free(fm_statusbar_font);
