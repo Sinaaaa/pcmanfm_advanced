@@ -877,6 +877,7 @@ extern gboolean fm_folder_veil;
 extern gint fm_folder_veil_ms;
 extern gint fm_folder_veil_settle_ms;
 extern gint fm_zoom_sizes[4];
+extern gint fm_view_column_gap, fm_view_row_gap;
 extern char* fm_statusbar_font;
 extern char* fm_menubar_font;
 extern char* fm_tabs_font;
@@ -1647,6 +1648,29 @@ static void on_zoom_size_set(GtkSpinButton* spin, gpointer idx)
     fm_main_win_set_zoom_level_size(GPOINTER_TO_INT(idx), gtk_spin_button_get_value_as_int(spin));
 }
 
+static void on_view_gap_set(GtkSpinButton* btn, gint* gap)
+{
+    *gap = gtk_spin_button_get_value_as_int(btn);
+    fm_config_emit_changed(fm_config, "view_gap"); /* tab pages re-space their views */
+}
+
+static void add_view_gap_row(GtkWidget* box, const char* text, gint* gap)
+{
+    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget* label = gtk_label_new_with_mnemonic(text);
+    GtkWidget* btn = gtk_spin_button_new_with_range(0, 100, 1);
+
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Added to the normal spacing of the icon, thumbnail and compact views"));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), *gap);
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_view_gap_set), gap);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+}
+
 static void init_status_and_zoom_rows(GtkBuilder* builder)
 {
     GObject* anchor = gtk_builder_get_object(builder, "si_unit"); /* a Display tab option */
@@ -1896,6 +1920,9 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
+
+    add_view_gap_row(box, _("Extra space between _columns (px):"), &fm_view_column_gap);
+    add_view_gap_row(box, _("Extra space between ro_ws (px):"), &fm_view_row_gap);
 }
 
 static void init_side_font_row(GtkBuilder* builder)

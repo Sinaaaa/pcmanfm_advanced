@@ -54,6 +54,8 @@ gboolean fm_drop_rebuild_full = TRUE;  /* key drop_rebuild_view: make a new view
  * font ("Family Style Size", NULL = system font at 9 pt) and height in
  * pixels (0 = as small as the font allows) of the status bar */
 gint fm_zoom_sizes[4] = { 24, 64, 128, 192 };
+gint fm_view_column_gap = 0; /* keys view_column_gap, view_row_gap: extra pixels between the */
+gint fm_view_row_gap = 0;    /* columns and rows of the icon views (tab-page.c) */
 char* fm_statusbar_font = NULL;
 gint fm_statusbar_height = 0;
 char* fm_location_font = NULL; /* font of the location bar; NULL = the theme's */
@@ -576,6 +578,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_rubber_ramp_factor = 3;
     fm_rubber_ramp_secs = 5;
     fm_drop_complete_failed = TRUE;
+    fm_view_column_gap = fm_view_row_gap = 0;
     fm_zoom_sizes[0] = 24; fm_zoom_sizes[1] = 64; fm_zoom_sizes[2] = 128; fm_zoom_sizes[3] = 192;
     g_free(fm_statusbar_font);
     fm_statusbar_font = NULL;
@@ -819,6 +822,10 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_int(kf, "ui", "rubber_ramp_seconds", &fm_rubber_ramp_secs);
     fm_rubber_ramp_factor = CLAMP(fm_rubber_ramp_factor, 2, 10);
     fm_rubber_ramp_secs = CLAMP(fm_rubber_ramp_secs, 3, 20);
+    fm_key_file_get_int(kf, "ui", "view_column_gap", &fm_view_column_gap);
+    fm_key_file_get_int(kf, "ui", "view_row_gap", &fm_view_row_gap);
+    fm_view_column_gap = CLAMP(fm_view_column_gap, 0, 100);
+    fm_view_row_gap = CLAMP(fm_view_row_gap, 0, 100);
     {
         static const char* const zkeys[4] = { "icon_size_s", "icon_size_m", "icon_size_xl", "icon_size_xxl" };
         char* sf;
@@ -1407,6 +1414,7 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         g_string_append_printf(buf, "edit_desktop_files=%d\n", fm_edit_desktop_files);
         g_string_append_printf(buf, "rubber_ramp=%d\nrubber_ramp_factor=%d\nrubber_ramp_seconds=%d\n",
                                fm_rubber_ramp, fm_rubber_ramp_factor, fm_rubber_ramp_secs);
+        g_string_append_printf(buf, "view_column_gap=%d\nview_row_gap=%d\n", fm_view_column_gap, fm_view_row_gap);
         g_string_append_printf(buf, "icon_size_s=%d\nicon_size_m=%d\nicon_size_xl=%d\nicon_size_xxl=%d\n",
                                fm_zoom_sizes[0], fm_zoom_sizes[1], fm_zoom_sizes[2], fm_zoom_sizes[3]);
         g_string_append_printf(buf, "statusbar_height=%d\n", fm_statusbar_height);

@@ -109,6 +109,7 @@ static void zoom_regenerate(FmTabPage* page, FmStandardViewMode mode, guint size
 static void zoom_set_model(FmTabPage* page, FmFolderView* fv, FmFolderModel* model);
 static void name_trunc_update(FmTabPage* page); /* shortened names at zoom level S */
 static gboolean labels_for_new_view = FALSE; /* set while zoom_regenerate() updates the labels of a view it has just made */
+static void on_view_gap_changed(FmAppConfig* cfg, FmTabPage* page);
 static void view_labels_update(FmTabPage* page); /* font + shortened names of the file view labels */
 static void on_view_font_changed(FmAppConfig* cfg, FmTabPage* page);
 static void on_folder_marks_changed(FmAppConfig* cfg, FmTabPage* page);
@@ -2177,6 +2178,7 @@ void fm_tab_page_destroy(GtkObject *object)
     g_debug("fm_tab_page_destroy, folder: %s",
             page->folder ? fm_path_get_basename(fm_folder_get_path(page->folder)) : "(none)");
     g_signal_handlers_disconnect_by_func(app_config, on_view_font_changed, page);
+    g_signal_handlers_disconnect_by_func(app_config, on_view_gap_changed, page);
     g_signal_handlers_disconnect_by_func(app_config, on_folder_marks_changed, page);
     g_signal_handlers_disconnect_by_func(app_config, on_side_font_changed, page);
     g_signal_handlers_disconnect_by_func(app_config, on_side_width_changed, page);
@@ -4584,10 +4586,72 @@ static void view_font_apply(FmTabPage* page) { }
 static void on_view_font_changed(FmAppConfig* cfg, FmTabPage* page) { }
 #endif
 
+/* ---- extra space between the icons ----
+ *
+ * The room to start a rubber band in. libfm sets its own spacing when it makes
+ * a view and again when the icon size changes; whatever it sets is kept as the
+ * base (noticed through "notify") and the user's extra pixels are added to it.
+ * The list view (a GtkTreeView) has no such spacing and is left alone. */
+extern gint fm_view_column_gap, fm_view_row_gap; /* app-config.c */
+
+/* what was last set here, + 1; 0 = nothing yet */
+#define GAP_COLUMN_SET "fm-gap-column-set"
+#define GAP_ROW_SET    "fm-gap-row-set"
+#define GAP_COLUMN_BASE "fm-gap-column-base" /* libfm's spacing */
+#define GAP_ROW_BASE    "fm-gap-row-base"
+
+/* A value other than the one set here is libfm's and becomes the new base. The
+ * value itself is compared, because "notify" for our own change can arrive late. */
+static void view_spacing_set(GtkWidget* view, const char* prop, const char* set_key,
+                             const char* base_key, gint gap)
+{
+    gint now = 0, base;
+
+    g_object_get(view, prop, &now, NULL);
+    if (now + 1 != GPOINTER_TO_INT(g_object_get_data(G_OBJECT(view), set_key)))
+        g_object_set_data(G_OBJECT(view), base_key, GINT_TO_POINTER(now));
+    base = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(view), base_key));
+    g_object_set_data(G_OBJECT(view), set_key, GINT_TO_POINTER(base + gap + 1));
+    if (now != base + gap)
+        g_object_set(view, prop, base + gap, NULL);
+}
+
+static void on_view_column_spacing(GtkWidget* view, GParamSpec* ps, gpointer unused)
+{
+    view_spacing_set(view, "column-spacing", GAP_COLUMN_SET, GAP_COLUMN_BASE, fm_view_column_gap);
+}
+
+static void on_view_row_spacing(GtkWidget* view, GParamSpec* ps, gpointer unused)
+{
+    view_spacing_set(view, "row-spacing", GAP_ROW_SET, GAP_ROW_BASE, fm_view_row_gap);
+}
+
+static void view_spacing_apply(FmTabPage* page)
+{
+    GtkWidget* view = page->folder_view ? gtk_bin_get_child(GTK_BIN(page->folder_view)) : NULL;
+
+    if (!view || strcmp(G_OBJECT_TYPE_NAME(view), "ExoIconView") != 0)
+        return;
+    if (!g_object_get_data(G_OBJECT(view), "fm-gap-hooked")) /* a new view */
+    {
+        g_object_set_data(G_OBJECT(view), "fm-gap-hooked", GINT_TO_POINTER(1));
+        g_signal_connect(view, "notify::column-spacing", G_CALLBACK(on_view_column_spacing), NULL);
+        g_signal_connect(view, "notify::row-spacing", G_CALLBACK(on_view_row_spacing), NULL);
+    }
+    on_view_column_spacing(view, NULL, NULL);
+    on_view_row_spacing(view, NULL, NULL);
+}
+
+static void on_view_gap_changed(FmAppConfig* cfg, FmTabPage* page)
+{
+    view_spacing_apply(page);
+}
+
 /* everything that is set on the label renderers of the file view; called after each
  * change of the view, its model, its zoom or its columns */
 static void view_labels_update(FmTabPage* page)
 {
+    view_spacing_apply(page);
     view_font_apply(page);
     name_trunc_update(page);
     side_pane_labels_update(page); /* folder marks in the side pane; a no-op once hooked */
@@ -5274,6 +5338,7 @@ static void fm_tab_page_init(FmTabPage *page)
     name_trunc_install_hooks(); /* once; must run before the first folder view is created */
     cut_watch_install(); /* once */
     g_signal_connect(app_config, "changed::view_font", G_CALLBACK(on_view_font_changed), page);
+    g_signal_connect(app_config, "changed::view_gap", G_CALLBACK(on_view_gap_changed), page);
     g_signal_connect(app_config, "changed::folder_marks", G_CALLBACK(on_folder_marks_changed), page);
     g_signal_connect(app_config, "changed::cut_files", G_CALLBACK(on_folder_marks_changed), page); /* same redraw */
     g_signal_connect(app_config, "changed::side_pane_font", G_CALLBACK(on_side_font_changed), page);
