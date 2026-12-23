@@ -38,6 +38,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fnmatch.h>
+#ifdef GDK_WINDOWING_X11
+#include <gdk/gdkx.h>
+#endif
 
 #define SIDE_FONT_DEFAULT_SIZE 7 /* pt; used while no side pane font is set */
 
@@ -693,6 +696,7 @@ extern int fm_rubber_ramp_factor;  /* ... the speed is this many times higher */
 extern int fm_rubber_ramp_secs;
 
 #define RUBBER_KEY     "fm-rubber-state"
+#define RUBBER_EDGE    8  /* pixels around an invalidated part that the scroll cache renders too */
 #define RUBBER_ZONE    20 /* pixels from the edge of the view where the scrolling starts */
 
 typedef struct
@@ -704,6 +708,18 @@ typedef struct
     gint64 since_us;  /* time of the first tick of this uninterrupted scrolling */
     int dir_x, dir_y; /* where to scroll: -1, 0, 1 */
     gdouble px;       /* how far, in this tick */
+    gboolean ramped;  /* the ramp speed was reached: held until the button is
+                         released or the pointer moves back into the view */
+    /* the scroll cache, see below */
+    cairo_surface_t* cache; /* the visible part of the view, used as a ring along @axis */
+    cairo_region_t* dirty;  /* parts to render again, in coordinates of the bin window */
+    GdkWindow* bin;         /* hooked for its invalidations (a reference), NULL: cache off */
+    int cw, ch;             /* size of the cache */
+    int axis;               /* 0: the view scrolls sideways, 1: up and down */
+    int cross;              /* bin window position on the other axis */
+    int lo, hi;             /* range along @axis that the cache holds */
+    gboolean stepping;      /* inside our own change of the adjustment */
+    gboolean painted;       /* the view has been drawn since the step began */
 } RubberState;
 
 static gboolean rubber_synth = FALSE; /* the motion event being dispatched is ours */
@@ -713,8 +729,194 @@ static void rubber_timer_gone(gpointer data)
     g_object_unref(((RubberState*)data)->view);
 }
 
+/* ---- scroll cache ----
+ *
+ * gdk_window_move() invalidates the whole view, so every step of the autoscroll made the
+ * icon view render every visible icon again, shaping every file name with Pango (more than
+ * half of the CPU time of a drag). While we scroll, the rendered pixels are kept in a
+ * surface that is used as a ring: the row of the bin window at y lives in the row y mod
+ * height (columns likewise when scrolling sideways). A step renders only the strip that
+ * came into view and what the view itself invalidated (rubber band edge, items whose
+ * selection changed), then the ring is copied to the screen in two pieces. */
+
+/* @v divided by @n, rounded down */
+static int cache_cell(int v, int n)
+{
+    return v >= 0 ? v / n : -((n - 1 - v) / n);
+}
+
+/* all invalidations of the bin window pass here */
+static void cache_invalidated(GdkWindow* win, cairo_region_t* region)
+{
+    RubberState* st = g_object_get_data(G_OBJECT(win), RUBBER_KEY);
+    cairo_rectangle_int_t r, vis;
+    int i, x, y;
+
+    if (!st || !st->dirty)
+        return;
+    gdk_window_get_position(win, &x, &y);
+    vis.x = -x;
+    vis.y = -y;
+    vis.width = gtk_widget_get_allocated_width(st->view);
+    vis.height = gtk_widget_get_allocated_height(st->view);
+    /* moving the bin window invalidates all of it: that is what the cache is for */
+    if (st->stepping && cairo_region_contains_rectangle(region, &vis) == CAIRO_REGION_OVERLAP_IN)
+        return;
+    for (i = 0; i < cairo_region_num_rectangles(region); i++)
+    {
+        cairo_region_get_rectangle(region, i, &r);
+        /* Scrolling up or down, the view invalidates the sides of the rubber band over their
+         * whole height on every step. A side that has not moved comes 1 pixel wide, one
+         * that has moved at least 2 wide (from the old place to the new one). */
+        if (st->stepping && st->axis && r.width == 1)
+            continue;
+        /* the view invalidates the edges of the band as if they were 1 pixel wide, but a
+         * theme may draw a wider border or round corners: what is not rendered again here
+         * would stay in the cache and travel along with the icons */
+        r.x -= RUBBER_EDGE;
+        r.y -= RUBBER_EDGE;
+        r.width += 2 * RUBBER_EDGE;
+        r.height += 2 * RUBBER_EDGE;
+        cairo_region_union_rectangle(st->dirty, &r);
+    }
+}
+
+static void cache_drop(RubberState* st)
+{
+    if (st->bin)
+    {
+        if (!gdk_window_is_destroyed(st->bin))
+        {
+            gdk_window_set_invalidate_handler(st->bin, NULL);
+            g_object_set_data(G_OBJECT(st->bin), RUBBER_KEY, NULL);
+        }
+        g_clear_object(&st->bin);
+        gtk_widget_queue_draw(st->view); /* one clean repaint */
+    }
+    g_clear_pointer(&st->cache, cairo_surface_destroy);
+    g_clear_pointer(&st->dirty, cairo_region_destroy);
+}
+
+static void cache_start(RubberState* st, GdkWindow* bin)
+{
+    if (st->bin || g_getenv("PCMANFM_NO_SCROLL_CACHE"))
+        return;
+    st->bin = g_object_ref(bin);
+    st->dirty = cairo_region_create();
+    g_object_set_data(G_OBJECT(bin), RUBBER_KEY, st);
+    gdk_window_set_invalidate_handler(bin, cache_invalidated);
+}
+
+/* let the view draw @region (bin window coordinates) into the ring */
+static void cache_render(RubberState* st, cairo_region_t* region, int bx, int by)
+{
+    int len = st->axis ? st->ch : st->cw;
+    cairo_rectangle_int_t ext, r;
+    int k, i;
+
+    if (cairo_region_is_empty(region))
+        return;
+    cairo_region_get_extents(region, &ext);
+    for (k = cache_cell(st->axis ? ext.y : ext.x, len);
+         k <= cache_cell(st->axis ? ext.y + ext.height - 1 : ext.x + ext.width - 1, len); k++)
+    {
+        cairo_t* cr = cairo_create(st->cache);
+
+        /* from here on: bin window coordinates */
+        cairo_translate(cr, st->axis ? bx : -k * len, st->axis ? -k * len : by);
+        for (i = 0; i < cairo_region_num_rectangles(region); i++)
+        {
+            cairo_region_get_rectangle(region, i, &r);
+            cairo_rectangle(cr, r.x, r.y, r.width, r.height);
+        }
+        cairo_clip(cr);
+        cairo_rectangle(cr, st->axis ? -bx : k * len, st->axis ? k * len : -by, st->cw, st->ch);
+        cairo_clip(cr);
+        /* the view's background is (partly) the parent's: keep ours transparent */
+        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+        cairo_paint(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+        cairo_translate(cr, -bx, -by); /* widget coordinates, as the view expects them */
+        GTK_WIDGET_GET_CLASS(st->view)->draw(st->view, cr);
+        cairo_destroy(cr);
+    }
+}
+
+/* runs before the view draws itself */
+static gboolean on_rubber_draw(GtkWidget* w, cairo_t* cr, RubberState* st)
+{
+    cairo_rectangle_int_t vis;
+    cairo_region_t* todo;
+    int bx, by, W, H, s, len, k;
+
+    st->painted = TRUE;
+    if (!st->bin || gdk_window_is_destroyed(st->bin) || !gtk_cairo_should_draw_window(cr, st->bin))
+        return FALSE;
+    W = gtk_widget_get_allocated_width(w);
+    H = gtk_widget_get_allocated_height(w);
+    gdk_window_get_position(st->bin, &bx, &by);
+    if (!st->cache || st->cw != W || st->ch != H || st->cross != (st->axis ? bx : by))
+    {
+        g_clear_pointer(&st->cache, cairo_surface_destroy);
+        st->cache = gdk_window_create_similar_surface(gtk_widget_get_window(w), CAIRO_CONTENT_COLOR_ALPHA, W, H);
+        st->cw = W;
+        st->ch = H;
+        st->cross = st->axis ? bx : by;
+        st->lo = st->hi = 0;
+    }
+    vis.x = -bx;
+    vis.y = -by;
+    vis.width = W;
+    vis.height = H;
+    s = st->axis ? -by : -bx;
+    len = st->axis ? H : W;
+
+    /* to render: what was invalidated, and all of the view that the ring does not hold */
+    cairo_region_intersect_rectangle(st->dirty, &vis);
+    todo = cairo_region_create_rectangle(&vis);
+    if (st->hi > st->lo)
+    {
+        cairo_rectangle_int_t have = vis;
+
+        if (st->axis)
+        {
+            have.y = st->lo;
+            have.height = st->hi - st->lo;
+        }
+        else
+        {
+            have.x = st->lo;
+            have.width = st->hi - st->lo;
+        }
+        cairo_region_subtract_rectangle(todo, &have);
+    }
+    cairo_region_union(todo, st->dirty);
+    cache_render(st, todo, bx, by);
+    cairo_region_destroy(todo);
+    cairo_region_destroy(st->dirty);
+    st->dirty = cairo_region_create();
+    st->lo = s;
+    st->hi = s + len;
+
+    for (k = cache_cell(s, len); k <= cache_cell(s + len - 1, len); k++)
+    {
+        int ox = st->axis ? 0 : k * len + bx;
+        int oy = st->axis ? k * len + by : 0;
+
+        cairo_save(cr);
+        cairo_rectangle(cr, 0, 0, W, H);
+        cairo_clip(cr);
+        cairo_set_source_surface(cr, st->cache, ox, oy);
+        cairo_rectangle(cr, ox, oy, W, H);
+        cairo_fill(cr);
+        cairo_restore(cr);
+    }
+    return TRUE;
+}
+
 static void rubber_stop(RubberState* st)
 {
+    cache_drop(st);
     if (st->timer)
     {
         guint id = st->timer;
@@ -754,7 +956,10 @@ static gboolean rubber_step(RubberState* st, gint64 now)
     gint bx = 0, by = 0;
 
     if (!gtk_widget_get_realized(w) || !gtk_widget_has_grab(w) || speed <= 0)
+    {
+        st->ramped = FALSE; /* released, or the view is gone */
         goto stop;
+    }
     hadj = gtk_scrollable_get_hadjustment(GTK_SCROLLABLE(w));
     vadj = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(w));
     seat = gdk_display_get_default_seat(gtk_widget_get_display(w));
@@ -764,7 +969,10 @@ static gboolean rubber_step(RubberState* st, gint64 now)
         goto stop;
     gdk_window_get_device_position(bin, ptr, &bx, &by, &mask);
     if (!(mask & GDK_BUTTON1_MASK))
+    {
+        st->ramped = FALSE; /* released */
         goto stop;
+    }
     if (!rubber_can_scroll(hadj, st->dir_x))
         st->dir_x = 0;
     if (!rubber_can_scroll(vadj, st->dir_y))
@@ -777,9 +985,17 @@ static gboolean rubber_step(RubberState* st, gint64 now)
         return TRUE;
     }
     /* the timer is stopped whenever the scrolling is interrupted (the pointer leaves the
-       edge zone, the end is reached, the button is released), so this counts uninterrupted time */
-    if (fm_rubber_ramp && now - st->since_us >= (gint64)fm_rubber_ramp_secs * 1000000)
+       edge zone, the end is reached, the button is released), so this counts uninterrupted
+       time. Once reached, the ramp speed is held (st->ramped) even if the timer stops and
+       starts again while the pointer is still outside the view: moving the pointer a bit
+       back towards the view must not drop the speed to the slowest again. It is given up
+       only when the button is released or the pointer moves back into the view. */
+    if (fm_rubber_ramp && (st->ramped ||
+                           now - st->since_us >= (gint64)fm_rubber_ramp_secs * 1000000))
+    {
+        st->ramped = TRUE;
         speed *= fm_rubber_ramp_factor;
+    }
     px = speed * (now - st->last_us) / 1000000.0;
     st->last_us = now;
     st->px = MIN(px, speed * 0.25); /* not a jump after the program has been busy */
@@ -793,12 +1009,29 @@ static gboolean rubber_step(RubberState* st, gint64 now)
     ev->motion.state = mask;
     gdk_event_set_device(ev, ptr);
     rubber_synth = TRUE;
+    st->axis = st->dir_y ? 1 : 0;
+    cache_start(st, bin);
+    st->painted = FALSE;
     gtk_main_do_event(ev); /* on_rubber_motion() does the scrolling; "current event" is set while it runs */
     rubber_synth = FALSE;
     gdk_event_free(ev);
+#ifdef GDK_WINDOWING_X11
+    /* Paint now, unless libfm has done so while scrolling (1.3.2 does, later sources leave
+     * it to GTK). The frame clock of GTK paces itself at 60 Hz unless a compositor tells it
+     * the refresh rate, whatever fm_rubber_scroll_rate says. (A window that waits for the
+     * compositor is frozen, so this does nothing then.) */
+    if (!st->synced && !st->painted && gtk_widget_get_realized(w) && GDK_IS_X11_DISPLAY(gtk_widget_get_display(w)))
+    {
+        G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+        gdk_window_process_updates(gtk_widget_get_window(w), TRUE);
+        G_GNUC_END_IGNORE_DEPRECATIONS
+        gdk_display_flush(gtk_widget_get_display(w));
+    }
+#endif
     return TRUE;
 
 stop:
+    cache_drop(st);
     st->timer = 0; /* the source or callback ends with the return */
     return FALSE;
 }
@@ -864,6 +1097,7 @@ static gboolean on_rubber_motion(GtkWidget* w, GdkEventMotion* ev, RubberState* 
 
     if (!gtk_widget_has_grab(w)) /* libfm holds the grab for as long as it is rubber banding */
     {
+        st->ramped = FALSE;
         rubber_stop(st);
         return FALSE;
     }
@@ -873,16 +1107,40 @@ static gboolean on_rubber_motion(GtkWidget* w, GdkEventMotion* ev, RubberState* 
         return FALSE;
     if (rubber_synth) /* our timer: scroll here, inside the event */
     {
+        st->stepping = TRUE;
         if (st->dir_x)
             gtk_adjustment_set_value(hadj, gtk_adjustment_get_value(hadj) + st->dir_x * st->px);
         if (st->dir_y)
             gtk_adjustment_set_value(vadj, gtk_adjustment_get_value(vadj) + st->dir_y * st->px);
+        st->stepping = FALSE;
         return TRUE; /* the view's handler has nothing to do: the pointer has not moved */
     }
     x = ev->x;
     y = ev->y;
     rubber_axis(hadj, &x, &dx);
     rubber_axis(vadj, &y, &dy);
+    /* The event's coordinates can lag behind the autoscroll: by the
+     * time it is handled the view has scrolled on, so a pointer still
+     * outside the view can look as if it had moved back into it,
+     * stopping the timer and dropping the speed to the slowest.
+     * Ask the device where the pointer is now, and decide the
+     * direction from that. */
+    {
+        GdkWindow* bin = drop_view_bin_window(w);
+        GdkDevice* device = gdk_event_get_device((GdkEvent*)ev);
+
+        if (bin && device)
+        {
+            gint bx, by;
+            gdouble px, py;
+
+            gdk_window_get_device_position(bin, device, &bx, &by, NULL);
+            px = bx;
+            py = by;
+            rubber_axis(hadj, &px, &dx);
+            rubber_axis(vadj, &py, &dy);
+        }
+    }
     ev->x = x;
     ev->y = y;
     st->dir_x = dx;
@@ -890,7 +1148,11 @@ static gboolean on_rubber_motion(GtkWidget* w, GdkEventMotion* ev, RubberState* 
     if (fm_rubber_scroll_speed > 0 && (dx || dy))
         rubber_start(st);
     else
+    {
+        st->ramped = FALSE; /* back into the view: the held speed is given up */
+        st->since_us = g_get_monotonic_time();
         rubber_stop(st);
+    }
     return FALSE;
 }
 
@@ -906,6 +1168,11 @@ static gboolean on_rubber_scroll(GtkWidget* w, GdkEventScroll* ev, gpointer unus
 
 static void rubber_state_free(gpointer data)
 {
+    RubberState* st = data; /* the view is going away, so is its bin window */
+
+    g_clear_object(&st->bin);
+    g_clear_pointer(&st->cache, cairo_surface_destroy);
+    g_clear_pointer(&st->dirty, cairo_region_destroy);
     g_free(data);
 }
 
@@ -923,6 +1190,7 @@ static void rubber_attach(GtkWidget* w)
     st->view = w;
     g_object_set_data_full(G_OBJECT(w), RUBBER_KEY, st, rubber_state_free);
     g_signal_connect(w, "motion-notify-event", G_CALLBACK(on_rubber_motion), st);
+    g_signal_connect(w, "draw", G_CALLBACK(on_rubber_draw), st);
 }
 
 static void rubber_detach(GtkWidget* w)
@@ -934,6 +1202,7 @@ static void rubber_detach(GtkWidget* w)
         return;
     rubber_stop(st);
     g_signal_handlers_disconnect_by_func(w, on_rubber_motion, st);
+    g_signal_handlers_disconnect_by_func(w, on_rubber_draw, st);
     g_object_set_data(G_OBJECT(w), RUBBER_KEY, NULL); /* frees st */
 }
 #else
@@ -3712,30 +3981,6 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
             h + fm_icon_label_bg_ext_top + fm_icon_label_bg_ext_bottom > 0)
         {
             cairo_save(cr);
-            if (fm_icon_label_bg_ext_left > 0 || fm_icon_label_bg_ext_right > 0 ||
-                fm_icon_label_bg_ext_top > 0 || fm_icon_label_bg_ext_bottom > 0)
-            {
-                /* The cell rendering is clipped to the cell, so a
-                 * positive extension would be cut off at its edge,
-                 * however much room there is around it; a negative
-                 * one only shrinks the rectangle inside the clip.
-                 * Widen the clip by the extension on each side; the
-                 * rectangle below is the only thing painted with it,
-                 * and cairo_restore() puts the clip back. */
-                GdkRectangle clip;
-
-                if (gdk_cairo_get_clip_rectangle(cr, &clip))
-                {
-                    cairo_reset_clip(cr);
-                    cairo_rectangle(cr, clip.x - MAX(fm_icon_label_bg_ext_left, 0),
-                                    clip.y - MAX(fm_icon_label_bg_ext_top, 0),
-                                    clip.width + MAX(fm_icon_label_bg_ext_left, 0)
-                                               + MAX(fm_icon_label_bg_ext_right, 0),
-                                    clip.height + MAX(fm_icon_label_bg_ext_top, 0)
-                                                + MAX(fm_icon_label_bg_ext_bottom, 0));
-                    cairo_clip(cr);
-                }
-            }
             cairo_set_source_rgb(cr, ((fm_icon_label_bg_rgb >> 16) & 0xff) / 255.0,
                                      ((fm_icon_label_bg_rgb >> 8) & 0xff) / 255.0,
                                      (fm_icon_label_bg_rgb & 0xff) / 255.0);
@@ -3744,6 +3989,47 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
                             w + fm_icon_label_bg_ext_left + fm_icon_label_bg_ext_right,
                             h + fm_icon_label_bg_ext_top + fm_icon_label_bg_ext_bottom);
             cairo_fill(cr);
+            if (fm_icon_label_bg_ext_left > 0 || fm_icon_label_bg_ext_right > 0 ||
+                fm_icon_label_bg_ext_top > 0 || fm_icon_label_bg_ext_bottom > 0)
+            {
+                /* The cell rendering is clipped to the cell, so a
+                 * positive extension would be cut off at its edge,
+                 * however much room there is around it; a negative
+                 * one only shrinks the rectangle inside the clip.
+                 * Paint it again in the strips just outside the
+                 * cell, and nowhere else outside the clip: the clip
+                 * can be the dirty strips of the rubber band edge,
+                 * re-rendered into the scroll cache, and painting
+                 * outside them, or between them, would cover the
+                 * label where it is not redrawn, leaving bars or an
+                 * empty rectangle of background color in the cache.
+                 * cairo_restore() puts the clip back. */
+                cairo_reset_clip(cr);
+                if (fm_icon_label_bg_ext_left > 0)
+                    cairo_rectangle(cr, cell_area->x - fm_icon_label_bg_ext_left,
+                                    cell_area->y - MAX(fm_icon_label_bg_ext_top, 0),
+                                    fm_icon_label_bg_ext_left,
+                                    cell_area->height + MAX(fm_icon_label_bg_ext_top, 0)
+                                                      + MAX(fm_icon_label_bg_ext_bottom, 0));
+                if (fm_icon_label_bg_ext_right > 0)
+                    cairo_rectangle(cr, cell_area->x + cell_area->width,
+                                    cell_area->y - MAX(fm_icon_label_bg_ext_top, 0),
+                                    fm_icon_label_bg_ext_right,
+                                    cell_area->height + MAX(fm_icon_label_bg_ext_top, 0)
+                                                      + MAX(fm_icon_label_bg_ext_bottom, 0));
+                if (fm_icon_label_bg_ext_top > 0)
+                    cairo_rectangle(cr, cell_area->x, cell_area->y - fm_icon_label_bg_ext_top,
+                                    cell_area->width, fm_icon_label_bg_ext_top);
+                if (fm_icon_label_bg_ext_bottom > 0)
+                    cairo_rectangle(cr, cell_area->x, cell_area->y + cell_area->height,
+                                    cell_area->width, fm_icon_label_bg_ext_bottom);
+                cairo_clip(cr);
+            cairo_rectangle(cr, cell_area->x + x - fm_icon_label_bg_ext_left,
+                            cell_area->y + y - fm_icon_label_bg_ext_top,
+                            w + fm_icon_label_bg_ext_left + fm_icon_label_bg_ext_right,
+                            h + fm_icon_label_bg_ext_top + fm_icon_label_bg_ext_bottom);
+            cairo_fill(cr);
+            }
             cairo_restore(cr);
         }
     }
