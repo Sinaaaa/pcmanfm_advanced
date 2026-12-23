@@ -941,6 +941,8 @@ static gboolean rubber_can_scroll(GtkAdjustment* adj, int dir)
     return FALSE;
 }
 
+static void rubber_axis(GtkAdjustment* adj, gdouble* pos, int* dir);
+
 /* one step of the autoscroll, while the pointer is at the edge of the view; @now is the time
  * in microseconds; FALSE: it is over */
 static gboolean rubber_step(RubberState* st, gint64 now)
@@ -972,6 +974,27 @@ static gboolean rubber_step(RubberState* st, gint64 now)
     {
         st->ramped = FALSE; /* released */
         goto stop;
+    }
+    /* The motion event that would stop the scrolling can sit in the
+     * queue while the program is busy (thumbnailers, a folder with
+     * thousands of pictures): decide from where the pointer is now,
+     * not from the direction the last handled motion left behind.
+     * Back inside the view, out of the edge zone, the scrolling
+     * stops here, without waiting for that event. */
+    {
+        gdouble pos_x = bx, pos_y = by;
+        int dx, dy;
+
+        rubber_axis(hadj, &pos_x, &dx);
+        rubber_axis(vadj, &pos_y, &dy);
+        if (!dx && !dy)
+        {
+            st->ramped = FALSE; /* back into the view */
+            st->since_us = now;
+            goto stop;
+        }
+        st->dir_x = dx;
+        st->dir_y = dy;
     }
     if (!rubber_can_scroll(hadj, st->dir_x))
         st->dir_x = 0;
