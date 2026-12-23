@@ -90,6 +90,14 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path);
 FmMainWin* fm_main_win_get_last_active(void);
 void fm_main_win_open_in_last_active(FmPath* path);
 
+/* Splice the search results of every search tab instead of re-running
+ * the search: drop deleted/trashed items (a GList of GFile*;
+ * @restorable for trashed ones, whose rows are stashed), put restored
+ * items back, and show a rename under its new name. See main-win.c. */
+void fm_main_win_search_results_deleted(GList* gfiles, gboolean restorable);
+void fm_main_win_search_results_restored(GList* gfiles);
+void fm_main_win_search_results_renamed(GFile* from_file, GFile* to_file);
+
 G_END_DECLS
 
 #endif /* __MAIN-WIN_H__ */

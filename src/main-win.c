@@ -3930,6 +3930,7 @@ static void pcmanfm_trash_files(GtkWindow* parent, FmPathList* files)
     if (done)
     {
         done = g_list_reverse(done);
+        fm_main_win_search_results_deleted(done, TRUE);
         fm_undo_record_trash(done);
         g_list_free_full(done, g_object_unref);
     }
@@ -3952,7 +3953,7 @@ static void pcmanfm_trash_files(GtkWindow* parent, FmPathList* files)
  * Missing parent folders are made again; an item is never overwritten. */
 static void pcmanfm_restore_files(GtkWindow* parent, FmPathList* files)
 {
-    GList* l;
+    GList *l, *restored = NULL; /* restored: what came back, for search results */
     char* first_error = NULL;
     int n_failed = 0;
 
@@ -3987,6 +3988,8 @@ static void pcmanfm_restore_files(GtkWindow* parent, FmPathList* files)
                 msg = g_strdup(err->message);
                 g_error_free(err);
             }
+            else
+                restored = g_list_prepend(restored, g_object_ref(dest));
             if (dir)
                 g_object_unref(dir);
             g_object_unref(dest);
@@ -4007,6 +4010,8 @@ static void pcmanfm_restore_files(GtkWindow* parent, FmPathList* files)
             g_object_unref(info);
         g_object_unref(gf);
     }
+    fm_main_win_search_results_restored(restored);
+    g_list_free_full(restored, g_object_unref);
     if (first_error)
     {
         char* text = n_failed > 1
@@ -4298,6 +4303,503 @@ static gboolean ask_search_options(FmMainWin* win, char** query, gboolean* recur
     }
     gtk_widget_destroy(dialog);
     return ok;
+}
+
+/* ---- splicing search results ----
+ *
+ * A search tab is a libfm search:// folder: nothing watches the real
+ * folders the results came from, so a renamed item keeps its old name
+ * in the list and a deleted or trashed one stays as a ghost. Rather
+ * than re-running the search, the list itself is spliced, in every
+ * search tab of every window. The hooks are where completion is
+ * known: pcmanfm_trash_files() above, the finished trash/delete jobs
+ * and the rename dialog in undo.c. */
+
+typedef struct
+{
+    FmFileInfo* fi;
+    char* path; /* where the row points now */
+    char* new_path; /* rename only; NULL: the row goes */
+} SearchHit;
+
+typedef struct
+{
+    GList* deleted; /* char*: paths that are gone */
+    gboolean restorable; /* trashed, not deleted: stash the rows */
+    const char* from; /* rename: old path */
+    const char* to; /* rename: new path */
+} SearchSplice;
+
+/* Rows a search tab lost to the trash can, newest first, so that
+ * restoring puts back exactly what each tab had. The view and model
+ * are held weakly: a closed tab takes its stash entries with it in
+ * effect, they are dropped when a restore finds them gone. */
+typedef struct
+{
+    FmFolderView* view;
+    FmFolderModel* model;
+    FmFileInfo* fi;
+    char* path;
+} SearchStash;
+
+static GList* search_stash = NULL;
+#define SEARCH_STASH_MAX 500
+
+static void search_stash_entry_free(SearchStash* st)
+{
+    if (st->view)
+        g_object_remove_weak_pointer(G_OBJECT(st->view), (gpointer*)&st->view);
+    if (st->model)
+        g_object_remove_weak_pointer(G_OBJECT(st->model), (gpointer*)&st->model);
+    fm_file_info_unref(st->fi);
+    g_free(st->path);
+    g_free(st);
+}
+
+static void search_stash_add(FmFolderView* view, FmFolderModel* model,
+                             FmFileInfo* fi, const char* path)
+{
+    SearchStash* st = g_new(SearchStash, 1);
+
+    st->view = view;
+    if (view)
+        g_object_add_weak_pointer(G_OBJECT(view), (gpointer*)&st->view);
+    st->model = model;
+    g_object_add_weak_pointer(G_OBJECT(model), (gpointer*)&st->model);
+    st->fi = fm_file_info_ref(fi);
+    st->path = g_strdup(path);
+    search_stash = g_list_prepend(search_stash, st);
+    while (g_list_length(search_stash) > SEARCH_STASH_MAX)
+    {
+        GList* tail = g_list_last(search_stash);
+
+        search_stash_entry_free(tail->data);
+        search_stash = g_list_delete_link(search_stash, tail);
+    }
+}
+
+static gboolean search_path_is_or_under(const char* path, const char* base)
+{
+    gsize len = strlen(base);
+
+    return path && base
+        && (strcmp(path, base) == 0
+            || (strncmp(path, base, len) == 0 && path[len] == '/'));
+}
+
+static void search_hit_free(gpointer data)
+{
+    SearchHit* hit = data;
+
+    fm_file_info_unref(hit->fi);
+    g_free(hit->path);
+    g_free(hit->new_path);
+    g_free(hit);
+}
+
+static void search_model_splice(FmTabPage* page, SearchSplice* sp)
+{
+    FmFolderModel* model = page->folder_view
+        ? fm_folder_view_get_model(page->folder_view) : NULL;
+    GtkTreeIter it;
+    GList *hits = NULL, *l;
+
+    if (!model || !gtk_tree_model_get_iter_first(GTK_TREE_MODEL(model), &it))
+        return;
+    do
+    {
+        FmFileInfo* fi = NULL;
+
+        gtk_tree_model_get(GTK_TREE_MODEL(model), &it,
+                           FM_FOLDER_MODEL_COL_INFO, &fi, -1);
+        if (fi)
+        {
+            char* path = fm_path_to_str(fm_file_info_get_path(fi));
+            char* new_path = NULL;
+            gboolean hit = FALSE;
+
+            if (sp->from)
+            {
+                if (search_path_is_or_under(path, sp->from))
+                {
+                    hit = TRUE;
+                    new_path = g_strconcat(sp->to, path + strlen(sp->from), NULL);
+                }
+            }
+            else
+            {
+                for (l = sp->deleted; l && !hit; l = l->next)
+                    hit = search_path_is_or_under(path, l->data);
+            }
+            if (hit)
+            {
+                SearchHit* h = g_new(SearchHit, 1);
+
+                h->fi = fm_file_info_ref(fi);
+                h->path = g_strdup(path);
+                h->new_path = new_path;
+                hits = g_list_prepend(hits, h);
+            }
+            else
+                g_free(new_path);
+            g_free(path);
+        }
+    }
+    while (gtk_tree_model_iter_next(GTK_TREE_MODEL(model), &it));
+    hits = g_list_reverse(hits);
+    if (!hits)
+        return;
+
+    if (!sp->from)
+    {
+        /* out of the folder's own file list too, or the status text
+         * counts the removed rows as hidden */
+        FmFolder* folder = fm_folder_view_get_folder(page->folder_view);
+        FmFileInfoList* files = folder ? fm_folder_get_files(folder) : NULL;
+
+        if (files)
+        {
+            GHashTable* gone = g_hash_table_new(g_direct_hash, g_direct_equal);
+
+            for (l = hits; l; l = l->next)
+                g_hash_table_add(gone, ((SearchHit*)l->data)->fi);
+            l = fm_file_info_list_peek_head_link(files);
+            while (l)
+            {
+                GList* next = l->next;
+
+                if (g_hash_table_contains(gone, l->data))
+                    fm_file_info_list_delete_link(files, l);
+                l = next;
+            }
+            g_hash_table_unref(gone);
+        }
+    }
+    for (l = hits; l; l = l->next)
+    {
+        SearchHit* hit = l->data;
+
+        if (hit->new_path)
+        {
+            FmPath* new_path = fm_path_new_for_str(hit->new_path);
+            char* disp = fm_path_display_basename(new_path);
+
+            fm_file_info_set_path(hit->fi, new_path);
+            fm_file_info_set_disp_name(hit->fi, disp);
+            g_free(disp);
+            fm_path_unref(new_path);
+            fm_folder_model_file_changed(model, hit->fi);
+        }
+        else
+        {
+            if (sp->restorable)
+                search_stash_add(page->folder_view, model, hit->fi, hit->path);
+            fm_folder_model_file_deleted(model, hit->fi);
+        }
+    }
+    g_list_free_full(hits, search_hit_free);
+}
+
+static void search_results_splice(SearchSplice* sp)
+{
+    GSList* w;
+
+    for (w = all_wins; w; w = w->next)
+    {
+        FmMainWin* win = w->data;
+        gint i, n = win->notebook ? gtk_notebook_get_n_pages(win->notebook) : 0;
+
+        for (i = 0; i < n; i++)
+        {
+            FmTabPage* page = FM_TAB_PAGE(gtk_notebook_get_nth_page(win->notebook, i));
+            FmPath* cwd = page ? fm_tab_page_get_cwd(page) : NULL;
+            char* disp = cwd ? fm_path_display_name(cwd, TRUE) : NULL;
+
+            if (disp && g_str_has_prefix(disp, "search:"))
+                search_model_splice(page, sp);
+            g_free(disp);
+        }
+    }
+}
+
+/* @gfiles: GFile* items that have just been deleted or trashed;
+ * @restorable: trashed (the rows are stashed for a restore), not
+ * deleted for good */
+void fm_main_win_search_results_deleted(GList* gfiles, gboolean restorable)
+{
+    SearchSplice sp = { NULL, restorable, NULL, NULL };
+    GList* l;
+
+    for (l = gfiles; l; l = l->next)
+    {
+        char* path = g_file_get_path(G_FILE(l->data));
+
+        if (path)
+            sp.deleted = g_list_prepend(sp.deleted, path);
+    }
+    sp.deleted = g_list_reverse(sp.deleted);
+    if (sp.deleted)
+        search_results_splice(&sp);
+    g_list_free_full(sp.deleted, g_free);
+}
+
+void fm_main_win_search_results_renamed(GFile* from_file, GFile* to_file)
+{
+    char* from = g_file_get_path(from_file);
+    char* to = g_file_get_path(to_file);
+
+    if (from && to && strcmp(from, to) != 0)
+    {
+        SearchSplice sp = { NULL, FALSE, from, to };
+
+        search_results_splice(&sp);
+    }
+    g_free(from);
+    g_free(to);
+}
+
+static gboolean search_model_is_search(FmFolderModel* model)
+{
+    FmPath* path = fm_folder_model_get_folder_path(model);
+    char* disp = path ? fm_path_display_name(path, TRUE) : NULL;
+    gboolean ok = disp && g_str_has_prefix(disp, "search:");
+
+    g_free(disp);
+    return ok;
+}
+
+static gboolean search_model_has_path(FmFolderModel* model, const char* path)
+{
+    GtkTreeIter it;
+    gboolean found = FALSE;
+
+    if (!gtk_tree_model_get_iter_first(GTK_TREE_MODEL(model), &it))
+        return FALSE;
+    do
+    {
+        FmFileInfo* fi = NULL;
+
+        gtk_tree_model_get(GTK_TREE_MODEL(model), &it,
+                           FM_FOLDER_MODEL_COL_INFO, &fi, -1);
+        if (fi)
+        {
+            char* row = fm_path_to_str(fm_file_info_get_path(fi));
+
+            found = row && strcmp(row, path) == 0;
+            g_free(row);
+        }
+    }
+    while (!found && gtk_tree_model_iter_next(GTK_TREE_MODEL(model), &it));
+    return found;
+}
+
+/* Scrolling a restored row into view. Not through
+ * fm_folder_view_scroll_to_path(): libfm looks the row up by basename
+ * alone, which in search results can find a different row or none.
+ * The exact row is found in the model again and the inner tree view
+ * is scrolled to it, minimally, so a row already in view does not
+ * move. Done at once and again after 50 ms, like update_scroll() in
+ * tab-page.c: the view anchors on the rows already shown while it
+ * allocates the inserted ones, and an idle can run before that
+ * allocation, so both earlier scrolls were undone. */
+typedef struct
+{
+    FmFolderView* view;
+    FmFolderModel* model;
+    char* path;
+} SearchScroll;
+
+static void search_scroll_now(SearchScroll* sc)
+{
+    GtkTreeIter it;
+
+    if (!sc->view || !sc->model
+        || fm_folder_view_get_model(sc->view) != sc->model
+        || !gtk_tree_model_get_iter_first(GTK_TREE_MODEL(sc->model), &it))
+        return;
+    do
+    {
+        FmFileInfo* fi = NULL;
+
+        gtk_tree_model_get(GTK_TREE_MODEL(sc->model), &it,
+                           FM_FOLDER_MODEL_COL_INFO, &fi, -1);
+        if (fi)
+        {
+            char* row = fm_path_to_str(fm_file_info_get_path(fi));
+            gboolean hit = row && strcmp(row, sc->path) == 0;
+
+            g_free(row);
+            if (hit)
+            {
+                GtkTreePath* tp = gtk_tree_model_get_path(GTK_TREE_MODEL(sc->model), &it);
+                GtkWidget* inner = GTK_IS_BIN(sc->view)
+                    ? gtk_bin_get_child(GTK_BIN(sc->view)) : NULL;
+
+                if (inner && GTK_IS_VIEWPORT(inner))
+                    inner = gtk_bin_get_child(GTK_BIN(inner));
+                if (inner && GTK_IS_TREE_VIEW(inner))
+                    gtk_tree_view_scroll_to_cell(GTK_TREE_VIEW(inner), tp,
+                                                 NULL, FALSE, 0.0, 0.0);
+                else
+                {
+                    /* icon views: no exact-row call within reach */
+                    FmPath* path = fm_path_new_for_str(sc->path);
+
+                    fm_folder_view_scroll_to_path(sc->view, path, FALSE);
+                    fm_path_unref(path);
+                }
+                gtk_tree_path_free(tp);
+                return;
+            }
+        }
+    }
+    while (gtk_tree_model_iter_next(GTK_TREE_MODEL(sc->model), &it));
+}
+
+static gboolean search_scroll_timeout(gpointer data)
+{
+    SearchScroll* sc = data;
+
+    search_scroll_now(sc);
+    if (sc->view)
+        g_object_remove_weak_pointer(G_OBJECT(sc->view), (gpointer*)&sc->view);
+    if (sc->model)
+        g_object_remove_weak_pointer(G_OBJECT(sc->model), (gpointer*)&sc->model);
+    g_free(sc->path);
+    g_free(sc);
+    return FALSE;
+}
+
+static void search_scroll_to(FmFolderView* view, FmFolderModel* model,
+                             const char* path_str)
+{
+    SearchScroll* sc = g_new(SearchScroll, 1);
+
+    sc->view = view;
+    g_object_add_weak_pointer(G_OBJECT(view), (gpointer*)&sc->view);
+    sc->model = model;
+    g_object_add_weak_pointer(G_OBJECT(model), (gpointer*)&sc->model);
+    sc->path = g_strdup(path_str);
+    search_scroll_now(sc);
+    g_timeout_add(50, search_scroll_timeout, sc);
+}
+
+/* @shown: SearchStash entries that were just put back. In each tab,
+ * scroll the topmost of them, in the model's current order, into
+ * view. */
+static void search_scroll_topmost(GList* shown)
+{
+    GList *models = NULL, *l, *m;
+
+    for (l = shown; l; l = l->next)
+    {
+        SearchStash* st = l->data;
+
+        if (!g_list_find(models, st->model))
+            models = g_list_prepend(models, st->model);
+    }
+    for (m = models; m; m = m->next)
+    {
+        FmFolderModel* model = m->data;
+        FmFolderView* view = NULL;
+        GHashTable* want = g_hash_table_new(g_str_hash, g_str_equal);
+        GtkTreeIter it;
+
+        for (l = shown; l; l = l->next)
+        {
+            SearchStash* st = l->data;
+
+            if (st->model != model)
+                continue;
+            g_hash_table_add(want, st->path);
+            if (!view && st->view
+                && fm_folder_view_get_model(st->view) == model)
+                view = st->view;
+        }
+        if (view && gtk_tree_model_get_iter_first(GTK_TREE_MODEL(model), &it))
+        {
+            do
+            {
+                FmFileInfo* fi = NULL;
+
+                gtk_tree_model_get(GTK_TREE_MODEL(model), &it,
+                                   FM_FOLDER_MODEL_COL_INFO, &fi, -1);
+                if (fi)
+                {
+                    char* row = fm_path_to_str(fm_file_info_get_path(fi));
+                    gboolean hit = row && g_hash_table_contains(want, row);
+
+                    if (hit)
+                        search_scroll_to(view, model, row);
+                    g_free(row);
+                    if (hit)
+                        break;
+                }
+            }
+            while (gtk_tree_model_iter_next(GTK_TREE_MODEL(model), &it));
+        }
+        g_hash_table_unref(want);
+    }
+    g_list_free(models);
+}
+
+/* @gfiles: GFile* items that have just come back from the trash can.
+ * The stashed rows at or under them go back into the tabs that lost
+ * them, unless the tab is gone, no longer shows search results, or
+ * has the row again already. */
+void fm_main_win_search_results_restored(GList* gfiles)
+{
+    GList *paths = NULL, *back = NULL, *shown = NULL, *l;
+
+    for (l = gfiles; l; l = l->next)
+    {
+        char* path = g_file_get_path(G_FILE(l->data));
+
+        if (path)
+            paths = g_list_prepend(paths, path);
+    }
+    if (!paths)
+        return;
+    l = search_stash;
+    while (l)
+    {
+        GList* next = l->next;
+        SearchStash* st = l->data;
+        GList* p;
+        gboolean match = FALSE;
+
+        for (p = paths; p && !match; p = p->next)
+            match = search_path_is_or_under(st->path, p->data);
+        if (match)
+        {
+            search_stash = g_list_delete_link(search_stash, l);
+            back = g_list_prepend(back, st); /* back to the order they were in */
+        }
+        l = next;
+    }
+    for (l = back; l; l = l->next)
+    {
+        SearchStash* st = l->data;
+
+        if (st->model && search_model_is_search(st->model)
+            && !search_model_has_path(st->model, st->path))
+        {
+            FmFolder* folder = fm_folder_model_get_folder(st->model);
+            FmFileInfoList* files = folder ? fm_folder_get_files(folder) : NULL;
+
+            if (files)
+                fm_file_info_list_push_tail(files, st->fi);
+            fm_folder_model_file_created(st->model, st->fi);
+            shown = g_list_prepend(shown, st);
+        }
+        else
+            search_stash_entry_free(st);
+    }
+    shown = g_list_reverse(shown);
+    search_scroll_topmost(shown);
+    g_list_free_full(shown, (GDestroyNotify)search_stash_entry_free);
+    g_list_free(back);
+    g_list_free_full(paths, g_free);
 }
 
 #if FM_CHECK_VERSION(1, 2, 0)

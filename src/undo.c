@@ -20,6 +20,7 @@
 #endif
 
 #include "undo.h"
+#include "main-win.h" /* splicing search results on rename/delete */
 
 #include <glib/gi18n.h>
 #include <glib/gstdio.h>
@@ -950,7 +951,8 @@ static gboolean hook_job_finished(GSignalInvocationHint* ihint, guint n, const G
         return TRUE;
     job = FM_FILE_OPS_JOB(obj);
     fm_dnd_log("undo: job finished, type %d", (int)job->type);
-    if ((job->type != FM_FILE_OP_MOVE && job->type != FM_FILE_OP_TRASH)
+    if ((job->type != FM_FILE_OP_MOVE && job->type != FM_FILE_OP_TRASH
+         && job->type != FM_FILE_OP_DELETE)
         || !job->srcs || fm_path_list_is_empty(job->srcs))
         return TRUE;
     if (fm_job_is_cancelled(FM_JOB(job)))
@@ -969,8 +971,26 @@ static gboolean hook_job_finished(GSignalInvocationHint* ihint, guint n, const G
     }
     if (job->type == FM_FILE_OP_MOVE)
         record_move_job(job, problem);
-    else
+    else if (job->type == FM_FILE_OP_TRASH)
         record_trash_job(job, problem);
+    if (job->type == FM_FILE_OP_TRASH || job->type == FM_FILE_OP_DELETE)
+    {
+        /* search results: drop what is really gone, even if the job
+         * was cancelled halfway */
+        GList *gone = NULL, *l;
+
+        for (l = fm_path_list_peek_head_link(job->srcs); l; l = l->next)
+        {
+            GFile* gf = fm_path_to_gfile(FM_PATH(l->data));
+
+            if (!g_file_query_exists(gf, NULL))
+                gone = g_list_prepend(gone, gf);
+            else
+                g_object_unref(gf);
+        }
+        fm_main_win_search_results_deleted(gone, job->type == FM_FILE_OP_TRASH);
+        g_list_free_full(gone, g_object_unref);
+    }
     revert_stale = judge_drop = FALSE;
     return TRUE;
 }
@@ -1457,6 +1477,7 @@ void fm_undo_rename(GtkWindow* parent, FmPath* path)
                 g_ptr_array_add(e->from, g_object_ref(gf));
                 g_ptr_array_add(e->to, renamed);
                 history_push(e);
+                fm_main_win_search_results_renamed(gf, renamed);
                 select_after_rename(parent, renamed);
             }
             else
@@ -1589,7 +1610,36 @@ void fm_undo_last(GtkWindow* parent)
             problem = e->problem ? g_strdup(e->problem) : check_entry(e);
         }
         if (!problem)
+        {
+            guint i;
+
             problem = run_entry(e);
+            if (e->type == UNDO_RENAME)
+            {
+                for (i = 0; i < e->from->len && i < e->to->len; i++)
+                {
+                    GFile* from = g_ptr_array_index(e->from, i);
+                    GFile* to = g_ptr_array_index(e->to, i);
+
+                    if (file_present(from) && !file_present(to))
+                        fm_main_win_search_results_renamed(to, from);
+                }
+            }
+            else if (e->type == UNDO_TRASH)
+            {
+                GList* back = NULL;
+
+                for (i = 0; i < e->from->len; i++)
+                {
+                    GFile* from = g_ptr_array_index(e->from, i);
+
+                    if (file_present(from))
+                        back = g_list_prepend(back, g_object_ref(from));
+                }
+                fm_main_win_search_results_restored(back);
+                g_list_free_full(back, g_object_unref);
+            }
+        }
     }
     if (problem)
     {
