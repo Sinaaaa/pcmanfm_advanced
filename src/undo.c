@@ -1108,9 +1108,12 @@ static FmFileOpOption on_auto_ask_rename(FmFileOpsJob* job, FmFileInfo* src, FmF
  * work on the very same file). The only sensible answer is always the same, so for every
  * copy job the "ask-rename" handlers of libfm's progress window are silenced and ours
  * answers instead:
- *  - if the file that is in the way IS the file being copied (same path, or the same
- *    device and inode, e.g. the same folder through a symlink or bind mount), it takes the
- *    next free name like "Paste with Auto Rename" does, without a question;
+ *  - if the file is being copied into the folder it came from (the source and
+ *    the file in the way sit in the same folder, under the same name), it takes
+ *    the next free name like "Paste with Auto Rename" does, without a question.
+ *    The same folder reached through a symlink or bind mount does not count,
+ *    and neither does a hardlink in another folder: those ask, like any other
+ *    conflict;
  *  - any other conflict goes back to libfm's own dialog: libfm's handlers are switched on
  *    for the moment and the signal is emitted again, ours switched off meanwhile.
  * Moves are left alone: libfm refuses to move a file onto itself by itself. */
@@ -1131,26 +1134,24 @@ static void smart_free(gpointer p)
     g_free(sr);
 }
 
-static gboolean is_same_file(FmFileInfo* src, FmFileInfo* dest)
+static gboolean is_same_folder_conflict(FmFileInfo* src, FmFileInfo* dest)
 {
     FmPath *a = fm_file_info_get_path(src), *b = fm_file_info_get_path(dest);
+    FmPath *pa, *pb;
+    const char *ba, *bb;
 
     if (!a || !b)
         return FALSE;
-    if (fm_path_equal(a, b))
-        return TRUE;
-    if (fm_path_is_native(a) && fm_path_is_native(b))
-    {
-        char *sa = fm_path_to_str(a), *sb = fm_path_to_str(b);
-        GStatBuf st1, st2;
-        gboolean same = g_lstat(sa, &st1) == 0 && g_lstat(sb, &st2) == 0
-                        && st1.st_dev == st2.st_dev && st1.st_ino == st2.st_ino;
-
-        g_free(sa);
-        g_free(sb);
-        return same;
-    }
-    return FALSE;
+    /* dest is the file already in the target folder, so its parent is that
+       folder; for a conflict inside a copied folder, both parents are the
+       subfolders the two files sit in */
+    pa = fm_path_get_parent(a);
+    pb = fm_path_get_parent(b);
+    ba = fm_path_get_basename(a);
+    bb = fm_path_get_basename(b);
+    return pa && pb && ba && bb
+           && fm_path_equal(pa, pb)
+           && strcmp(ba, bb) == 0;
 }
 
 static FmFileOpOption on_smart_ask_rename(FmFileOpsJob* job, FmFileInfo* src, FmFileInfo* dest,
@@ -1160,7 +1161,7 @@ static FmFileOpOption on_smart_ask_rename(FmFileOpsJob* job, FmFileInfo* src, Fm
     gint ret = 0;
     guint i;
 
-    if (is_same_file(src, dest))
+    if (is_same_folder_conflict(src, dest))
     {
         char* name = auto_free_name(src, dest);
 
