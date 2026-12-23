@@ -3675,18 +3675,29 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
     if (fm_icon_label_bg && strcmp(G_OBJECT_TYPE_NAME(widget), "ExoIconView") == 0)
     {
         /* "Icon label background": paint the label's hitbox in its own
-         * color, before the label itself. The hitbox is the
-         * box ExoIconView hit-tests, for clicks and for the rubber
-         * band: the size the renderer reports for itself, at the offset
-         * it reports within the cell area. It is not quite the
-         * selection rectangle, which is padded around the text, so the
-         * text sticks out past its right and bottom edges by that
-         * padding. A selected label paints its selection background
-         * over this. */
-        int x, y, w, h;
+         * color, before the label itself. The hitbox is the box
+         * ExoIconView hit-tests, for clicks and for the rubber band:
+         * the size the renderer reports for itself, placed by its
+         * alignment and padding within the cell area. The offsets
+         * get_size() reports cannot be used for the placing: the
+         * renderer clamps them at 0, ExoIconView does not, so a label
+         * nearly as wide as its cell is hit-tested a few pixels
+         * further left (and up) than get_size() says. It is not quite
+         * the selection rectangle, which is padded around the text,
+         * so the text sticks out past its right and bottom edges by
+         * that padding. A selected label paints its selection
+         * background over this. */
+        int x, y, w, h, xpad, ypad;
+        gfloat xalign, yalign;
 
         GTK_CELL_RENDERER_GET_CLASS(cell)->get_size(cell, widget, cell_area,
                                                     &x, &y, &w, &h);
+        gtk_cell_renderer_get_alignment(cell, &xalign, &yalign);
+        gtk_cell_renderer_get_padding(cell, &xpad, &ypad);
+        if (gtk_widget_get_direction(widget) == GTK_TEXT_DIR_RTL)
+            xalign = 1.0f - xalign;
+        x = (int)(xalign * (cell_area->width - w - 2 * xpad));
+        y = (int)(yalign * (cell_area->height - h - 2 * ypad));
         if (w > 0 && h > 0)
         {
             cairo_save(cr);
