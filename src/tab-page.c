@@ -4401,6 +4401,7 @@ extern gint fm_icon_label_bg_ext_right;
 extern gint fm_icon_label_bg_ext_top;
 extern gint fm_icon_label_bg_ext_bottom;
 
+
 static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
                               const GdkRectangle* background_area, const GdkRectangle* cell_area,
                               GtkCellRendererState flags)
@@ -5501,7 +5502,8 @@ static void on_view_gap_changed(FmAppConfig* cfg, FmTabPage* page)
  * every picture is drawn centred on a square of the "Icon background
  * color", the size of its slot. That square is the real boundary. The
  * label background is painted in label_cell_render() above, in its
- * own color. */
+ * own color. A selected icon's square is filled with the theme
+ * selection color instead, the one its label gets. */
 extern gboolean fm_square_icons; /* app-config.c */
 extern gboolean fm_icon_label_bg; /* app-config.c */
 extern guint fm_square_bg_rgb;    /* app-config.c, 0xRRGGBB */
@@ -5509,15 +5511,53 @@ extern guint fm_icon_label_bg_rgb; /* app-config.c, 0xRRGGBB */
 
 #define ICON_SQUARE_KEY "fm-icon-square" /* cached on the icon itself */
 #define ICON_SQUARE_RGB_KEY "fm-icon-square-rgb" /* its color, + 1; 0 = nothing cached */
+#define ICON_SQUARE_SEL_KEY "fm-icon-square-sel" /* the selected square, cached likewise */
+#define ICON_SQUARE_SEL_RGB_KEY "fm-icon-square-sel-rgb" /* its color, + 1 */
 
 static void (*icon_square_render_orig)(GtkCellRenderer*, cairo_t*, GtkWidget*, const GdkRectangle*,
                                        const GdkRectangle*, GtkCellRendererState);
 
-static GdkPixbuf* icon_squared(GdkPixbuf* pix, int side)
+/* The theme selection color, as a selected label gets it: the
+ * background color of the view's style context in the state the
+ * cell renderer reports for this cell, which is what the label
+ * renderer paints with. A theme that paints the selection with
+ * an image instead of a color reports no background color; fall
+ * back to its named selected background color, and failing that
+ * to the square color. A translucent color is blended over the
+ * square color. */
+static guint icon_square_selected_rgb(GtkCellRenderer* cell, GtkWidget* widget,
+                                      GtkCellRendererState flags)
+{
+    GtkStyleContext* ctx = gtk_widget_get_style_context(widget);
+    GdkRGBA c;
+    guint r, g, b;
+
+    gtk_style_context_get_background_color(ctx,
+                                          gtk_cell_renderer_get_state(cell, widget, flags),
+                                          &c);
+    if (c.alpha <= 0.0
+        && !gtk_style_context_lookup_color(ctx, "theme_selected_bg_color", &c))
+        return fm_square_bg_rgb;
+    if (c.alpha > 1.0)
+        c.alpha = 1.0;
+    r = (guint)((c.red * c.alpha
+                 + ((fm_square_bg_rgb >> 16) & 0xff) / 255.0 * (1.0 - c.alpha)) * 255.0 + 0.5);
+    g = (guint)((c.green * c.alpha
+                 + ((fm_square_bg_rgb >> 8) & 0xff) / 255.0 * (1.0 - c.alpha)) * 255.0 + 0.5);
+    b = (guint)((c.blue * c.alpha
+                 + (fm_square_bg_rgb & 0xff) / 255.0 * (1.0 - c.alpha)) * 255.0 + 0.5);
+    return (MIN(r, 255) << 16) | (MIN(g, 255) << 8) | MIN(b, 255);
+}
+
+static GdkPixbuf* icon_squared(GdkPixbuf* pix, int side, guint rgb, gboolean selected)
 {
     int w = gdk_pixbuf_get_width(pix), h = gdk_pixbuf_get_height(pix);
     int dw = w, dh = h;
     GdkPixbuf* sq;
+    /* the normal and the selected square are cached apart, so
+     * selecting and deselecting does not remake either */
+    const char* key = selected ? ICON_SQUARE_SEL_KEY : ICON_SQUARE_KEY;
+    const char* rgb_key = selected ? ICON_SQUARE_SEL_RGB_KEY : ICON_SQUARE_RGB_KEY;
 
     if (w == side && h == side && !gdk_pixbuf_get_has_alpha(pix))
         return NULL; /* fills its slot already, no background would show */
@@ -5529,22 +5569,20 @@ static GdkPixbuf* icon_squared(GdkPixbuf* pix, int side)
         dw = MAX(1, (int)(w * scale + 0.5));
         dh = MAX(1, (int)(h * scale + 0.5));
     }
-    sq = g_object_get_data(G_OBJECT(pix), ICON_SQUARE_KEY);
+    sq = g_object_get_data(G_OBJECT(pix), key);
     if (sq && gdk_pixbuf_get_width(sq) == side
-        && GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(pix), ICON_SQUARE_RGB_KEY))
-           == fm_square_bg_rgb + 1)
+        && GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(pix), rgb_key)) == rgb + 1)
         return sq;
     sq = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, side, side);
     if (!sq)
         return NULL;
-    gdk_pixbuf_fill(sq, (fm_square_bg_rgb << 8) | 0xff);
+    gdk_pixbuf_fill(sq, (rgb << 8) | 0xff);
     gdk_pixbuf_composite(pix, sq, (side - dw) / 2, (side - dh) / 2, dw, dh,
                          (side - dw) / 2, (side - dh) / 2,
                          (double)dw / w, (double)dh / h,
                          (dw == w && dh == h) ? GDK_INTERP_NEAREST : GDK_INTERP_BILINEAR, 255);
-    g_object_set_data_full(G_OBJECT(pix), ICON_SQUARE_KEY, sq, g_object_unref);
-    g_object_set_data(G_OBJECT(pix), ICON_SQUARE_RGB_KEY,
-                      GUINT_TO_POINTER(fm_square_bg_rgb + 1));
+    g_object_set_data_full(G_OBJECT(pix), key, sq, g_object_unref);
+    g_object_set_data(G_OBJECT(pix), rgb_key, GUINT_TO_POINTER(rgb + 1));
     return sq;
 }
 
@@ -5562,7 +5600,56 @@ static void icon_square_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wi
         GTK_CELL_RENDERER_GET_CLASS(cell)->get_size(cell, widget, NULL, &x, &y, &side, &h);
         g_object_get(cell, "pixbuf", &pix, NULL);
         if (pix && side > 0)
-            sq = icon_squared(pix, side);
+        {
+            gboolean selected = (flags & GTK_CELL_RENDERER_SELECTED) != 0;
+            guint rgb = selected ? icon_square_selected_rgb(cell, widget, flags)
+                                 : fm_square_bg_rgb;
+
+            sq = icon_squared(pix, side, rgb, selected);
+            if (selected && area->width > side)
+            {
+                /* Widen the selected square to the label
+                 * rectangle's width, which is the cell width:
+                 * paint the rectangle behind the slot, out to
+                 * the label rectangle's edges, in the selection
+                 * color, before the picture is drawn over it.
+                 * Painted here, in the icon render, so a
+                 * rubber band dirty strip repainting the icon
+                 * area repaints it too; painted from the label
+                 * render it was left behind by such repaints.
+                 * The slot is placed in the area by the
+                 * renderer's alignment and padding, as the
+                 * picture itself is placed; get_size leaves
+                 * the offsets unset. The rectangle's edges are
+                 * the cell edges, which are the label
+                 * rectangle's edges too; reaching 2px left
+                 * of the cell, as the label hitbox formula
+                 * suggested, put its left edge outside the
+                 * label rectangle while the right edges
+                 * lined up. The clip is reset for it,
+                 * bounded by the original clip's extents. */
+                gfloat yalign;
+                int xpad, ypad, slot_y;
+                double cx1, cy1, cx2, cy2;
+
+                gtk_cell_renderer_get_alignment(cell, NULL, &yalign);
+                gtk_cell_renderer_get_padding(cell, &xpad, &ypad);
+                slot_y = area->y + ypad
+                    + (int)(yalign * (area->height - side - 2 * ypad));
+                cairo_save(cr);
+                cairo_set_source_rgb(cr, ((rgb >> 16) & 0xff) / 255.0,
+                                         ((rgb >> 8) & 0xff) / 255.0,
+                                         (rgb & 0xff) / 255.0);
+                cairo_clip_extents(cr, &cx1, &cy1, &cx2, &cy2);
+                cairo_reset_clip(cr);
+                cairo_rectangle(cr, cx1, cy1, cx2 - cx1, cy2 - cy1);
+                cairo_clip(cr);
+                cairo_rectangle(cr, area->x, slot_y,
+                                area->width, side);
+                cairo_fill(cr);
+                cairo_restore(cr);
+            }
+        }
     }
     if (sq)
         g_object_set(cell, "pixbuf", sq, NULL);
