@@ -4468,8 +4468,20 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
                  * outside them, or between them, would cover the
                  * label where it is not redrawn, leaving bars or an
                  * empty rectangle of background color in the cache.
-                 * cairo_restore() puts the clip back. */
-                cairo_reset_clip(cr);
+                 * cairo_restore() puts the clip back. The reset
+                 * also throws away the clip that keeps painting
+                 * inside the view, so the strips are bounded by
+                 * the original clip's extents first: a bottom row
+                 * half below the viewport would otherwise paint
+                 * its left and bottom strips into the status bar. */
+                {
+                    double cx1, cy1, cx2, cy2;
+
+                    cairo_clip_extents(cr, &cx1, &cy1, &cx2, &cy2);
+                    cairo_reset_clip(cr);
+                    cairo_rectangle(cr, cx1, cy1, cx2 - cx1, cy2 - cy1);
+                    cairo_clip(cr);
+                }
                 if (fm_icon_label_bg_ext_left > 0)
                     cairo_rectangle(cr, cell_area->x - fm_icon_label_bg_ext_left,
                                     cell_area->y - MAX(fm_icon_label_bg_ext_top, 0),
