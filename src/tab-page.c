@@ -584,10 +584,15 @@ static GtkWidget* view_pane_new(FmFolderView* fv)
     pane = gtk_grid_new();
     gtk_widget_set_hexpand(GTK_WIDGET(fv), TRUE);
     gtk_widget_set_vexpand(GTK_WIDGET(fv), TRUE);
+    /* The order of these calls matters: keep the view last. GtkGrid lays
+     * out its children newest first, so the view is sized before the two
+     * scrollbars. The icon views set the adjustments while being sized; a
+     * scrollbar laid out before that misses the change and shows a full
+     * height slider until the first scroll. */
+    gtk_grid_attach(GTK_GRID(pane), hbar, 1, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(pane), bar, 2, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(pane), strip, 0, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(pane), GTK_WIDGET(fv), 1, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(pane), bar, 2, 0, 1, 1);
-    gtk_grid_attach(GTK_GRID(pane), hbar, 1, 1, 1, 1);
     g_object_set_data(G_OBJECT(pane), VIEW_PANE_KEY, fv);
     gtk_widget_show(bar);
     gtk_widget_show(pane); /* strip and bottom bar stay hidden until a search tab */
@@ -1057,10 +1062,107 @@ typedef struct
     gboolean painted;       /* the view has been drawn since the step began */
     GtkAdjustment* vadj; /* list view only, owned: the adjustment being watched */
     gdouble last_v;      /* its value as we last left it */
+    GtkTreeModel* quiet_model; /* weak: its row-changed handlers are blocked */
+    gulong quiet_handler;      /* our counting handler on it */
+    guint quiet_events;        /* row changes seen while blocked */
 } RubberState;
 
 static gboolean rubber_synth = FALSE; /* the motion event being dispatched is ours */
 static gboolean rubber_update = FALSE; /* ours too, but let it through: update the band */
+
+/* ---- thumbnail quiet while autoscrolling ----
+ * Finished thumbnails arrive on the main thread and each emits
+ * "row-changed" on the model. The thumbnail batching (below) blocks
+ * the view's handler, but every other handler still runs, and its
+ * periodic repaint invalidates the whole view under the scroll
+ * cache. While the band autoscrolls, all row-changed handlers of the
+ * model are blocked and that repaint is suppressed; the model data
+ * still updates, and one repaint at the end shows the thumbnails.
+ * rowchg_after() is exempt: it balances the emission hook that
+ * marks spurious selection changes, blocking it would leak that
+ * counter. Its block count is left exactly as it was. */
+
+static void rowchg_after(GtkTreeModel* model, GtkTreePath* path,
+                         GtkTreeIter* iter, gpointer data);
+
+static void on_rubber_quiet_row_changed(GtkTreeModel* model, GtkTreePath* path,
+                                        GtkTreeIter* iter, RubberState* st)
+{
+    st->quiet_events++;
+}
+
+/* the model of the view, with a reference, or NULL */
+static GtkTreeModel* rubber_model(GtkWidget* w)
+{
+    GtkTreeModel* model = NULL;
+
+    if (GTK_IS_TREE_VIEW(w))
+        model = gtk_tree_view_get_model(GTK_TREE_VIEW(w));
+    else if (g_object_class_find_property(G_OBJECT_GET_CLASS(w), "model"))
+        g_object_get(w, "model", &model, NULL); /* already a reference */
+    if (model && GTK_IS_TREE_VIEW(w))
+        g_object_ref(model);
+    return model;
+}
+
+static void rubber_quiet_start(RubberState* st)
+{
+    GtkTreeModel* model;
+    guint sig;
+
+    if (st->quiet_model)
+        return;
+    model = rubber_model(st->view);
+    sig = g_signal_lookup("row-changed", GTK_TYPE_TREE_MODEL);
+    if (!model || !sig)
+    {
+        g_clear_object(&model);
+        return;
+    }
+    g_signal_handlers_block_matched(model, G_SIGNAL_MATCH_ID, sig, 0, NULL, NULL, NULL);
+    g_signal_handlers_unblock_matched(model, G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_FUNC,
+                                      sig, 0, NULL, (gpointer)rowchg_after, NULL);
+    st->quiet_model = model;
+    st->quiet_events = 0;
+    st->quiet_handler = g_signal_connect(model, "row-changed",
+                                         G_CALLBACK(on_rubber_quiet_row_changed), st);
+    g_object_add_weak_pointer(G_OBJECT(model), (gpointer*)&st->quiet_model);
+    g_object_unref(model);
+    g_debug("rubber quiet: row-changed blocked");
+}
+
+static void rubber_quiet_stop(RubberState* st)
+{
+    GtkTreeModel* model = st->quiet_model;
+    guint sig;
+
+    if (!model)
+    {
+        st->quiet_handler = 0;
+        return;
+    }
+    st->quiet_model = NULL;
+    g_object_remove_weak_pointer(G_OBJECT(model), (gpointer*)&st->quiet_model);
+    if (st->quiet_handler)
+        g_signal_handler_disconnect(model, st->quiet_handler);
+    st->quiet_handler = 0;
+    sig = g_signal_lookup("row-changed", GTK_TYPE_TREE_MODEL);
+    g_signal_handlers_block_matched(model, G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_FUNC,
+                                    sig, 0, NULL, (gpointer)rowchg_after, NULL);
+    g_signal_handlers_unblock_matched(model, G_SIGNAL_MATCH_ID, sig, 0, NULL, NULL, NULL);
+    g_debug("rubber quiet: %u row changes held back", st->quiet_events);
+    if (st->quiet_events && !gtk_widget_in_destruction(st->view))
+        gtk_widget_queue_draw(st->view); /* show the thumbnails that arrived */
+    st->quiet_events = 0;
+}
+
+/* the band of @w is autoscrolling: no thumbnail repaints, see below */
+static gboolean rubber_scrolling(GtkWidget* w)
+{
+    RubberState* st = w ? g_object_get_data(G_OBJECT(w), RUBBER_KEY) : NULL;
+
+    return st && st->timer != 0;
+}
 
 static void rubber_timer_gone(gpointer data)
 {
@@ -1254,6 +1356,7 @@ static gboolean on_rubber_draw(GtkWidget* w, cairo_t* cr, RubberState* st)
 
 static void rubber_stop(RubberState* st)
 {
+    rubber_quiet_stop(st);
     cache_drop(st);
     if (st->timer)
     {
@@ -1439,6 +1542,7 @@ static gboolean rubber_step(RubberState* st, gint64 now)
     return TRUE;
 
 stop:
+    rubber_quiet_stop(st);
     cache_drop(st);
     st->timer = 0; /* the source or callback ends with the return */
     return FALSE;
@@ -1460,6 +1564,7 @@ static gboolean rubber_frame_tick(GtkWidget* w, GdkFrameClock* clock, gpointer d
 
 static void rubber_start(RubberState* st)
 {
+    rubber_quiet_start(st);
     if (st->timer)
         return;
     st->last_us = 0;
@@ -1623,6 +1728,7 @@ static void rubber_state_free(gpointer data)
 {
     RubberState* st = data; /* the view is going away, so is its bin window */
 
+    rubber_quiet_stop(st);
     if (st->vadj)
         g_signal_handlers_disconnect_by_func(st->vadj, on_rubber_vadj_changed, st);
     g_clear_object(&st->vadj);
@@ -1672,6 +1778,7 @@ static void rubber_detach(GtkWidget* w)
 #else
 static void rubber_attach(GtkWidget* w) { }
 static void rubber_detach(GtkWidget* w) { }
+static gboolean rubber_scrolling(GtkWidget* w) { return FALSE; }
 #endif
 
 /* ---- double click and Enter on a selection of several files ----
@@ -3989,7 +4096,8 @@ static void thumb_batch_free(gpointer data)
     }
     if (tb->view)
     {
-        gtk_widget_queue_draw(tb->view); /* show whatever arrived last */
+        if (!rubber_scrolling(tb->view))
+            gtk_widget_queue_draw(tb->view); /* show whatever arrived last */
         g_object_remove_weak_pointer(G_OBJECT(tb->view), (gpointer*)&tb->view);
     }
     g_free(tb);
@@ -4015,7 +4123,8 @@ static gboolean thumb_batch_tick(gpointer data)
         if (tb->n_events != tb->n_drawn)
         {
             tb->n_drawn = tb->n_events;
-            gtk_widget_queue_draw(tb->view);
+            if (!rubber_scrolling(tb->view))
+                gtk_widget_queue_draw(tb->view);
         }
         done = (now - tb->start > THUMB_BATCH_MIN_US && now - tb->last_event > THUMB_BATCH_QUIET_US)
                || now - tb->start > THUMB_BATCH_MAX_US;
