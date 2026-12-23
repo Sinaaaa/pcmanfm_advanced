@@ -3662,6 +3662,10 @@ static GHashTable* label_render_orig = NULL; /* GtkCellRendererClass* -> origina
 
 extern gboolean fm_icon_label_bg; /* app-config.c */
 extern guint fm_icon_label_bg_rgb; /* app-config.c, 0xRRGGBB */
+extern gint fm_icon_label_bg_ext_left; /* app-config.c, pixels past the hitbox, -10..50 */
+extern gint fm_icon_label_bg_ext_right;
+extern gint fm_icon_label_bg_ext_top;
+extern gint fm_icon_label_bg_ext_bottom;
 
 static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
                               const GdkRectangle* background_area, const GdkRectangle* cell_area,
@@ -3675,18 +3679,24 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
     if (fm_icon_label_bg && strcmp(G_OBJECT_TYPE_NAME(widget), "ExoIconView") == 0)
     {
         /* "Icon label background": paint the label's hitbox in its own
-         * color, before the label itself. The hitbox is the box
-         * ExoIconView hit-tests, for clicks and for the rubber band:
-         * the size the renderer reports for itself, placed by its
-         * alignment and padding within the cell area. The offsets
+         * color, before the label itself, extended on each side by
+         * fm_icon_label_bg_ext_left/right/top/bottom pixels (the
+         * "Label background extension" settings; left 3, right 0,
+         * top -2 and bottom 1 by default, and negative shrinks
+         * it). The hitbox is the box ExoIconView
+         * hit-tests for the rubber band: the size the renderer
+         * reports for itself, placed by its alignment and padding
+         * within the cell area. Hover reaches a few pixels further
+         * left than that box, which is what a left extension of a
+         * few pixels is for. The offsets
          * get_size() reports cannot be used for the placing: the
-         * renderer clamps them at 0, ExoIconView does not, so a label
-         * nearly as wide as its cell is hit-tested a few pixels
-         * further left (and up) than get_size() says. It is not quite
-         * the selection rectangle, which is padded around the text,
-         * so the text sticks out past its right and bottom edges by
-         * that padding. A selected label paints its selection
-         * background over this. */
+         * renderer clamps them at 0, ExoIconView does not, so a
+         * label nearly as wide as its cell is hit-tested a few
+         * pixels further left (and up) than get_size() says. It is
+         * not quite the selection rectangle, which is padded around
+         * the text, so the text sticks out past its right and
+         * bottom edges by that padding. A selected label paints its
+         * selection background over this. */
         int x, y, w, h, xpad, ypad;
         gfloat xalign, yalign;
 
@@ -3698,13 +3708,41 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
             xalign = 1.0f - xalign;
         x = (int)(xalign * (cell_area->width - w - 2 * xpad));
         y = (int)(yalign * (cell_area->height - h - 2 * ypad));
-        if (w > 0 && h > 0)
+        if (w + fm_icon_label_bg_ext_left + fm_icon_label_bg_ext_right > 0 &&
+            h + fm_icon_label_bg_ext_top + fm_icon_label_bg_ext_bottom > 0)
         {
             cairo_save(cr);
+            if (fm_icon_label_bg_ext_left > 0 || fm_icon_label_bg_ext_right > 0 ||
+                fm_icon_label_bg_ext_top > 0 || fm_icon_label_bg_ext_bottom > 0)
+            {
+                /* The cell rendering is clipped to the cell, so a
+                 * positive extension would be cut off at its edge,
+                 * however much room there is around it; a negative
+                 * one only shrinks the rectangle inside the clip.
+                 * Widen the clip by the extension on each side; the
+                 * rectangle below is the only thing painted with it,
+                 * and cairo_restore() puts the clip back. */
+                GdkRectangle clip;
+
+                if (gdk_cairo_get_clip_rectangle(cr, &clip))
+                {
+                    cairo_reset_clip(cr);
+                    cairo_rectangle(cr, clip.x - MAX(fm_icon_label_bg_ext_left, 0),
+                                    clip.y - MAX(fm_icon_label_bg_ext_top, 0),
+                                    clip.width + MAX(fm_icon_label_bg_ext_left, 0)
+                                               + MAX(fm_icon_label_bg_ext_right, 0),
+                                    clip.height + MAX(fm_icon_label_bg_ext_top, 0)
+                                                + MAX(fm_icon_label_bg_ext_bottom, 0));
+                    cairo_clip(cr);
+                }
+            }
             cairo_set_source_rgb(cr, ((fm_icon_label_bg_rgb >> 16) & 0xff) / 255.0,
                                      ((fm_icon_label_bg_rgb >> 8) & 0xff) / 255.0,
                                      (fm_icon_label_bg_rgb & 0xff) / 255.0);
-            cairo_rectangle(cr, cell_area->x + x, cell_area->y + y, w, h);
+            cairo_rectangle(cr, cell_area->x + x - fm_icon_label_bg_ext_left,
+                            cell_area->y + y - fm_icon_label_bg_ext_top,
+                            w + fm_icon_label_bg_ext_left + fm_icon_label_bg_ext_right,
+                            h + fm_icon_label_bg_ext_top + fm_icon_label_bg_ext_bottom);
             cairo_fill(cr);
             cairo_restore(cr);
         }

@@ -884,6 +884,10 @@ extern guint fm_square_bg_rgb; /* app-config.c, 0xRRGGBB */
 extern const guint fm_square_bg_default_rgb; /* #333A47 */
 extern guint fm_icon_label_bg_rgb; /* app-config.c, 0xRRGGBB */
 extern const guint fm_icon_label_bg_default_rgb; /* #292F3A */
+extern gint fm_icon_label_bg_ext_left; /* app-config.c, pixels past the hitbox, -10..50 */
+extern gint fm_icon_label_bg_ext_right;
+extern gint fm_icon_label_bg_ext_top;
+extern gint fm_icon_label_bg_ext_bottom;
 extern char* fm_statusbar_font;
 extern char* fm_menubar_font;
 extern char* fm_tabs_font;
@@ -1667,11 +1671,31 @@ static void on_square_icons_toggled(GtkToggleButton* btn, GtkWidget* color_row)
     fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
 }
 
-static void on_icon_label_bg_toggled(GtkToggleButton* btn, GtkWidget* color_row)
+static void on_icon_label_bg_toggled(GtkToggleButton* btn, GtkWidget* rows)
 {
     fm_icon_label_bg = gtk_toggle_button_get_active(btn);
-    gtk_widget_set_sensitive(color_row, fm_icon_label_bg);
+    gtk_widget_set_sensitive(rows, fm_icon_label_bg);
     fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
+}
+
+static void on_icon_label_bg_ext_set(GtkSpinButton* btn, gint* ext)
+{
+    *ext = gtk_spin_button_get_value_as_int(btn);
+    fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
+}
+
+static void add_label_bg_ext_spin(GtkWidget* row, const char* text, gint* ext)
+{
+    GtkWidget* label = gtk_label_new(text);
+    GtkWidget* btn = gtk_spin_button_new_with_range(-10, 50, 1);
+
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
+    gtk_widget_set_tooltip_text(btn, _("How far the label background extends past the "
+                                        "label hitbox on this side; negative shrinks it"));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), *ext);
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_icon_label_bg_ext_set), ext);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
 }
 
 static void on_square_bg_color_set(GtkColorButton* btn, GtkWidget* reset_btn)
@@ -1750,7 +1774,7 @@ static void add_view_gap_row(GtkWidget* box, const char* text, gint* gap)
 static void init_status_and_zoom_rows(GtkBuilder* builder)
 {
     GObject* anchor = gtk_builder_get_object(builder, "si_unit"); /* a Display tab option */
-    GtkWidget *box = NULL, *w, *row, *label, *btn, *reset, *check, *label_check;
+    GtkWidget *box = NULL, *w, *row, *label, *btn, *reset, *check, *label_check, *label_rows;
     GdkRGBA c;
     static const char* const names[4] = { "S", "M", "L", "H" };
     char* def;
@@ -2047,7 +2071,9 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(box), label_check, FALSE, FALSE, 0);
     gtk_widget_show(label_check);
 
-    /* the color of that label background, below its checkbox */
+    /* the color of that label background, below its checkbox, and
+     * how far it extends past the label hitbox on each side */
+    label_rows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new_with_mnemonic(_("Icon label background colo_r:"));
     gtk_widget_set_halign(label, GTK_ALIGN_START);
@@ -2067,11 +2093,23 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
-    gtk_widget_set_sensitive(row, fm_icon_label_bg);
     gtk_widget_set_margin_top(row, 6);
-    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
-    gtk_widget_show_all(row);
-    g_signal_connect(label_check, "toggled", G_CALLBACK(on_icon_label_bg_toggled), row);
+    gtk_box_pack_start(GTK_BOX(label_rows), row, FALSE, FALSE, 0);
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new(_("Label background extension (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    add_label_bg_ext_spin(row, _("Left:"), &fm_icon_label_bg_ext_left);
+    add_label_bg_ext_spin(row, _("Right:"), &fm_icon_label_bg_ext_right);
+    add_label_bg_ext_spin(row, _("Top:"), &fm_icon_label_bg_ext_top);
+    add_label_bg_ext_spin(row, _("Bottom:"), &fm_icon_label_bg_ext_bottom);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(label_rows), row, FALSE, FALSE, 0);
+    gtk_widget_set_sensitive(label_rows, fm_icon_label_bg);
+    gtk_box_pack_start(GTK_BOX(box), label_rows, FALSE, FALSE, 0);
+    gtk_widget_show_all(label_rows);
+    g_signal_connect(label_check, "toggled", G_CALLBACK(on_icon_label_bg_toggled), label_rows);
 }
 
 static void init_side_font_row(GtkBuilder* builder)
