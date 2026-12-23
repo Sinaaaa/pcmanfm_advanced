@@ -5626,11 +5626,18 @@ static void icon_square_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wi
                  * of the cell, as the label hitbox formula
                  * suggested, put its left edge outside the
                  * label rectangle while the right edges
-                 * lined up. The clip is reset for it,
-                 * bounded by the original clip's extents. */
+                 * lined up. It is painted with the clip as
+                 * given, never reset: during rubber band
+                 * scrolling the clip can be L-shaped, a
+                 * vertical strip at the band edge plus a
+                 * horizontal exposed strip, and resetting it
+                 * to its extents bounding box filled the
+                 * rectangle over the icon across the whole
+                 * cell, while the picture was only redrawn
+                 * inside the real clip, leaving the icon
+                 * erased outside a narrow strip. */
                 gfloat yalign;
                 int xpad, ypad, slot_y;
-                double cx1, cy1, cx2, cy2;
 
                 gtk_cell_renderer_get_alignment(cell, NULL, &yalign);
                 gtk_cell_renderer_get_padding(cell, &xpad, &ypad);
@@ -5640,10 +5647,6 @@ static void icon_square_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wi
                 cairo_set_source_rgb(cr, ((rgb >> 16) & 0xff) / 255.0,
                                          ((rgb >> 8) & 0xff) / 255.0,
                                          (rgb & 0xff) / 255.0);
-                cairo_clip_extents(cr, &cx1, &cy1, &cx2, &cy2);
-                cairo_reset_clip(cr);
-                cairo_rectangle(cr, cx1, cy1, cx2 - cx1, cy2 - cy1);
-                cairo_clip(cr);
                 cairo_rectangle(cr, area->x, slot_y,
                                 area->width, side);
                 cairo_fill(cr);
