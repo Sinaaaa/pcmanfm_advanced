@@ -47,6 +47,7 @@ int fm_rubber_ramp_secs = 5;     /* 3 - 20 */
 gboolean fm_rubber_scroll_sync = TRUE; /* key rubber_scroll_sync: the autoscroll steps once per frame of the display (GDK frame clock) and ignores the rate below (tab-page.c) */
 int fm_rubber_scroll_rate = 200; /* key rubber_scroll_rate: steps per second of the rubber band autoscroll, 10 - 500 (tab-page.c) */
 int fm_rubber_scroll_speed = 500; /* key rubber_scroll_speed: pixels per second the view scrolls while the rubber band is at its edge, 0 = not (tab-page.c) */
+int fm_search_strip_width = 18; /* key search_strip_width: width in pixels of the empty margin strip left of the search results, under 5 = no strip (tab-page.c) */
 gboolean fm_catfish_on_ctrl_f = FALSE; /* key catfish_ctrl_f: Ctrl+F opens Catfish and Ctrl+J Find Files, instead of the other way round (main-win.c) */
 gboolean fm_drop_rebuild_full = TRUE;  /* key drop_rebuild_view: make a new view widget (thumbnails kept) instead of the light refresh */
 
@@ -580,6 +581,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_drop_rebuild_full = TRUE;
     fm_catfish_on_ctrl_f = FALSE;
     fm_rubber_scroll_speed = 500;
+    fm_search_strip_width = 18;
     fm_rubber_scroll_rate = 200;
     fm_rubber_scroll_sync = TRUE;
     fm_sel_size_limit = 500;
@@ -828,6 +830,8 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_bool(kf, "ui", "catfish_ctrl_f", &fm_catfish_on_ctrl_f);
     fm_key_file_get_int(kf, "ui", "rubber_scroll_speed", &fm_rubber_scroll_speed);
     fm_rubber_scroll_speed = CLAMP(fm_rubber_scroll_speed, 0, 1000);
+    fm_key_file_get_int(kf, "ui", "search_strip_width", &fm_search_strip_width);
+    fm_search_strip_width = CLAMP(fm_search_strip_width, 0, 100);
     fm_key_file_get_int(kf, "ui", "rubber_scroll_rate", &fm_rubber_scroll_rate);
     fm_rubber_scroll_rate = CLAMP(fm_rubber_scroll_rate, 10, 500);
     fm_key_file_get_bool(kf, "ui", "rubber_scroll_sync", &fm_rubber_scroll_sync);
@@ -1463,6 +1467,7 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         g_string_append_printf(buf, "drop_rebuild=%d\ndrop_rebuild_view=%d\ndrop_complete_failed=%d\n", fm_drop_rebuild, fm_drop_rebuild_full, fm_drop_complete_failed);
         g_string_append_printf(buf, "catfish_ctrl_f=%d\n", fm_catfish_on_ctrl_f);
         g_string_append_printf(buf, "rubber_scroll_speed=%d\nrubber_scroll_rate=%d\nrubber_scroll_sync=%d\n", fm_rubber_scroll_speed, fm_rubber_scroll_rate, fm_rubber_scroll_sync);
+        g_string_append_printf(buf, "search_strip_width=%d\n", fm_search_strip_width);
         g_string_append_printf(buf, "sel_size_limit=%d\nsel_size_staged=%d\n", fm_sel_size_limit, fm_sel_size_staged);
         g_string_append_printf(buf, "open_confirm_limit=%d\nclassic_context_menu=%d\n", fm_open_confirm_limit, fm_classic_context_menu);
         g_string_append_printf(buf, "edit_desktop_files=%d\n", fm_edit_desktop_files);

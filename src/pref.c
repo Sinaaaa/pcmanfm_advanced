@@ -1139,6 +1139,46 @@ static void init_search_keys_row(GtkBuilder* builder)
     gtk_widget_show_all(btn);
 }
 
+/* "Search results margin strip width: [18] pixels (under 5: off)" (Display tab) */
+extern int fm_search_strip_width; /* app-config.c */
+
+static void on_search_strip_width_changed(GtkSpinButton* spin, gpointer unused)
+{
+    fm_search_strip_width = gtk_spin_button_get_value_as_int(spin);
+    fm_config_emit_changed(fm_config, "search_strip_width"); /* open search tabs follow at once */
+}
+
+static void init_search_strip_width_row(GtkBuilder* builder)
+{
+    GObject* anchor = gtk_builder_get_object(builder, "si_unit"); /* a Display tab option */
+    GtkWidget *box = NULL, *w, *row, *label, *spin;
+
+    for (w = anchor ? gtk_widget_get_parent(GTK_WIDGET(anchor)) : NULL; w; w = gtk_widget_get_parent(w))
+        if (GTK_IS_BOX(w) && gtk_orientable_get_orientation(GTK_ORIENTABLE(w)) == GTK_ORIENTATION_VERTICAL)
+        {
+            box = w;
+            break;
+        }
+    if (!box)
+    {
+        g_warning("pref: no place found for the search strip width option");
+        return;
+    }
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Search results _margin strip width (pixels, under 5: off):"));
+    spin = gtk_spin_button_new_with_range(0, 100, 1);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), spin);
+    gtk_widget_set_tooltip_text(spin, _("Width of the empty strip left of the search results, to start "
+                                        "a rubber band in. Under 5 pixels there is no strip."));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), fm_search_strip_width);
+    g_signal_connect(spin, "value-changed", G_CALLBACK(on_search_strip_width_changed), NULL);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), spin, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 3);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+}
+
 /* "Rubber band autoscroll speed: [30] pixels per second" (0: none) */
 extern int fm_rubber_scroll_speed; /* app-config.c */
 
@@ -2285,6 +2325,7 @@ static void init_search_keys_row(GtkBuilder* builder) { }
 static void init_rubber_speed_row(GtkBuilder* builder) { }
 static void init_rubber_rate_row(GtkBuilder* builder) { }
 static void init_rubber_ramp_row(GtkBuilder* builder) { }
+static void init_search_strip_width_row(GtkBuilder* builder) { }
 static void init_sel_size_limit_row(GtkBuilder* builder) { }
 static void init_open_confirm_row(GtkBuilder* builder) { }
 static void init_edit_desktop_row(GtkBuilder* builder) { }
@@ -2296,7 +2337,9 @@ static void init_status_and_zoom_rows(GtkBuilder* builder) { }
 /* Every page of the dialog gets a scrolled window of its own, so that the
  * dialog does not have to be as tall as the longest page (the Display tab has
  * grown a lot): it takes the height of its content up to 70% of the screen,
- * and scrolls beyond that. */
+ * and scrolls beyond that. The vertical scrollbar is a plain GtkScrollbar
+ * next to it, always there like the file view's, not the scrolled window's
+ * own overlay one that only shows while scrolling. */
 static void make_pages_scrollable(GtkNotebook* nb)
 {
     int i, n = gtk_notebook_get_n_pages(nb);
@@ -2315,7 +2358,7 @@ static void make_pages_scrollable(GtkNotebook* nb)
     {
         GtkWidget* page = gtk_notebook_get_nth_page(nb, i);
         GtkWidget* label = gtk_notebook_get_tab_label(nb, page);
-        GtkWidget *sw, *child;
+        GtkWidget *sw, *child, *box, *bar;
 
         g_object_ref(page);
         if (label)
@@ -2323,7 +2366,7 @@ static void make_pages_scrollable(GtkNotebook* nb)
         gtk_notebook_remove_page(nb, i);
 
         sw = gtk_scrolled_window_new(NULL, NULL);
-        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_EXTERNAL);
         gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(sw), GTK_SHADOW_NONE);
 #if GTK_CHECK_VERSION(3, 22, 0)
         gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
@@ -2339,8 +2382,15 @@ static void make_pages_scrollable(GtkNotebook* nb)
         child = gtk_bin_get_child(GTK_BIN(sw));
         if (GTK_IS_VIEWPORT(child))
             gtk_viewport_set_shadow_type(GTK_VIEWPORT(child), GTK_SHADOW_NONE);
-        gtk_notebook_insert_page(nb, sw, label, i);
+        bar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL,
+                                gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw)));
+        box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
+        gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
+        gtk_notebook_insert_page(nb, box, label, i);
         gtk_widget_show(sw);
+        gtk_widget_show(bar);
+        gtk_widget_show(box);
         g_object_unref(page);
         if (label)
             g_object_unref(label);
@@ -2455,6 +2505,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         init_rubber_rate_row(builder);
         init_rubber_speed_row(builder);
         init_rubber_ramp_row(builder);
+        init_search_strip_width_row(builder);
         init_sel_size_limit_row(builder);
         init_open_confirm_row(builder);
         init_classic_context_menu_row(builder);

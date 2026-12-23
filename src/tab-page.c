@@ -116,6 +116,7 @@ static void icon_square_install_hook(void);
 static void on_view_gap_changed(FmAppConfig* cfg, FmTabPage* page);
 static void view_labels_update(FmTabPage* page); /* font + shortened names of the file view labels */
 static void on_view_font_changed(FmAppConfig* cfg, FmTabPage* page);
+static void on_search_strip_width_changed(FmAppConfig* cfg, FmTabPage* page);
 static void on_folder_marks_changed(FmAppConfig* cfg, FmTabPage* page);
 static void side_pane_labels_update(FmTabPage* page);
 static void on_side_pane_mode_labels(FmSidePane* sp, FmTabPage* page);
@@ -213,41 +214,344 @@ static void fm_tab_page_class_init(FmTabPageClass *klass)
     fm_undo_init(); /* watch libfm's move and trash jobs for undo */
 }
 
-/* ---- a scrollbar that is always there ----
+/* ---- a vertical scrollbar that is always there ----
  *
- * The vertical scrollbar of the folder view does not live inside the view any
- * more. Every folder view sits in a "pane": a box with the view on the left
- * and a plain GtkScrollbar of its own on the right, driven by the view's
- * vertical adjustment. The view's own vertical scrollbar is switched off
- * (GTK_POLICY_EXTERNAL: no scrollbar, but the view still scrolls with wheel,
- * keys and the adjustment). So whatever the view does - narrow window, wide
- * columns, view mode changes, overlay scrolling - the scrollbar stays put.
- * libfm sets the policy again whenever the view mode changes, so it is
- * watched. Anything that moves a view between containers has to move its
- * pane, see view_unit().
+ * The vertical scrollbar of the folder view does not live inside the view
+ * any more. Every folder view sits in a "pane": a grid with the view, a
+ * plain GtkScrollbar of its own on the right, and one below it that only
+ * search tabs show (see search_strip_update()), driven by the view's
+ * adjustments. The view's own vertical scrollbar is switched off
+ * (GTK_POLICY_EXTERNAL: no scrollbar, but the view still scrolls with
+ * wheel, keys and the adjustment), and so is its horizontal one in search
+ * tabs, where the pane's bottom bar replaces it. In regular tabs the
+ * horizontal policy is exactly what it was before the bottom bar existed:
+ * the view's own overlay bar, essentially never visible. libfm sets the
+ * policy again whenever the view mode changes, so it is watched.
+ * Anything that moves a view between containers has to move its pane,
+ * see view_unit().
  */
 #define VIEW_PANE_KEY "fm-view-pane"   /* set on the pane: its folder view */
+#define VIEW_HBAR_KEY "fm-view-hbar"   /* on the folder view: its bottom scrollbar */
+#define VIEW_SEARCH_KEY "fm-view-search" /* on the folder view: TRUE in a search tab */
 
-/* vertical: no scrollbar of the view's own (the pane has one). Horizontal:
- * never "NEVER", because then the view demands the width of its widest
- * content as its minimum and pushes the scrollbar out of a narrow window; with
- * the view's minimum width near zero the view is what gets narrower. */
+/* Vertical: no scrollbar of the view's own (the pane has one). Horizontal:
+ * in a search tab likewise, the pane's bottom bar replaces it; in a regular
+ * tab as it always was, except never "NEVER", because then the view demands
+ * the width of its widest content as its minimum and pushes the scrollbar
+ * out of a narrow window. "EXTERNAL" in a regular tab is left over from a
+ * search tab and becomes "AUTOMATIC" again. */
 static void on_view_policy_changed(GObject* sw, GParamSpec* pspec, gpointer user_data)
 {
-    GtkPolicyType h, v;
+    GtkPolicyType h, v, want_h;
+    gboolean search = GPOINTER_TO_INT(g_object_get_data(sw, VIEW_SEARCH_KEY));
 
     gtk_scrolled_window_get_policy(GTK_SCROLLED_WINDOW(sw), &h, &v);
-    if (v != GTK_POLICY_EXTERNAL || h == GTK_POLICY_NEVER)
+    want_h = search ? GTK_POLICY_EXTERNAL
+             : (h == GTK_POLICY_NEVER || h == GTK_POLICY_EXTERNAL)
+                   ? GTK_POLICY_AUTOMATIC : h;
+    if (h != want_h || v != GTK_POLICY_EXTERNAL)
         gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw),
-                                       h == GTK_POLICY_NEVER ? GTK_POLICY_AUTOMATIC : h,
-                                       GTK_POLICY_EXTERNAL);
+                                       want_h, GTK_POLICY_EXTERNAL);
 }
 
-/* Put @fv into a new pane with a scrollbar next to it; returns the pane. */
+/* ---- empty strip left of the search results ----
+ *
+ * Search results fill the whole list view, width and height, so there
+ * is no empty area to press in and start rubber-band selecting. In
+ * search tabs the pane gets a narrow empty strip between the side pane
+ * and the list (see view_pane_new()).
+ *
+ * The strip is not part of the tree view. Its presses, drag motion,
+ * releases and scrolls are handed to the tree view shifted to the
+ * left of its bin window, so they land on no row: the tree view
+ * clears the selection and starts its own rubber band, exactly as a
+ * press in empty area below the rows does, and dragging into the list
+ * selects. A right press likewise gets the empty-area menu.
+ *
+ * GTK's band never selects the row it starts beside, though: its
+ * selection range update does nothing while start and end row are the
+ * same, and after that only rows the band expands into are added, so
+ * pressing beside the top row and dragging down left the top row
+ * unselected. So once a left press in the strip has moved far enough
+ * to be a drag, and the drag covers the row beside the press, that
+ * row is selected here first and the band expands from it. A plain
+ * click still only clears the selection.
+ *
+ * Plain hover motion is not handed over: nothing in the list is
+ * hovered from the strip. The strip is hidden outside search tabs,
+ * see search_strip_update().
+ *
+ * The strip runs beside the column headers too, so a press there is
+ * above the bin window: it is forwarded beside the top row instead,
+ * since GtkTreeView does not survive a press with a negative y (an
+ * _gtk_tree_path_new_from_rbtree assertion, then a segfault in the
+ * handler). */
+#define VIEW_STRIP_KEY "fm-view-strip" /* on the folder view: its strip */
+#define VIEW_STRIP_ACTIVE_KEY "fm-view-strip-active" /* on the strip: a press of ours is down */
+#define VIEW_STRIP_PRESS_KEY "fm-view-strip-press" /* on the strip: the left press, see below */
+extern int fm_search_strip_width; /* app-config.c: Preferences > Display, under 5 = no strip */
+
+/* a left press in the strip, until it turns into a drag or is released */
+typedef struct
+{
+    GtkTreeRowReference* row; /* the row beside the press */
+    int x, y;                 /* where in the strip it was pressed */
+    int by;                   /* the press in bin window coordinates */
+    int row_y, row_h;         /* that row in bin window coordinates */
+} StripPress;
+
+static void strip_press_free(gpointer data)
+{
+    StripPress* press = data;
+
+    gtk_tree_row_reference_free(press->row);
+    g_free(press);
+}
+
+static GtkWidget* search_strip_inner(FmFolderView* fv)
+{
+    GtkWidget* inner = GTK_IS_BIN(fv) ? gtk_bin_get_child(GTK_BIN(fv)) : NULL;
+
+    if (inner && GTK_IS_VIEWPORT(inner))
+        inner = gtk_bin_get_child(GTK_BIN(inner));
+    return inner;
+}
+
+static gboolean search_strip_event(GtkWidget* strip, GdkEvent* event,
+                                   FmFolderView* fv)
+{
+    GtkWidget* inner = search_strip_inner(fv);
+    GdkEvent* copy;
+    GdkWindow* bin;
+    double ex, ey;
+    int tx, ty, bx, by;
+
+    if (!inner || !GTK_IS_TREE_VIEW(inner))
+        return FALSE;
+    switch (event->type)
+    {
+    case GDK_BUTTON_PRESS:
+    case GDK_2BUTTON_PRESS:
+    case GDK_3BUTTON_PRESS:
+    case GDK_BUTTON_RELEASE:
+        ex = event->button.x;
+        ey = event->button.y;
+        break;
+    case GDK_MOTION_NOTIFY:
+        ex = event->motion.x;
+        ey = event->motion.y;
+        break;
+    case GDK_SCROLL:
+        ex = event->scroll.x;
+        ey = event->scroll.y;
+        break;
+    default:
+        return FALSE;
+    }
+    if (event->type == GDK_MOTION_NOTIFY
+        && !g_object_get_data(G_OBJECT(strip), VIEW_STRIP_ACTIVE_KEY))
+        return TRUE; /* hover: not handed over, see above */
+    if (!gtk_widget_translate_coordinates(strip, inner, (int)ex, (int)ey, &tx, &ty))
+        return FALSE;
+    gtk_tree_view_convert_widget_to_bin_window_coords(GTK_TREE_VIEW(inner),
+                                                      tx, ty, &bx, &by);
+    if (event->type == GDK_BUTTON_PRESS || event->type == GDK_2BUTTON_PRESS
+        || event->type == GDK_3BUTTON_PRESS)
+        bx = tx; /* left of the bin window, on no row, even scrolled sideways:
+                  * the converted x would land on the scrolled columns.
+                  * Motion keeps the converted x, so the band's edge
+                  * follows the pointer. */
+    bin = gtk_tree_view_get_bin_window(GTK_TREE_VIEW(inner));
+    if (!bin)
+        return FALSE;
+    /* beside the column headers by is negative, see above; the
+     * autoscroll still sees the real pointer position through the
+     * device, so dragging above the header still scrolls up */
+    by = CLAMP(by, 0, MAX(0, gdk_window_get_height(bin) - 1));
+    if (event->type == GDK_BUTTON_PRESS && event->button.button == 1)
+    {
+        /* remember the row beside the press, to select it once this
+         * turns into a drag, see above; above the first row or below
+         * the last one it is that row */
+        GtkTreePath *path = NULL, *start = NULL, *end = NULL, *other;
+        GdkRectangle rect;
+        StripPress* press;
+
+        if (!gtk_tree_view_get_path_at_pos(GTK_TREE_VIEW(inner), 0, by,
+                                           &path, NULL, NULL, NULL))
+        {
+            gtk_tree_view_get_visible_range(GTK_TREE_VIEW(inner),
+                                            &start, &end);
+            path = by < 0 ? start : end;
+            other = by < 0 ? end : start;
+            if (other)
+                gtk_tree_path_free(other);
+        }
+        if (path)
+        {
+            gtk_tree_view_get_background_area(GTK_TREE_VIEW(inner), path,
+                                              NULL, &rect);
+            press = g_new(StripPress, 1);
+            press->row = gtk_tree_row_reference_new(
+                gtk_tree_view_get_model(GTK_TREE_VIEW(inner)), path);
+            press->x = (int)ex;
+            press->y = (int)ey;
+            press->by = by;
+            press->row_y = rect.y;
+            press->row_h = rect.height;
+            g_object_set_data_full(G_OBJECT(strip), VIEW_STRIP_PRESS_KEY,
+                                   press, strip_press_free);
+            gtk_tree_path_free(path);
+        }
+    }
+    else if (event->type == GDK_MOTION_NOTIFY)
+    {
+        StripPress* press = g_object_get_data(G_OBJECT(strip),
+                                              VIEW_STRIP_PRESS_KEY);
+
+        /* a drag now, and it covers the row beside the press */
+        if (press && gtk_drag_check_threshold(strip, press->x, press->y,
+                                              (int)ex, (int)ey)
+            && MIN(press->by, by) < press->row_y + press->row_h
+            && MAX(press->by, by) >= press->row_y)
+        {
+            GtkTreePath* path = gtk_tree_row_reference_get_path(press->row);
+
+            if (path)
+            {
+                gtk_tree_selection_select_path(
+                    gtk_tree_view_get_selection(GTK_TREE_VIEW(inner)), path);
+                gtk_tree_path_free(path);
+            }
+            g_object_set_data(G_OBJECT(strip), VIEW_STRIP_PRESS_KEY, NULL);
+        }
+    }
+    if (event->type == GDK_BUTTON_PRESS || event->type == GDK_2BUTTON_PRESS
+        || event->type == GDK_3BUTTON_PRESS)
+        g_object_set_data(G_OBJECT(strip), VIEW_STRIP_ACTIVE_KEY,
+                          GINT_TO_POINTER(1));
+    else if (event->type == GDK_BUTTON_RELEASE)
+    {
+        g_object_set_data(G_OBJECT(strip), VIEW_STRIP_ACTIVE_KEY, NULL);
+        g_object_set_data(G_OBJECT(strip), VIEW_STRIP_PRESS_KEY, NULL);
+    }
+    copy = gdk_event_copy(event);
+    /* The copy owns a reference to the strip's window. Swap it for a
+     * reference to the bin window: merely overwriting the pointer
+     * would make gdk_event_free() drop a reference the bin window
+     * never gave us, finalizing it under the tree view after a few
+     * forwarded events. */
+    switch (copy->type)
+    {
+    case GDK_MOTION_NOTIFY:
+        if (copy->motion.window)
+            g_object_unref(copy->motion.window);
+        copy->motion.window = g_object_ref(bin);
+        copy->motion.x = bx;
+        copy->motion.y = by;
+        copy->motion.is_hint = FALSE;
+        break;
+    case GDK_SCROLL:
+        if (copy->scroll.window)
+            g_object_unref(copy->scroll.window);
+        copy->scroll.window = g_object_ref(bin);
+        copy->scroll.x = bx;
+        copy->scroll.y = by;
+        break;
+    default:
+        if (copy->button.window)
+            g_object_unref(copy->button.window);
+        copy->button.window = g_object_ref(bin);
+        copy->button.x = bx;
+        copy->button.y = by;
+        break;
+    }
+    gtk_widget_event(inner, copy);
+    gdk_event_free(copy);
+    return TRUE;
+}
+
+/* Show the strip and the bottom scrollbar in search tabs only. The strip
+ * also needs the list view and a width of at least 5; the bottom bar shows
+ * in every search tab. Outside search the bottom bar is hidden and the
+ * horizontal policy goes back to the regular one, so a regular tab looks
+ * exactly as it did before the bottom bar existed. Called from
+ * view_labels_update(), which runs after each change of the view, its
+ * model, its zoom or its columns, so both follow the tab in and out of
+ * search results. */
+static void search_strip_update(FmTabPage* page)
+{
+    GtkWidget* strip = page->folder_view
+        ? g_object_get_data(G_OBJECT(page->folder_view), VIEW_STRIP_KEY) : NULL;
+    GtkWidget* hbar = page->folder_view
+        ? g_object_get_data(G_OBJECT(page->folder_view), VIEW_HBAR_KEY) : NULL;
+    GtkWidget* inner;
+    FmPath* cwd;
+    gboolean search = FALSE, show = FALSE;
+
+    if (!strip && !hbar)
+        return;
+    inner = search_strip_inner(page->folder_view);
+    cwd = fm_tab_page_get_cwd(page);
+    if (cwd)
+    {
+        char* disp = fm_path_display_name(cwd, TRUE);
+
+        search = disp && g_str_has_prefix(disp, "search:");
+        g_free(disp);
+    }
+    show = search && inner && GTK_IS_TREE_VIEW(inner)
+           && fm_search_strip_width >= 5;
+    if (strip)
+    {
+        if (show)
+            gtk_widget_set_size_request(strip, fm_search_strip_width, -1);
+        if (show != gtk_widget_get_visible(strip))
+        {
+            if (show)
+                gtk_widget_show(strip);
+            else
+                gtk_widget_hide(strip);
+        }
+    }
+    if (hbar)
+    {
+        gboolean was = GPOINTER_TO_INT(g_object_get_data(
+                           G_OBJECT(page->folder_view), VIEW_SEARCH_KEY));
+
+        if (search != was)
+        {
+            /* the policy handler reads this flag, so set it first */
+            g_object_set_data(G_OBJECT(page->folder_view), VIEW_SEARCH_KEY,
+                              GINT_TO_POINTER(search));
+            gtk_scrolled_window_set_policy(
+                GTK_SCROLLED_WINDOW(page->folder_view),
+                search ? GTK_POLICY_EXTERNAL : GTK_POLICY_AUTOMATIC,
+                GTK_POLICY_EXTERNAL);
+        }
+        if (search != gtk_widget_get_visible(hbar))
+        {
+            if (search)
+                gtk_widget_show(hbar);
+            else
+                gtk_widget_hide(hbar);
+        }
+    }
+}
+
+/* "changed::search_strip_width" of app_config, connected per page */
+static void on_search_strip_width_changed(FmAppConfig* cfg, FmTabPage* page)
+{
+    search_strip_update(page);
+}
+
+/* Put @fv into a new pane with a scrollbar next to it; returns the pane.
+ * The pane also holds the search strip, hidden until search_strip_update()
+ * shows it in a search tab. */
 static GtkWidget* view_pane_new(FmFolderView* fv)
 {
     GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(fv);
-    GtkWidget *pane, *bar;
+    GtkWidget *pane, *bar, *hbar, *strip;
     GtkPolicyType h, v;
 
     gtk_scrolled_window_get_policy(sw, &h, &v);
@@ -258,12 +562,35 @@ static GtkWidget* view_pane_new(FmFolderView* fv)
 
     bar = gtk_scrollbar_new(GTK_ORIENTATION_VERTICAL,
                             gtk_scrolled_window_get_vadjustment(sw));
-    pane = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_box_pack_start(GTK_BOX(pane), GTK_WIDGET(fv), TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(pane), bar, FALSE, FALSE, 0);
+    hbar = gtk_scrollbar_new(GTK_ORIENTATION_HORIZONTAL,
+                             gtk_scrolled_window_get_hadjustment(sw));
+    strip = gtk_event_box_new();
+    gtk_event_box_set_visible_window(GTK_EVENT_BOX(strip), FALSE);
+    gtk_widget_set_size_request(strip, MAX(fm_search_strip_width, 0), -1);
+    gtk_widget_add_events(strip, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK
+                                  | GDK_POINTER_MOTION_MASK | GDK_SCROLL_MASK);
+    g_signal_connect(strip, "button-press-event",
+                     G_CALLBACK(search_strip_event), fv);
+    g_signal_connect(strip, "button-release-event",
+                     G_CALLBACK(search_strip_event), fv);
+    g_signal_connect(strip, "motion-notify-event",
+                     G_CALLBACK(search_strip_event), fv);
+    g_signal_connect(strip, "scroll-event",
+                     G_CALLBACK(search_strip_event), fv);
+    g_object_set_data(G_OBJECT(fv), VIEW_STRIP_KEY, strip);
+    g_object_set_data(G_OBJECT(fv), VIEW_HBAR_KEY, hbar);
+    /* a grid, so the horizontal bar runs under the view only: the cells
+     * under the strip and under the vertical bar stay empty */
+    pane = gtk_grid_new();
+    gtk_widget_set_hexpand(GTK_WIDGET(fv), TRUE);
+    gtk_widget_set_vexpand(GTK_WIDGET(fv), TRUE);
+    gtk_grid_attach(GTK_GRID(pane), strip, 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(pane), GTK_WIDGET(fv), 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(pane), bar, 2, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(pane), hbar, 1, 1, 1, 1);
     g_object_set_data(G_OBJECT(pane), VIEW_PANE_KEY, fv);
     gtk_widget_show(bar);
-    gtk_widget_show(pane);
+    gtk_widget_show(pane); /* strip and bottom bar stay hidden until a search tab */
     return pane;
 }
 
@@ -668,7 +995,7 @@ static void on_view_drag_end(GtkWidget* widget, GdkDragContext* ctx, FmTabPage* 
     dnd_target_view_set(NULL);
 }
 
-/* ---- rubber band selection in the icon views: no garbage, a slow autoscroll of our own ----
+/* ---- rubber band selection: no garbage, a slow autoscroll of our own ----
  *
  * libfm's icon view (ExoIconView) asks GDK for the pointer position with
  * gtk_get_current_event_device(), which is NULL when the code does not run from an
@@ -686,7 +1013,15 @@ static void on_view_drag_end(GtkWidget* widget, GdkDragContext* ctx, FmTabPage* 
  *    fm_rubber_scroll_rate times per second from a timer of ours. Each step is as long as the
  *    time since the last one, so the speed stays the same.
  *    The scrolling is done inside a synthetic motion event, so that libfm finds the pointer
- *    device when the scroll position changes under the band. */
+ *    device when the scroll position changes under the band.
+ *
+ * The list view gets the same autoscroll, vertically only, since its selection is by row.
+ * GtkTreeView reads the real pointer position for its band, so keeping event coordinates
+ * inside does nothing there, and its own autoscroll jumps the adjustment every 150 ms by
+ * however far the pointer is into the edge zone. So while its band is up, adjustment
+ * changes that are not ours are put back, we scroll instead, and a synthetic motion after
+ * each step makes GtkTreeView update the band selection at our rate. The scroll cache
+ * stays with the icon views. */
 #if GTK_CHECK_VERSION(3, 20, 0)
 extern int fm_rubber_scroll_speed; /* app-config.c: pixels per second, 0 = no autoscroll */
 extern int fm_rubber_scroll_rate;  /* steps per second, when not synced */
@@ -720,9 +1055,12 @@ typedef struct
     int lo, hi;             /* range along @axis that the cache holds */
     gboolean stepping;      /* inside our own change of the adjustment */
     gboolean painted;       /* the view has been drawn since the step began */
+    GtkAdjustment* vadj; /* list view only, owned: the adjustment being watched */
+    gdouble last_v;      /* its value as we last left it */
 } RubberState;
 
 static gboolean rubber_synth = FALSE; /* the motion event being dispatched is ours */
+static gboolean rubber_update = FALSE; /* ours too, but let it through: update the band */
 
 static void rubber_timer_gone(gpointer data)
 {
@@ -943,6 +1281,48 @@ static gboolean rubber_can_scroll(GtkAdjustment* adj, int dir)
 
 static void rubber_axis(GtkAdjustment* adj, gdouble* pos, int* dir);
 
+/* a rubber band is up in @w: libfm holds a grab for the icon views, the list view
+ * knows itself */
+static gboolean rubber_active(GtkWidget* w)
+{
+    if (GTK_IS_TREE_VIEW(w))
+        return gtk_tree_view_is_rubber_banding_active(GTK_TREE_VIEW(w));
+    return gtk_widget_has_grab(w);
+}
+
+/* the list view's own autoscroll, and anything else that moves the view while its
+ * band is up, is put back: only our steps may scroll it, see above */
+static void on_rubber_vadj_changed(GtkAdjustment* adj, RubberState* st)
+{
+    gdouble value = gtk_adjustment_get_value(adj);
+
+    if (st->stepping || !rubber_active(st->view))
+    {
+        st->last_v = value;
+        return;
+    }
+    if (value != st->last_v)
+    {
+        st->stepping = TRUE;
+        gtk_adjustment_set_value(adj, st->last_v);
+        st->stepping = FALSE;
+    }
+}
+
+static void rubber_watch_vadj(RubberState* st, GtkAdjustment* vadj)
+{
+    if (!vadj || st->vadj == vadj)
+        return;
+    if (st->vadj)
+    {
+        g_signal_handlers_disconnect_by_func(st->vadj, on_rubber_vadj_changed, st);
+        g_object_unref(st->vadj);
+    }
+    st->vadj = g_object_ref(vadj);
+    st->last_v = gtk_adjustment_get_value(vadj);
+    g_signal_connect(vadj, "value-changed", G_CALLBACK(on_rubber_vadj_changed), st);
+}
+
 /* one step of the autoscroll, while the pointer is at the edge of the view; @now is the time
  * in microseconds; FALSE: it is over */
 static gboolean rubber_step(RubberState* st, gint64 now)
@@ -957,7 +1337,7 @@ static gboolean rubber_step(RubberState* st, gint64 now)
     gdouble px, speed = fm_rubber_scroll_speed;
     gint bx = 0, by = 0;
 
-    if (!gtk_widget_get_realized(w) || !gtk_widget_has_grab(w) || speed <= 0)
+    if (!gtk_widget_get_realized(w) || !rubber_active(w) || speed <= 0)
     {
         st->ramped = FALSE; /* released, or the view is gone */
         goto stop;
@@ -985,8 +1365,12 @@ static gboolean rubber_step(RubberState* st, gint64 now)
         gdouble pos_x = bx, pos_y = by;
         int dx, dy;
 
+        if (GTK_IS_TREE_VIEW(w)) /* bin window y is in the visible part, not the whole list */
+            pos_y += gtk_adjustment_get_value(vadj);
         rubber_axis(hadj, &pos_x, &dx);
         rubber_axis(vadj, &pos_y, &dy);
+        if (GTK_IS_TREE_VIEW(w))
+            dx = 0; /* the selection is by row */
         if (!dx && !dy)
         {
             st->ramped = FALSE; /* back into the view */
@@ -1033,7 +1417,8 @@ static gboolean rubber_step(RubberState* st, gint64 now)
     gdk_event_set_device(ev, ptr);
     rubber_synth = TRUE;
     st->axis = st->dir_y ? 1 : 0;
-    cache_start(st, bin);
+    if (!GTK_IS_TREE_VIEW(w))
+        cache_start(st, bin);
     st->painted = FALSE;
     gtk_main_do_event(ev); /* on_rubber_motion() does the scrolling; "current event" is set while it runs */
     rubber_synth = FALSE;
@@ -1118,7 +1503,9 @@ static gboolean on_rubber_motion(GtkWidget* w, GdkEventMotion* ev, RubberState* 
     gdouble x, y;
     int dx, dy;
 
-    if (!gtk_widget_has_grab(w)) /* libfm holds the grab for as long as it is rubber banding */
+    if (rubber_update) /* let the list view update its band selection */
+        return FALSE;
+    if (!rubber_active(w))
     {
         st->ramped = FALSE;
         rubber_stop(st);
@@ -1136,36 +1523,79 @@ static gboolean on_rubber_motion(GtkWidget* w, GdkEventMotion* ev, RubberState* 
         if (st->dir_y)
             gtk_adjustment_set_value(vadj, gtk_adjustment_get_value(vadj) + st->dir_y * st->px);
         st->stepping = FALSE;
+        if (GTK_IS_TREE_VIEW(w))
+        {
+            /* GtkTreeView updates its band selection from the real pointer
+             * position and the new scroll position, but only when it gets a
+             * motion event: give it one, or the selection would only catch
+             * up on its own 150 ms autoscroll timer */
+            GdkEvent* upd = gdk_event_copy((GdkEvent*)ev);
+
+            rubber_update = TRUE;
+            gtk_widget_event(w, upd);
+            rubber_update = FALSE;
+            gdk_event_free(upd);
+        }
         return TRUE; /* the view's handler has nothing to do: the pointer has not moved */
     }
-    x = ev->x;
-    y = ev->y;
-    rubber_axis(hadj, &x, &dx);
-    rubber_axis(vadj, &y, &dy);
-    /* The event's coordinates can lag behind the autoscroll: by the
-     * time it is handled the view has scrolled on, so a pointer still
-     * outside the view can look as if it had moved back into it,
-     * stopping the timer and dropping the speed to the slowest.
-     * Ask the device where the pointer is now, and decide the
-     * direction from that. */
+    if (GTK_IS_TREE_VIEW(w))
     {
-        GdkWindow* bin = drop_view_bin_window(w);
-        GdkDevice* device = gdk_event_get_device((GdkEvent*)ev);
-
-        if (bin && device)
+        /* bin window y is where in the visible part, not in the whole
+         * list, and only vertically: the selection is by row, and the
+         * strip left of the search results is always at the left edge */
+        rubber_watch_vadj(st, vadj);
+        y = ev->y + gtk_adjustment_get_value(vadj);
+        rubber_axis(vadj, &y, &dy);
+        dx = 0;
+        /* the event's coordinates can lag behind the autoscroll, as
+         * below: ask the device where the pointer is now */
         {
-            gint bx, by;
-            gdouble px, py;
+            GdkWindow* bin = drop_view_bin_window(w);
+            GdkDevice* device = gdk_event_get_device((GdkEvent*)ev);
 
-            gdk_window_get_device_position(bin, device, &bx, &by, NULL);
-            px = bx;
-            py = by;
-            rubber_axis(hadj, &px, &dx);
-            rubber_axis(vadj, &py, &dy);
+            if (bin && device)
+            {
+                gint bx, by;
+                gdouble py;
+
+                gdk_window_get_device_position(bin, device, &bx, &by, NULL);
+                py = by + gtk_adjustment_get_value(vadj);
+                rubber_axis(vadj, &py, &dy);
+            }
         }
+        ev->y = y - gtk_adjustment_get_value(vadj);
     }
-    ev->x = x;
-    ev->y = y;
+    else
+    {
+        x = ev->x;
+        y = ev->y;
+        rubber_axis(hadj, &x, &dx);
+        rubber_axis(vadj, &y, &dy);
+        /* The event's coordinates can lag behind the autoscroll: by the
+         * time it is handled the view has scrolled on, so a pointer still
+         * outside the view can look as if it had moved back into it,
+         * stopping the timer and dropping the speed to the slowest.
+         * Ask the device where the pointer is now, and decide the
+         * direction from that. */
+        {
+            GdkWindow* bin = drop_view_bin_window(w);
+            GdkDevice* device = gdk_event_get_device((GdkEvent*)ev);
+
+            if (bin && device)
+            {
+                gint bx, by;
+                gdouble px, py;
+
+                gdk_window_get_device_position(bin, device, &bx, &by, NULL);
+                px = bx;
+                py = by;
+                rubber_axis(hadj, &px, &dx);
+                rubber_axis(vadj, &py, &dy);
+            }
+        }
+        ev->x = x;
+        ev->y = y;
+    }
     st->dir_x = dx;
     st->dir_y = dy;
     if (fm_rubber_scroll_speed > 0 && (dx || dy))
@@ -1193,6 +1623,9 @@ static void rubber_state_free(gpointer data)
 {
     RubberState* st = data; /* the view is going away, so is its bin window */
 
+    if (st->vadj)
+        g_signal_handlers_disconnect_by_func(st->vadj, on_rubber_vadj_changed, st);
+    g_clear_object(&st->vadj);
     g_clear_object(&st->bin);
     g_clear_pointer(&st->cache, cairo_surface_destroy);
     g_clear_pointer(&st->dirty, cairo_region_destroy);
@@ -1206,7 +1639,7 @@ static void rubber_attach(GtkWidget* w)
 
     if (icons || GTK_IS_TREE_VIEW(w))
         g_signal_connect(w, "scroll-event", G_CALLBACK(on_rubber_scroll), NULL);
-    if (!icons /* the tree view of the list is fine without the autoscroll of ours */
+    if ((!icons && !GTK_IS_TREE_VIEW(w))
         || g_object_get_data(G_OBJECT(w), RUBBER_KEY))
         return;
     st = g_new0(RubberState, 1);
@@ -1214,6 +1647,8 @@ static void rubber_attach(GtkWidget* w)
     g_object_set_data_full(G_OBJECT(w), RUBBER_KEY, st, rubber_state_free);
     g_signal_connect(w, "motion-notify-event", G_CALLBACK(on_rubber_motion), st);
     g_signal_connect(w, "draw", G_CALLBACK(on_rubber_draw), st);
+    if (GTK_IS_TREE_VIEW(w))
+        rubber_watch_vadj(st, gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(w)));
 }
 
 static void rubber_detach(GtkWidget* w)
@@ -1226,6 +1661,12 @@ static void rubber_detach(GtkWidget* w)
     rubber_stop(st);
     g_signal_handlers_disconnect_by_func(w, on_rubber_motion, st);
     g_signal_handlers_disconnect_by_func(w, on_rubber_draw, st);
+    if (st->vadj)
+    {
+        g_signal_handlers_disconnect_by_func(st->vadj, on_rubber_vadj_changed, st);
+        g_object_unref(st->vadj);
+        st->vadj = NULL;
+    }
     g_object_set_data(G_OBJECT(w), RUBBER_KEY, NULL); /* frees st */
 }
 #else
@@ -2471,6 +2912,7 @@ void fm_tab_page_destroy(GtkObject *object)
     g_debug("fm_tab_page_destroy, folder: %s",
             page->folder ? fm_path_get_basename(fm_folder_get_path(page->folder)) : "(none)");
     g_signal_handlers_disconnect_by_func(app_config, on_view_font_changed, page);
+    g_signal_handlers_disconnect_by_func(app_config, on_search_strip_width_changed, page);
     g_signal_handlers_disconnect_by_func(app_config, on_view_gap_changed, page);
     g_signal_handlers_disconnect_by_func(app_config, on_folder_marks_changed, page);
     g_signal_handlers_disconnect_by_func(app_config, on_side_font_changed, page);
@@ -4972,6 +5414,7 @@ static void name_trunc_update(FmTabPage* page) { }
 static void name_trunc_install_hooks(void) { }
 static void view_font_apply(FmTabPage* page) { }
 static void on_view_font_changed(FmAppConfig* cfg, FmTabPage* page) { }
+static void on_search_strip_width_changed(FmAppConfig* cfg, FmTabPage* page) { }
 #endif
 
 /* ---- extra space between the icons ----
@@ -5133,6 +5576,7 @@ static void icon_square_install_hook(void)
  * change of the view, its model, its zoom or its columns */
 static void view_labels_update(FmTabPage* page)
 {
+    search_strip_update(page); /* empty strip left of the search results */
     view_spacing_apply(page);
     view_font_apply(page);
     name_trunc_update(page);
@@ -5828,6 +6272,7 @@ static void fm_tab_page_init(FmTabPage *page)
     name_trunc_install_hooks(); /* once; must run before the first folder view is created */
     cut_watch_install(); /* once */
     g_signal_connect(app_config, "changed::view_font", G_CALLBACK(on_view_font_changed), page);
+    g_signal_connect(app_config, "changed::search_strip_width", G_CALLBACK(on_search_strip_width_changed), page);
     g_signal_connect(app_config, "changed::view_gap", G_CALLBACK(on_view_gap_changed), page);
     g_signal_connect(app_config, "changed::folder_marks", G_CALLBACK(on_folder_marks_changed), page);
     g_signal_connect(app_config, "changed::cut_files", G_CALLBACK(on_folder_marks_changed), page); /* same redraw */
