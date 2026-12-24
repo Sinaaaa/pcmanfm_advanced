@@ -933,13 +933,15 @@ static void on_veil_spin_set(GtkSpinButton* spin, gpointer var)
     *(gint*)var = gtk_spin_button_get_value_as_int(spin);
 }
 
-/* one "<check box>  Fade-in: [ ] ms  Settle: [ ] ms" row */
+/* one animation setting on two lines: the check box, and under it,
+ * indented, "Fade-in: [ ] ms  Settle: [ ] ms". On one line the check
+ * label plus both spins is wider than the page. */
 static void add_veil_row(GtkWidget* box, const char* text, const char* tip,
                          gboolean* flag, gint* fade_ms, gint* settle_ms, int margin_top)
 {
     GtkWidget *row, *btn, *speed, *label, *spin;
 
-    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     btn = gtk_check_button_new_with_mnemonic(text);
     gtk_widget_set_tooltip_text(btn, tip);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(btn), *flag);
@@ -970,6 +972,7 @@ static void add_veil_row(GtkWidget* box, const char* text, const char* tip,
     gtk_box_pack_start(GTK_BOX(speed), spin, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(speed), gtk_label_new(_("ms")), FALSE, FALSE, 0);
     gtk_widget_set_sensitive(speed, *flag);
+    gtk_widget_set_margin_start(speed, 18); /* under the check box label */
     gtk_box_pack_start(GTK_BOX(row), speed, FALSE, FALSE, 0);
 
     g_signal_connect(btn, "toggled", G_CALLBACK(on_veil_toggled), speed);
@@ -978,7 +981,7 @@ static void add_veil_row(GtkWidget* box, const char* text, const char* tip,
     gtk_widget_show_all(row);
 }
 
-/* the "flicker mitigating animation" rows at the end of the Advanced tab */
+/* the animation rows at the end of the Advanced tab */
 static void init_startup_veil_row(GtkBuilder* builder)
 {
     GtkNotebook* nb = GTK_NOTEBOOK(gtk_builder_get_object(builder, "notebook"));
@@ -1004,7 +1007,7 @@ static void init_startup_veil_row(GtkBuilder* builder)
                  _("Keep the first file view of every new window hidden until it has settled, "
                    "then fade it in. Takes effect for windows opened afterwards."),
                  &fm_startup_veil, &fm_startup_veil_ms, &fm_startup_veil_settle_ms, 6);
-    add_veil_row(box, _("Folder _change flicker mitigating animation"),
+    add_veil_row(box, _("Folder _change animation"),
                  _("Keep the file view hidden while a folder is loading or reloading, "
                    "and fade it in once it has settled. Not used for search results."),
                  &fm_folder_veil, &fm_folder_veil_ms, &fm_folder_veil_settle_ms, 2);
@@ -1761,7 +1764,10 @@ static void on_icon_label_bg_ext_set(GtkSpinButton* btn, gint* ext)
     fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
 }
 
-static void add_label_bg_ext_spin(GtkWidget* row, const char* text, gint* ext)
+/* one side of the label background extension grid: label at (col, row),
+ * its spin button next to it */
+static void add_label_bg_ext_spin(GtkWidget* grid, int col, int row,
+                                  const char* text, gint* ext)
 {
     GtkWidget* label = gtk_label_new(text);
     GtkWidget* btn = gtk_spin_button_new_with_range(-10, 50, 1);
@@ -1771,8 +1777,9 @@ static void add_label_bg_ext_spin(GtkWidget* row, const char* text, gint* ext)
                                         "label hitbox on this side; negative shrinks it"));
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), *ext);
     g_signal_connect(btn, "value-changed", G_CALLBACK(on_icon_label_bg_ext_set), ext);
-    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_halign(label, GTK_ALIGN_END);
+    gtk_grid_attach(GTK_GRID(grid), label, col, row, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), btn, col + 1, row, 1, 1);
 }
 
 static void on_square_bg_color_set(GtkColorButton* btn, GtkWidget* reset_btn)
@@ -2209,14 +2216,19 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(label_rows), row, FALSE, FALSE, 0);
 
-    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    /* two rows of two sides: one row of four is wider than the page, and
+     * the box then squeezes the labels into letter columns */
+    row = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(row), 6);
+    gtk_grid_set_row_spacing(GTK_GRID(row), 2);
     label = gtk_label_new(_("Label background extension (px):"));
     gtk_widget_set_halign(label, GTK_ALIGN_START);
-    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
-    add_label_bg_ext_spin(row, _("Left:"), &fm_icon_label_bg_ext_left);
-    add_label_bg_ext_spin(row, _("Right:"), &fm_icon_label_bg_ext_right);
-    add_label_bg_ext_spin(row, _("Top:"), &fm_icon_label_bg_ext_top);
-    add_label_bg_ext_spin(row, _("Bottom:"), &fm_icon_label_bg_ext_bottom);
+    gtk_widget_set_valign(label, GTK_ALIGN_CENTER);
+    gtk_grid_attach(GTK_GRID(row), label, 0, 0, 1, 2);
+    add_label_bg_ext_spin(row, 1, 0, _("Left:"), &fm_icon_label_bg_ext_left);
+    add_label_bg_ext_spin(row, 3, 0, _("Right:"), &fm_icon_label_bg_ext_right);
+    add_label_bg_ext_spin(row, 1, 1, _("Top:"), &fm_icon_label_bg_ext_top);
+    add_label_bg_ext_spin(row, 3, 1, _("Bottom:"), &fm_icon_label_bg_ext_bottom);
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(label_rows), row, FALSE, FALSE, 0);
     gtk_widget_set_sensitive(label_rows, fm_icon_label_bg);
@@ -2407,12 +2419,623 @@ static void init_sel_size_staged_row(GtkBuilder* builder) { }
 static void init_status_and_zoom_rows(GtkBuilder* builder) { }
 #endif
 
+/* ---- compact preferences dialog ----
+ *
+ * The dialog is built by pref.ui plus the rows above, at the theme's font
+ * size, spacing and padding, and several things in it ask GTK for the old
+ * size outright, so shrinking the contents alone would not shrink the
+ * window. After everything is built, pref_compact() walks the whole dialog
+ * and tells each of those things the new size:
+ *
+ * - font: 8 pt everywhere (CSS, class fm-pref-compact on the dialog), and
+ *   the font buttons no longer draw their label at the chosen size, which
+ *   was the largest text in the dialog (use-size off; the family is still
+ *   previewed);
+ * - padding of buttons, entries, combos, check boxes, tree view cells and
+ *   the notebook/frame/scrolled window borders: a pixel or two (CSS);
+ * - box and grid spacing, container border widths and widget margins:
+ *   capped (2 px vertical, 4 px horizontal, indents kept up to 18 px);
+ * - only labels longer than PREF_LABEL_MAX_CHARS wrap (at word
+ *   boundaries, with max-width-chars set: wrap alone still asks for the
+ *   whole line as its natural width, max-width-chars is what caps the
+ *   request), so the longest settings take two lines instead of widening
+ *   the window, and short labels are never squeezed into letter columns;
+ * - plain entries ask for at most 28 characters (long commands and paths
+ *   scroll inside the entry), combo box renderers for at most 24;
+ * - every explicit size request from pref.ui is cleared, the dialog gets
+ *   an explicit default size, button boxes (the Close button) do not
+ *   expand, and the notebook and its ancestors do, so extra height goes
+ *   to the page and not to the action area;
+ * - scrolled windows propagate their natural size with no minimum content
+ *   size (a minimum from pref.ui would otherwise pin them, and clearing it
+ *   without propagating would collapse them), and the page ones cap the
+ *   content at PREF_PAGE_MAX_WIDTH by PREF_PAGE_MAX_HEIGHT
+ *   (make_pages_scrollable below), so no single row or page can pin the
+ *   window wider or taller than that; it scrolls instead.
+ * The tabs are on top and the old tab list pane is hidden
+ * (pref_hide_tab_list below), which is what the wider page cap spends.
+ *
+ * The numbers below are the ones to tweak if it ends up too tight or still
+ * too big. */
+#define PREF_FONT_PT 8
+#define PREF_LABEL_MAX_CHARS 60
+#define PREF_ENTRY_MAX_CHARS 28
+#define PREF_PAGE_MAX_WIDTH 515
+#define PREF_PAGE_MAX_HEIGHT 320
+#define PREF_WINDOW_WIDTH 545
+#define PREF_WINDOW_HEIGHT 400
+
+#if GTK_CHECK_VERSION(3, 20, 0)
+/* cell renderer padding is part of a tree view row / combo box width */
+static void pref_compact_cells(GtkCellLayout* layout, gboolean combo)
+{
+    GList *cells = gtk_cell_layout_get_cells(layout), *c;
+
+    for (c = cells; c; c = c->next)
+    {
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(c->data), "xpad"))
+            g_object_set(c->data, "xpad", 2, "ypad", 1, NULL);
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(c->data), "ellipsize"))
+            g_object_set(c->data, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
+        if (combo && g_object_class_find_property(G_OBJECT_GET_CLASS(c->data), "width-chars"))
+        {
+            gint chars = -1;
+
+            g_object_get(c->data, "width-chars", &chars, NULL);
+            if (chars < 0 || chars > 24)
+                g_object_set(c->data, "width-chars", 24, NULL);
+        }
+    }
+    g_list_free(cells);
+}
+
+/* Make w and every ancestor up to the window span the full width:
+ * expand and fill in a horizontal parent box, fill the width (but not
+ * expand vertically) in a vertical one, and stretch an alignment.
+ * Without this a button box can sit as a narrow box in the middle of
+ * the dialog, and layout END only moves its buttons within that. */
+static void pref_span_width(GtkWidget* w)
+{
+    GtkWidget* p;
+
+    for (p = w; p && !GTK_IS_WINDOW(p); p = gtk_widget_get_parent(p))
+    {
+        GtkWidget* par = gtk_widget_get_parent(p);
+
+        gtk_widget_set_hexpand(p, TRUE);
+        gtk_widget_set_halign(p, GTK_ALIGN_FILL);
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(p), "xalign"))
+            g_object_set(p, "xalign", 1.0, "xscale", 1.0, NULL);
+        if (par && GTK_IS_BOX(par))
+        {
+            gboolean horiz = gtk_orientable_get_orientation(GTK_ORIENTABLE(par))
+                             == GTK_ORIENTATION_HORIZONTAL;
+
+            gtk_container_child_set(GTK_CONTAINER(par), p,
+                                    "expand", horiz, "fill", horiz, NULL);
+        }
+    }
+}
+
+static void pref_compact_widget(GtkWidget* w)
+{
+    GtkWidget* parent = gtk_widget_get_parent(w);
+    int req_w, req_h;
+
+    /* explicit size requests from pref.ui pin the old size */
+    gtk_widget_get_size_request(w, &req_w, &req_h);
+    if (req_w > 0 || req_h > 0)
+        gtk_widget_set_size_request(w, -1, -1);
+
+    if (gtk_widget_get_margin_top(w) > 0)
+        gtk_widget_set_margin_top(w, 0);
+    if (gtk_widget_get_margin_bottom(w) > 0)
+        gtk_widget_set_margin_bottom(w, 0);
+    if (gtk_widget_get_margin_start(w) > 18)
+        gtk_widget_set_margin_start(w, 18);
+    if (gtk_widget_get_margin_end(w) > 18)
+        gtk_widget_set_margin_end(w, 18);
+
+    if (GTK_IS_WINDOW(w))
+        gtk_window_set_default_size(GTK_WINDOW(w), PREF_WINDOW_WIDTH, PREF_WINDOW_HEIGHT);
+    else if (GTK_IS_LABEL(w))
+    {
+        /* frame headings and short labels stay on one line; only the
+         * longest settings wrap, and only at word boundaries, so a label
+         * can never be squeezed into a column of letters */
+        if (!(parent && GTK_IS_FRAME(parent) &&
+              gtk_frame_get_label_widget(GTK_FRAME(parent)) == w))
+        {
+            const char* text = gtk_label_get_text(GTK_LABEL(w));
+            int len = text ? (int)g_utf8_strlen(text, -1) : 0;
+
+            gtk_label_set_ellipsize(GTK_LABEL(w), PANGO_ELLIPSIZE_NONE);
+            if (len > PREF_LABEL_MAX_CHARS)
+            {
+                gtk_label_set_line_wrap(GTK_LABEL(w), TRUE);
+                gtk_label_set_line_wrap_mode(GTK_LABEL(w), PANGO_WRAP_WORD);
+                gtk_label_set_max_width_chars(GTK_LABEL(w), PREF_LABEL_MAX_CHARS);
+            }
+            else
+            {
+                gtk_label_set_line_wrap(GTK_LABEL(w), FALSE);
+                gtk_label_set_max_width_chars(GTK_LABEL(w), -1);
+            }
+            if (gtk_label_get_width_chars(GTK_LABEL(w)) > PREF_LABEL_MAX_CHARS)
+                gtk_label_set_width_chars(GTK_LABEL(w), PREF_LABEL_MAX_CHARS);
+        }
+    }
+    else if (GTK_IS_FONT_BUTTON(w))
+    {
+        gtk_font_button_set_use_size(GTK_FONT_BUTTON(w), FALSE);
+        gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
+    }
+    else if (GTK_IS_SPIN_BUTTON(w))
+    {
+        GtkAdjustment* adj = gtk_spin_button_get_adjustment(GTK_SPIN_BUTTON(w));
+        int digits = gtk_spin_button_get_digits(GTK_SPIN_BUTTON(w));
+        char buf[32];
+        int need = 1, len;
+
+        gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
+        /* no wider than the largest value it can show */
+        len = g_snprintf(buf, sizeof buf, "%.*f", digits, gtk_adjustment_get_upper(adj));
+        if (len > need)
+            need = len;
+        len = g_snprintf(buf, sizeof buf, "%.*f", digits, gtk_adjustment_get_lower(adj));
+        if (len > need)
+            need = len;
+        if (gtk_entry_get_width_chars(GTK_ENTRY(w)) > need)
+            gtk_entry_set_width_chars(GTK_ENTRY(w), need);
+    }
+    else if (GTK_IS_COMBO_BOX(w) || GTK_IS_BUTTON(w))
+        gtk_widget_set_valign(w, GTK_ALIGN_CENTER); /* not stretched by a two-line label */
+    else if (GTK_IS_ENTRY(w))
+    {
+        GtkWidget* p;
+        gboolean in_combo = FALSE;
+
+        gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
+        for (p = parent; p; p = gtk_widget_get_parent(p))
+            if (GTK_IS_COMBO_BOX(p))
+            {
+                in_combo = TRUE;
+                break;
+            }
+        if (!in_combo &&
+            (gtk_entry_get_width_chars(GTK_ENTRY(w)) < 0 ||
+             gtk_entry_get_width_chars(GTK_ENTRY(w)) > PREF_ENTRY_MAX_CHARS))
+            gtk_entry_set_width_chars(GTK_ENTRY(w), PREF_ENTRY_MAX_CHARS);
+    }
+
+    /* button boxes, above all the dialog action area, must not expand
+     * vertically: that is what turned the Close button into a square
+     * eating all the height the page scrolled window gave up. The box
+     * itself spans the width, its buttons sit at the right end, and
+     * there is no spacing or padding around it. */
+    if (GTK_IS_BUTTON_BOX(w))
+    {
+        gtk_button_box_set_layout(GTK_BUTTON_BOX(w), GTK_BUTTONBOX_END);
+        gtk_box_set_homogeneous(GTK_BOX(w), FALSE);
+        gtk_box_set_spacing(GTK_BOX(w), 0);
+        gtk_widget_set_vexpand(w, FALSE);
+        gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
+        pref_span_width(w);
+        if (parent && GTK_IS_BOX(parent) &&
+            gtk_orientable_get_orientation(GTK_ORIENTABLE(parent)) == GTK_ORIENTATION_VERTICAL)
+            gtk_box_set_spacing(GTK_BOX(parent), 0);
+    }
+    if (GTK_IS_BUTTON(w) && parent &&
+        (GTK_IS_BUTTON_BOX(parent) ||
+         (gtk_button_get_label(GTK_BUTTON(w)) &&
+          strstr(gtk_button_get_label(GTK_BUTTON(w)), "Close"))))
+    {
+        gtk_widget_set_hexpand(w, FALSE);
+        gtk_widget_set_vexpand(w, FALSE);
+        gtk_widget_set_halign(w, GTK_ALIGN_END);
+        gtk_widget_set_valign(w, GTK_ALIGN_CENTER);
+        gtk_widget_set_margin_top(w, 0);
+        gtk_widget_set_margin_bottom(w, 0);
+        gtk_widget_set_margin_end(w, 0);
+        if (GTK_IS_BUTTON_BOX(parent))
+        {
+            /* a secondary button is put at the opposite end, and a
+             * homogeneous cell can hold it away from the edge */
+            gtk_button_box_set_child_secondary(GTK_BUTTON_BOX(parent), w, FALSE);
+            gtk_button_box_set_child_non_homogeneous(GTK_BUTTON_BOX(parent), w, TRUE);
+        }
+        if (GTK_IS_BOX(parent))
+            /* its cell takes the extra width, the button sits at its end */
+            gtk_container_child_set(GTK_CONTAINER(parent), w,
+                                    "expand", TRUE, "fill", FALSE, NULL);
+        pref_span_width(parent);
+    }
+
+    if (GTK_IS_BOX(w))
+    {
+        int spacing = gtk_box_get_spacing(GTK_BOX(w));
+        int max = gtk_orientable_get_orientation(GTK_ORIENTABLE(w)) == GTK_ORIENTATION_VERTICAL ? 2 : 4;
+
+        if (spacing > max)
+            gtk_box_set_spacing(GTK_BOX(w), max);
+    }
+    if (GTK_IS_GRID(w))
+    {
+        if (gtk_grid_get_row_spacing(GTK_GRID(w)) > 2)
+            gtk_grid_set_row_spacing(GTK_GRID(w), 2);
+        if (gtk_grid_get_column_spacing(GTK_GRID(w)) > 4)
+            gtk_grid_set_column_spacing(GTK_GRID(w), 4);
+    }
+    /* no border widths: dialog, notebook ancestors, pages and the
+     * action area each had a few pixels, stacking into the redundant
+     * frame around the whole dialog */
+    if (GTK_IS_CONTAINER(w) && gtk_container_get_border_width(GTK_CONTAINER(w)) > 0)
+        gtk_container_set_border_width(GTK_CONTAINER(w), 0);
+
+    /* GtkAlignment padding (the frame contents indent in pref.ui), by
+     * property name so the deprecated type is not named */
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(w), "left-padding"))
+    {
+        guint left = 0;
+
+        g_object_get(w, "left-padding", &left, NULL);
+        g_object_set(w, "left-padding", MIN(left, (guint)6), "right-padding", 0,
+                     "top-padding", 0, "bottom-padding", 0, NULL);
+    }
+
+    if (GTK_IS_SCROLLED_WINDOW(w))
+    {
+#if GTK_CHECK_VERSION(3, 22, 0)
+        gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(w), TRUE);
+        gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(w), TRUE);
+        gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(w), 0);
+        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(w), 0);
+#endif
+        gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(w), FALSE);
+        gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(w), GTK_SHADOW_NONE);
+    }
+    if (GTK_IS_VIEWPORT(w))
+        gtk_viewport_set_shadow_type(GTK_VIEWPORT(w), GTK_SHADOW_NONE);
+
+    if (GTK_IS_TREE_VIEW(w))
+    {
+        GList *cols = gtk_tree_view_get_columns(GTK_TREE_VIEW(w)), *l;
+
+        for (l = cols; l; l = l->next)
+        {
+            GtkTreeViewColumn* col = l->data;
+
+            gtk_tree_view_column_set_spacing(col, 2);
+            if (gtk_tree_view_column_get_sizing(col) == GTK_TREE_VIEW_COLUMN_FIXED)
+            {
+                gtk_tree_view_column_set_sizing(col, GTK_TREE_VIEW_COLUMN_AUTOSIZE);
+                gtk_tree_view_column_set_fixed_width(col, -1);
+            }
+            pref_compact_cells(GTK_CELL_LAYOUT(col), FALSE);
+        }
+        g_list_free(cols);
+    }
+    if (GTK_IS_CELL_LAYOUT(w)) /* combo boxes */
+        pref_compact_cells(GTK_CELL_LAYOUT(w), TRUE);
+
+    if (GTK_IS_FRAME(w))
+    {
+        GtkWidget* label = gtk_frame_get_label_widget(GTK_FRAME(w));
+
+        if (label)
+            pref_compact_widget(label);
+    }
+    if (GTK_IS_NOTEBOOK(w))
+    {
+        GtkWidget* p;
+        int i, n = gtk_notebook_get_n_pages(GTK_NOTEBOOK(w));
+
+        gtk_notebook_set_show_border(GTK_NOTEBOOK(w), FALSE);
+
+        /* extra window size goes to the page, not to the action area */
+        for (p = w; gtk_widget_get_parent(p); p = gtk_widget_get_parent(p))
+        {
+            GtkWidget* par = gtk_widget_get_parent(p);
+
+            if (GTK_IS_WINDOW(par))
+                break;
+            gtk_widget_set_hexpand(p, TRUE);
+            gtk_widget_set_vexpand(p, TRUE);
+            if (GTK_IS_BOX(par))
+                gtk_container_child_set(GTK_CONTAINER(par), p,
+                                        "expand", TRUE, "fill", TRUE, NULL);
+        }
+
+        for (i = 0; i < n; i++)
+        {
+            GtkWidget* page = gtk_notebook_get_nth_page(GTK_NOTEBOOK(w), i);
+            GtkWidget* tab = gtk_notebook_get_tab_label(GTK_NOTEBOOK(w), page);
+
+            if (tab)
+                pref_compact_widget(tab);
+        }
+    }
+    if (GTK_IS_CONTAINER(w))
+    {
+        GList *kids = gtk_container_get_children(GTK_CONTAINER(w)), *l;
+
+        for (l = kids; l; l = l->next)
+            pref_compact_widget(GTK_WIDGET(l->data));
+        g_list_free(kids);
+    }
+}
+
+static GtkWidget* pref_find_close(GtkWidget* w)
+{
+    GList *kids, *l;
+    GtkWidget* res = NULL;
+
+    if (GTK_IS_BUTTON(w) && gtk_button_get_label(GTK_BUTTON(w)) &&
+        (strstr(gtk_button_get_label(GTK_BUTTON(w)), "Close") ||
+         strstr(gtk_button_get_label(GTK_BUTTON(w)), "close")))
+        return w;
+    if (!GTK_IS_CONTAINER(w))
+        return NULL;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    for (l = kids; l && !res; l = l->next)
+        res = pref_find_close(GTK_WIDGET(l->data));
+    g_list_free(kids);
+    return res;
+}
+
+static GtkWidget* pref_find_any_button(GtkWidget* w)
+{
+    GList *kids, *l;
+    GtkWidget* res = NULL;
+
+    if (GTK_IS_BUTTON(w))
+        return w;
+    if (!GTK_IS_CONTAINER(w))
+        return NULL;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    for (l = kids; l && !res; l = l->next)
+        res = pref_find_any_button(GTK_WIDGET(l->data));
+    g_list_free(kids);
+    return res;
+}
+
+static gboolean pref_contains_notebook(GtkWidget* w)
+{
+    GList *kids, *l;
+    gboolean res = FALSE;
+
+    if (GTK_IS_NOTEBOOK(w))
+        return TRUE;
+    if (!GTK_IS_CONTAINER(w))
+        return FALSE;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    for (l = kids; l && !res; l = l->next)
+        res = pref_contains_notebook(GTK_WIDGET(l->data));
+    g_list_free(kids);
+    return res;
+}
+
+static void pref_close_clicked(GtkButton* button, GtkDialog* dlg)
+{
+    (void)button;
+    gtk_dialog_response(dlg, GTK_RESPONSE_CLOSE);
+}
+
+/* The empty strip above Close is GtkDialog's internal allocation
+ * around the action area. A size request is only a minimum, so it
+ * cannot shrink that strip, and CSS padding on the action area does
+ * not control it either. So Close leaves the action area: it goes in
+ * a plain box at the bottom of the content area, as tall as the
+ * button and no taller, and the action area is hidden. */
+static void pref_move_close(GtkWidget* dlg)
+{
+    GtkWidget *area, *content, *close, *parent, *box;
+
+    if (!GTK_IS_DIALOG(dlg))
+        return;
+    area = gtk_dialog_get_action_area(GTK_DIALOG(dlg));
+    content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    if (!area || !content)
+        return;
+    close = pref_find_close(area);
+    if (!close)
+        close = pref_find_any_button(area);
+    if (!close)
+        return;
+    parent = gtk_widget_get_parent(close);
+    if (!parent)
+        return;
+
+    g_object_ref(close);
+    gtk_container_remove(GTK_CONTAINER(parent), close);
+    /* the dialog's own clicked handler would fire the response a
+     * second time, on a dialog the first one already destroyed */
+    g_signal_handlers_disconnect_matched(close, G_SIGNAL_MATCH_DATA,
+                                         0, 0, NULL, NULL, dlg);
+    g_signal_connect(close, "clicked", G_CALLBACK(pref_close_clicked), dlg);
+
+    box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_container_set_border_width(GTK_CONTAINER(box), 0);
+    gtk_widget_set_hexpand(box, TRUE);
+    gtk_widget_set_vexpand(box, FALSE);
+    gtk_widget_set_halign(box, GTK_ALIGN_FILL);
+    gtk_widget_set_valign(box, GTK_ALIGN_END);
+    gtk_widget_set_margin_top(box, 0);
+    gtk_widget_set_margin_bottom(box, 0);
+    gtk_widget_set_margin_start(box, 0);
+    gtk_widget_set_margin_end(box, 0);
+
+    gtk_widget_set_hexpand(close, FALSE);
+    gtk_widget_set_vexpand(close, FALSE);
+    gtk_widget_set_halign(close, GTK_ALIGN_END);
+    gtk_widget_set_valign(close, GTK_ALIGN_END);
+    gtk_widget_set_margin_top(close, 0);
+    gtk_widget_set_margin_bottom(close, 0);
+    gtk_widget_set_margin_start(close, 0);
+    gtk_widget_set_margin_end(close, 0);
+    gtk_box_pack_end(GTK_BOX(box), close, FALSE, FALSE, 0);
+    g_object_unref(close);
+
+    if (GTK_IS_BOX(content))
+        gtk_box_set_spacing(GTK_BOX(content), 0);
+    if (GTK_IS_CONTAINER(content))
+        gtk_container_set_border_width(GTK_CONTAINER(content), 0);
+    /* The dump showed the dialog vbox children in the wrong order
+     * with the wrong packing: Close box first, the notebook hbox not
+     * absorbing the dialog's extra height (the two 11px gaps), and
+     * the empty action_box wrapper still visible at the bottom.
+     * Repack the vbox start-packed in explicit order: the notebook
+     * hbox expanding and filling, then the Close box, then the
+     * hidden action_box. */
+    {
+        GtkWidget* action_box = gtk_widget_get_parent(area);
+        GtkWidget* vbox = action_box ? gtk_widget_get_parent(action_box) : NULL;
+
+        if (!vbox || !GTK_IS_BOX(vbox))
+            vbox = gtk_widget_get_parent(content);
+        if (!vbox || !GTK_IS_BOX(vbox))
+            vbox = content;
+        if (GTK_IS_BOX(vbox))
+        {
+            GList *kids = gtk_container_get_children(GTK_CONTAINER(vbox)), *l;
+
+            gtk_box_set_spacing(GTK_BOX(vbox), 0);
+            gtk_box_set_homogeneous(GTK_BOX(vbox), FALSE);
+            gtk_container_set_border_width(GTK_CONTAINER(vbox), 0);
+            for (l = kids; l; l = l->next)
+                g_object_ref(l->data);
+            for (l = kids; l; l = l->next)
+                gtk_container_remove(GTK_CONTAINER(vbox), GTK_WIDGET(l->data));
+            for (l = kids; l; l = l->next)
+            {
+                GtkWidget* child = l->data;
+                gboolean expand;
+
+                if (child == action_box)
+                    continue;
+                expand = pref_contains_notebook(child);
+                gtk_widget_set_vexpand(child, expand);
+                gtk_widget_set_valign(child, GTK_ALIGN_FILL);
+                gtk_widget_set_margin_top(child, 0);
+                gtk_widget_set_margin_bottom(child, 0);
+                gtk_box_pack_start(GTK_BOX(vbox), child, expand, TRUE, 0);
+            }
+            gtk_box_pack_start(GTK_BOX(vbox), box, FALSE, FALSE, 0);
+            if (action_box && g_list_find(kids, action_box))
+            {
+                gtk_box_pack_start(GTK_BOX(vbox), action_box, FALSE, FALSE, 0);
+                gtk_widget_set_no_show_all(action_box, TRUE);
+                gtk_widget_hide(action_box);
+            }
+            for (l = kids; l; l = l->next)
+                g_object_unref(l->data);
+            g_list_free(kids);
+            gtk_widget_queue_resize(vbox);
+        }
+        else
+            gtk_box_pack_end(GTK_BOX(content), box, FALSE, FALSE, 0);
+    }
+
+    gtk_widget_set_no_show_all(area, TRUE);
+    gtk_widget_hide(area);
+    gtk_widget_show(box);
+    gtk_widget_show(close);
+}
+
+static void pref_compact(GtkWidget* dlg)
+{
+    static GtkCssProvider* provider = NULL;
+
+    if (!provider)
+    {
+        char* css = g_strdup_printf(
+            ".fm-pref-compact, .fm-pref-compact * { font-size: %dpt; margin-top: 0; margin-bottom: 0; }"
+            ".fm-pref-compact { padding: 0; margin: 0; border-width: 0; }"
+            ".fm-pref-compact buttonbox { padding: 0; margin: 0; border-width: 0; min-height: 0; }"
+            ".fm-pref-compact button { padding: 1px 6px; margin: 0; min-width: 0; min-height: 0; }"
+            ".fm-pref-compact checkbutton, .fm-pref-compact radiobutton { padding: 1px 0; min-height: 0; }"
+            ".fm-pref-compact check, .fm-pref-compact radio { min-width: 12px; min-height: 12px; margin: 0 4px 0 0; padding: 0; }"
+            ".fm-pref-compact entry { padding: 1px 4px; min-height: 0; }"
+            ".fm-pref-compact spinbutton { padding: 0; min-height: 0; }"
+            ".fm-pref-compact spinbutton text { padding: 1px 2px; }"
+            ".fm-pref-compact spinbutton button { padding: 0; min-width: 18px; min-height: 0; }"
+            ".fm-pref-compact combobox { padding: 0; min-height: 0; }"
+            ".fm-pref-compact combobox button { padding: 1px 4px; }"
+            ".fm-pref-compact combobox arrow { min-width: 12px; min-height: 12px; }"
+            ".fm-pref-compact label { padding: 0; min-height: 0; }"
+            ".fm-pref-compact frame, .fm-pref-compact frame > border { padding: 0; margin: 0; border-width: 0; }"
+            ".fm-pref-compact notebook, .fm-pref-compact notebook > stack { padding: 0; margin: 0; border-width: 0; }"
+            ".fm-pref-compact notebook > header { padding: 0; margin: 0; border-width: 0; }"
+            ".fm-pref-compact notebook > header > tabs > tab { padding: 2px 6px; margin: 0; min-height: 0; }"
+            ".fm-pref-compact .dialog-action-area { padding: 0; margin: 0; border-width: 0; min-height: 0; }"
+            ".fm-pref-compact scrolledwindow, .fm-pref-compact viewport { padding: 0; margin: 0; }"
+            ".fm-pref-compact treeview.view cell { padding: 1px 4px; min-height: 0; }"
+            ".fm-pref-compact treeview.view header button { padding: 1px 4px; }"
+            ".fm-pref-compact scrollbar { min-width: 9px; min-height: 9px; padding: 0; margin: 0; }"
+            ".fm-pref-compact scrollbar slider { min-width: 7px; min-height: 7px; margin: 1px; padding: 0; }"
+            ".fm-pref-compact scrollbar button { min-width: 0; min-height: 0; padding: 0; margin: 0; }"
+            ".fm-pref-compact separator { min-width: 1px; min-height: 1px; margin: 0; padding: 0; }"
+            ".fm-pref-compact scale { padding: 0; min-height: 0; }"
+            ".fm-pref-compact colorswatch { min-width: 24px; min-height: 14px; padding: 0; margin: 0; }"
+            /* last, so a parser error here cannot drop the rules above */
+            ".fm-pref-compact { -GtkDialog-action-area-border: 0;"
+            " -GtkDialog-content-area-border: 0; -GtkDialog-button-spacing: 0;"
+            " -GtkDialog-content-area-spacing: 0; }",
+            PREF_FONT_PT);
+
+        provider = gtk_css_provider_new();
+        {
+            GError* err = NULL;
+
+            if (!gtk_css_provider_load_from_data(provider, css, -1, &err))
+            {
+                g_warning("fm-pref-compact CSS: %s", err ? err->message : "?");
+                g_clear_error(&err);
+            }
+        }
+        gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
+                                                  GTK_STYLE_PROVIDER(provider),
+                                                  GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+        g_free(css);
+    }
+    gtk_style_context_add_class(gtk_widget_get_style_context(dlg), "fm-pref-compact");
+    pref_compact_widget(dlg);
+    pref_move_close(dlg);
+}
+#else
+static void pref_compact(GtkWidget* dlg) { (void)dlg; }
+#endif
+
+/* The tabs are on top of the notebook now, so the old tab list pane goes:
+ * hide the whole branch that holds it, i.e. the child of the first
+ * ancestor that also contains the notebook. The list itself stays alive
+ * and keeps syncing its cursor with the page, it is just never shown. */
+static void pref_hide_tab_list(GtkNotebook* nb, GtkWidget* tab_list)
+{
+    GtkWidget* w = tab_list;
+    GtkWidget* parent;
+
+    while ((parent = gtk_widget_get_parent(w)) != NULL)
+    {
+        if (gtk_widget_is_ancestor(GTK_WIDGET(nb), parent))
+        {
+            gtk_widget_set_no_show_all(w, TRUE);
+            gtk_widget_hide(w);
+            return;
+        }
+        w = parent;
+    }
+    gtk_widget_set_no_show_all(tab_list, TRUE);
+    gtk_widget_hide(tab_list);
+}
+
 /* Every page of the dialog gets a scrolled window of its own, so that the
  * dialog does not have to be as tall as the longest page (the Display tab has
- * grown a lot): it takes the height of its content up to 70% of the screen,
- * and scrolls beyond that. The vertical scrollbar is a plain GtkScrollbar
- * next to it, always there like the file view's, not the scrolled window's
- * own overlay one that only shows while scrolling. */
+ * grown a lot): it takes the size of its content up to PREF_PAGE_MAX_WIDTH
+ * wide and PREF_PAGE_MAX_HEIGHT tall, and scrolls beyond that. The vertical
+ * scrollbar is a plain GtkScrollbar next to it, always there like the file
+ * view's, not the scrolled window's own overlay one that only shows while
+ * scrolling. */
 static void make_pages_scrollable(GtkNotebook* nb)
 {
     int i, n = gtk_notebook_get_n_pages(nb);
@@ -2444,13 +3067,16 @@ static void make_pages_scrollable(GtkNotebook* nb)
 #if GTK_CHECK_VERSION(3, 22, 0)
         gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(sw), TRUE);
         gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(sw), TRUE);
-        if (geo.height > 0)
-            gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), geo.height * 7 / 10);
-        else
-            gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 300);
+        gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(sw), PREF_PAGE_MAX_WIDTH);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw),
+                                                   geo.height > 0 ? MIN(PREF_PAGE_MAX_HEIGHT, geo.height * 3 / 5)
+                                                                  : PREF_PAGE_MAX_HEIGHT);
 #else
-        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 300);
+        gtk_scrolled_window_set_max_content_width(GTK_SCROLLED_WINDOW(sw), PREF_PAGE_MAX_WIDTH);
+        gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(sw), 600);
 #endif
+        gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(sw), 0);
+        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 0);
         gtk_container_add(GTK_CONTAINER(sw), page);
         child = gtk_bin_get_child(GTK_BIN(sw));
         if (GTK_IS_VIEWPORT(child))
@@ -2817,7 +3443,11 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         make_pages_scrollable(notebook); /* before the page signals are connected */
         g_signal_connect(tree_sel, "changed", G_CALLBACK(on_tab_label_list_sel_changed), notebook);
         g_signal_connect(notebook, "switch-page", G_CALLBACK(on_notebook_page_changed), tab_label_list);
-        gtk_notebook_set_show_tabs(notebook, FALSE);
+        gtk_notebook_set_tab_pos(notebook, GTK_POS_TOP);
+        gtk_notebook_set_show_tabs(notebook, TRUE);
+        gtk_notebook_set_scrollable(notebook, TRUE);
+        pref_hide_tab_list(notebook, GTK_WIDGET(tab_label_list));
+        pref_compact(GTK_WIDGET(pref_dlg)); /* smaller font, spacing and size requests: see above */
 
         g_signal_connect(pref_dlg, "response", G_CALLBACK(on_response), &pref_dlg);
         g_signal_connect(pref_dlg, "key-press-event", G_CALLBACK(on_key_press), notebook);
