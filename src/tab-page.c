@@ -583,8 +583,8 @@ static void on_search_strip_width_changed(FmAppConfig* cfg, FmTabPage* page)
 
 /* ---- the looks of the scrollbars next to the file view and in Preferences ----
  *
- * Trough uses @theme_base_color - the same token as the file list / zoom-button
- * "view" background elsewhere in this program - so the gutter matches the view
+ * Trough uses @theme_base_color — the same token as the file list / zoom-button
+ * "view" background elsewhere in this program — so the gutter matches the view
  * instead of the window chrome. The slider keeps the theme's colours.
  *
  * A vertical bar with nothing to scroll (GTK draws a full-length slider then)
@@ -7126,14 +7126,17 @@ static void on_side_width_changed(FmAppConfig* cfg, FmTabPage* page)
 
 #if GTK_CHECK_VERSION(3, 16, 0)
 /* libfm's side pane has an overlay scrollbar, which hardly shows and lies right
- * next to the resize handle: give it an ordinary one with its own space */
+ * next to the resize handle: give it an ordinary one with its own space.
+ * Trough matches the directory-tree background (@theme_base_color), same as
+ * the file-view bars styled by fm_scrollbar_style(). */
 static void side_scrollbar_no_border(GtkWidget* bar)
 {
     GtkCssProvider* css = gtk_css_provider_new();
 
     gtk_css_provider_load_from_data(css,
-        "scrollbar, scrollbar contents, scrollbar trough"
-        "{ border: none; box-shadow: none; outline: none; }", -1, NULL);
+        "scrollbar, scrollbar contents, scrollbar trough {"
+        " background-color: @theme_base_color; background-image: none;"
+        " border: none; box-shadow: none; outline: none; }", -1, NULL);
     /* above the user's gtk.css, too */
     gtk_style_context_add_provider(gtk_widget_get_style_context(bar), GTK_STYLE_PROVIDER(css),
                                    GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
