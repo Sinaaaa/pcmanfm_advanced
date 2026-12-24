@@ -1784,6 +1784,20 @@ static void toolbar_style_init(FmMainWin *win)
             screen,
             GTK_STYLE_PROVIDER(toolbar_provider),
             GTK_STYLE_PROVIDER_PRIORITY_USER);
+
+        /* the selected icon size (S M L H) gets the background of the file view:
+         * the theme's own color for it can be hard to see. Hover is the theme's. */
+        {
+            GtkCssProvider *zoom = gtk_css_provider_new();
+
+            gtk_css_provider_load_from_data(zoom,
+                ".fm-zoom-button button:checked:not(:hover) {"
+                " background-color: @theme_base_color; background-image: none; }", -1, NULL);
+            /* above the user's gtk.css, too */
+            gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(zoom),
+                                                      GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+            g_object_unref(zoom);
+        }
     }
     gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(win->location)), "fm-location");
     gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(win->path_bar)), "fm-location");
@@ -3477,6 +3491,8 @@ static void fm_main_win_init(FmMainWin *win)
                 gtk_style_context_add_class(gtk_widget_get_style_context(zl), "fm-zoom-label");
                 gtk_tool_button_set_icon_widget(GTK_TOOL_BUTTON(btn), zl);
             }
+            gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(btn)),
+                                        "fm-zoom-button");
             gtk_tool_item_set_tooltip_text(btn, i == 0 ? _("Small icons") :
                                                 i == 1 ? _("Medium icons") :
                                                 i == 2 ? _("Large icons") :
