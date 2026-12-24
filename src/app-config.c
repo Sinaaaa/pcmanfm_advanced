@@ -1128,7 +1128,7 @@ void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
 
     /* For backward compatibility, try to load old config file and
      * then migrate to new location */
-    path = g_strconcat(g_get_user_config_dir(), "/pcmanfm/", old_name, ".conf", NULL);
+    path = g_strconcat(g_get_user_config_dir(), "/" PCMANFM_CONFIG_SUBDIR "/", old_name, ".conf", NULL);
     if(G_UNLIKELY(g_key_file_load_from_file(kf, path, 0, NULL)))
     {
         char* new_dir;
@@ -1136,7 +1136,7 @@ void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
         fm_app_config_load_from_key_file(cfg, kf);
 
         /* create the profile dir */
-        new_dir = g_build_filename(g_get_user_config_dir(), "pcmanfm", name, NULL);
+        new_dir = g_build_filename(g_get_user_config_dir(), PCMANFM_CONFIG_SUBDIR, name, NULL);
         if(g_mkdir_with_parents(new_dir, 0700) == 0)
         {
             /* move the old config file to new location */
@@ -1149,7 +1149,7 @@ void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
     else
     {
         g_free(path);
-        path = g_build_filename(g_get_user_config_dir(), "pcmanfm", name, "pcmanfm.conf", NULL);
+        path = g_build_filename(g_get_user_config_dir(), PCMANFM_CONFIG_SUBDIR, name, "pcmanfm.conf", NULL);
         if(g_key_file_load_from_file(kf, path, 0, NULL))
             fm_app_config_load_from_key_file(cfg, kf);
     }
@@ -1165,7 +1165,7 @@ void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
 
 #if !FM_CHECK_VERSION(1, 2, 0)
     fc_cache = g_key_file_new();
-    path = g_build_filename(g_get_user_config_dir(), "pcmanfm", name,
+    path = g_build_filename(g_get_user_config_dir(), PCMANFM_CONFIG_SUBDIR, name,
                             "dir-settings.conf", NULL);
     g_key_file_load_from_file(fc_cache, path, 0, NULL);
     g_free(path);
@@ -1436,7 +1436,7 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
     if(!name || !*name)
         name = "default";
 
-    dir_path = g_build_filename(g_get_user_config_dir(), "pcmanfm", name, NULL);
+    dir_path = g_build_filename(g_get_user_config_dir(), PCMANFM_CONFIG_SUBDIR, name, NULL);
     if(g_mkdir_with_parents(dir_path, 0700) != -1)
     {
         GString* buf = g_string_sized_new(1024);

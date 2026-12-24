@@ -581,11 +581,15 @@ static void on_search_strip_width_changed(FmAppConfig* cfg, FmTabPage* page)
     search_strip_update(page);
 }
 
-/* ---- no slider while there is nothing to scroll ----
+/* ---- the looks of the scrollbars next to the file view and in Preferences ----
  *
- * GTK draws a full length slider then. The bar keeps its place and width,
- * only its looks change: no slider and a barely visible trough. */
+ * The bar and its trough have no background of their own: what paints the area
+ * beside the bar paints behind it, too. The slider keeps the theme's colors.
+ *
+ * A vertical bar with nothing to scroll (GTK draws a full length slider then)
+ * keeps its place and width, with no slider and a barely visible strip. */
 #if GTK_CHECK_VERSION(3, 20, 0)
+#define BAR_CLASS "fm-bar"
 #define BAR_IDLE_CLASS "fm-bar-idle"
 
 static void on_bar_range_changed(GtkAdjustment* adj, GtkWidget* bar)
@@ -602,9 +606,24 @@ static void on_bar_range_changed(GtkAdjustment* adj, GtkWidget* bar)
         gtk_style_context_remove_class(style, BAR_IDLE_CLASS);
     gtk_widget_queue_draw(bar);
 }
+
+/* runs before the bar draws itself. A scrolled window and most of what can be
+ * in it paint nothing with most themes, the window then shows through; the
+ * icon views never paint the theme's "view" background, so are left out */
+static gboolean on_bar_draw(GtkWidget* bar, cairo_t* cr, GtkWidget* sw)
+{
+    GtkWidget* child = gtk_bin_get_child(GTK_BIN(sw));
+    int w = gtk_widget_get_allocated_width(bar);
+    int h = gtk_widget_get_allocated_height(bar);
+
+    gtk_render_background(gtk_widget_get_style_context(sw), cr, 0, 0, w, h);
+    if (child && (GTK_IS_VIEWPORT(child) || GTK_IS_TREE_VIEW(child)))
+        gtk_render_background(gtk_widget_get_style_context(child), cr, 0, 0, w, h);
+    return FALSE;
+}
 #endif
 
-void fm_scrollbar_hide_idle_slider(GtkWidget* bar)
+void fm_scrollbar_style(GtkWidget* bar, GtkWidget* sw)
 {
 #if GTK_CHECK_VERSION(3, 20, 0)
     static GtkCssProvider* css = NULL;
@@ -614,10 +633,11 @@ void fm_scrollbar_hide_idle_slider(GtkWidget* bar)
     {
         css = gtk_css_provider_new();
         gtk_css_provider_load_from_data(css,
-            "scrollbar." BAR_IDLE_CLASS " { background-image: none; box-shadow: none;"
-            " border-color: transparent; background-color: alpha(currentColor, 0.06); }"
-            "scrollbar." BAR_IDLE_CLASS " contents, scrollbar." BAR_IDLE_CLASS " trough"
+            "scrollbar." BAR_CLASS ", scrollbar." BAR_CLASS " contents,"
+            " scrollbar." BAR_CLASS " trough"
             " { background: none; box-shadow: none; border-color: transparent; }"
+            /* after the rule above, which it overrides */
+            "scrollbar." BAR_IDLE_CLASS " { background-color: alpha(currentColor, 0.06); }"
             /* GTK ignores "opacity" on the slider */
             "scrollbar." BAR_IDLE_CLASS " slider { background: none; box-shadow: none;"
             " border-color: transparent; outline-color: transparent; }", -1, NULL);
@@ -626,6 +646,10 @@ void fm_scrollbar_hide_idle_slider(GtkWidget* bar)
                                                   GTK_STYLE_PROVIDER(css),
                                                   GTK_STYLE_PROVIDER_PRIORITY_USER + 2);
     }
+    gtk_style_context_add_class(gtk_widget_get_style_context(bar), BAR_CLASS);
+    g_signal_connect_object(bar, "draw", G_CALLBACK(on_bar_draw), sw, 0);
+    if (gtk_orientable_get_orientation(GTK_ORIENTABLE(bar)) != GTK_ORIENTATION_VERTICAL)
+        return;
     g_signal_connect_object(adj, "changed", G_CALLBACK(on_bar_range_changed), bar, 0);
     on_bar_range_changed(adj, bar);
 #endif
@@ -676,7 +700,8 @@ static GtkWidget* view_pane_new(FmFolderView* fv)
      * scrollbar laid out before that misses the change and shows a full
      * height slider until the first scroll. */
     watch_bar_drag(bar);
-    fm_scrollbar_hide_idle_slider(bar);
+    fm_scrollbar_style(bar, GTK_WIDGET(sw));
+    fm_scrollbar_style(hbar, GTK_WIDGET(sw));
     watch_bar_drag(hbar);
     gtk_grid_attach(GTK_GRID(pane), hbar, 1, 1, 1, 1);
     gtk_grid_attach(GTK_GRID(pane), bar, 2, 0, 1, 1);

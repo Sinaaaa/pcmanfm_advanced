@@ -3031,8 +3031,10 @@ static void pref_compact(GtkWidget* dlg)
             ".fm-pref-compact treeview.view header button { padding: 1px 4px; }"
             ".fm-pref-compact .fm-pref-modules-list"
             " { background-color: @theme_base_color; color: @theme_text_color; }"
-            ".fm-pref-compact scrollbar { min-width: 9px; min-height: 9px; padding: 0; margin: 0; }"
-            ".fm-pref-compact scrollbar slider { min-width: 7px; min-height: 7px; margin: 1px; padding: 0; }"
+            ".fm-pref-compact scrollbar { min-width: 9px; min-height: 9px; padding: 0; margin: 0; border-width: 0; }"
+            ".fm-pref-compact scrollbar slider { min-width: 7px; min-height: 7px; margin: 1px; padding: 0; border-width: 0; }"
+            ".fm-pref-compact scrollbar contents, .fm-pref-compact scrollbar trough"
+            " { padding: 0; margin: 0; border-width: 0; }"
             ".fm-pref-compact scrollbar button { min-width: 0; min-height: 0; padding: 0; margin: 0; }"
             ".fm-pref-compact separator { min-width: 1px; min-height: 1px; margin: 0; padding: 0; }"
             ".fm-pref-compact scale { padding: 0; min-height: 0; }"
@@ -3206,7 +3208,7 @@ static void make_pages_scrollable(GtkNotebook* nb)
         box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
         gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
-        fm_scrollbar_hide_idle_slider(bar);
+        fm_scrollbar_style(bar, sw);
         gtk_notebook_insert_page(nb, box, label, i);
         gtk_widget_show(sw);
         gtk_widget_show(bar);

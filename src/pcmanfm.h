@@ -42,6 +42,9 @@ void pcmanfm_unref();
 
 gboolean pcmanfm_open_folder(GAppLaunchContext* ctx, GList* folder_infos, gpointer user_data, GError** err);
 
+/* the folder below ~/.config that holds this fork's settings */
+#define PCMANFM_CONFIG_SUBDIR "pcmanfm_a"
+
 char* pcmanfm_get_profile_dir(gboolean create);
 void pcmanfm_save_config(gboolean immediate);
 

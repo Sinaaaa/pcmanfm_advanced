@@ -856,7 +856,7 @@ void pcmanfm_open_folder_in_terminal(GtkWindow* parent, FmPath* dir)
 
 char* pcmanfm_get_profile_dir(gboolean create)
 {
-    char* dir = g_build_filename(g_get_user_config_dir(), "pcmanfm", profile ? profile : "default", NULL);
+    char* dir = g_build_filename(g_get_user_config_dir(), PCMANFM_CONFIG_SUBDIR, profile ? profile : "default", NULL);
     if(create)
         g_mkdir_with_parents(dir, 0700);
     return dir;

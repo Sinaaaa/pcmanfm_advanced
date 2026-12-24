@@ -155,8 +155,10 @@ void fm_tab_page_set_zoom_size(FmTabPage *page, guint size);
 void fm_tab_page_zoom_refresh(FmTabPage *page);
 void fm_tab_page_preserve_zoom(FmTabPage *page);
 
-/* hide the slider of @bar, leaving a faint strip, while there is nothing to scroll */
-void fm_scrollbar_hide_idle_slider(GtkWidget *bar);
+/* give @bar, the scrollbar next to the scrolled window @sw, the background of
+ * that window; a vertical one shows a faint strip and no slider while there is
+ * nothing to scroll */
+void fm_scrollbar_style(GtkWidget *bar, GtkWidget *sw);
 
 #if FM_CHECK_VERSION(1, 2, 0)
 #include "pcmanfm-modules.h"
