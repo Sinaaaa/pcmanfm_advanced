@@ -583,11 +583,12 @@ static void on_search_strip_width_changed(FmAppConfig* cfg, FmTabPage* page)
 
 /* ---- the looks of the scrollbars next to the file view and in Preferences ----
  *
- * The bar and its trough have no background of their own: what paints the area
- * beside the bar paints behind it, too. The slider keeps the theme's colors.
+ * Trough uses @theme_base_color - the same token as the file list / zoom-button
+ * "view" background elsewhere in this program - so the gutter matches the view
+ * instead of the window chrome. The slider keeps the theme's colours.
  *
- * A vertical bar with nothing to scroll (GTK draws a full length slider then)
- * keeps its place and width, with no slider and a barely visible strip. */
+ * A vertical bar with nothing to scroll (GTK draws a full-length slider then)
+ * keeps its place and width; only the slider is hidden. */
 #if GTK_CHECK_VERSION(3, 20, 0)
 #define BAR_CLASS "fm-bar"
 #define BAR_IDLE_CLASS "fm-bar-idle"
@@ -606,21 +607,6 @@ static void on_bar_range_changed(GtkAdjustment* adj, GtkWidget* bar)
         gtk_style_context_remove_class(style, BAR_IDLE_CLASS);
     gtk_widget_queue_draw(bar);
 }
-
-/* runs before the bar draws itself. A scrolled window and most of what can be
- * in it paint nothing with most themes, the window then shows through; the
- * icon views never paint the theme's "view" background, so are left out */
-static gboolean on_bar_draw(GtkWidget* bar, cairo_t* cr, GtkWidget* sw)
-{
-    GtkWidget* child = gtk_bin_get_child(GTK_BIN(sw));
-    int w = gtk_widget_get_allocated_width(bar);
-    int h = gtk_widget_get_allocated_height(bar);
-
-    gtk_render_background(gtk_widget_get_style_context(sw), cr, 0, 0, w, h);
-    if (child && (GTK_IS_VIEWPORT(child) || GTK_IS_TREE_VIEW(child)))
-        gtk_render_background(gtk_widget_get_style_context(child), cr, 0, 0, w, h);
-    return FALSE;
-}
 #endif
 
 void fm_scrollbar_style(GtkWidget* bar, GtkWidget* sw)
@@ -629,16 +615,19 @@ void fm_scrollbar_style(GtkWidget* bar, GtkWidget* sw)
     static GtkCssProvider* css = NULL;
     GtkAdjustment* adj = gtk_range_get_adjustment(GTK_RANGE(bar));
 
+    (void)sw; /* colour comes from the theme token, not a draw-time sample */
+
     if (!css)
     {
         css = gtk_css_provider_new();
+        /* theme_base_color = file-view background (see .fm-zoom-button in main-win).
+         * Transparent + cairo fill fails on modern themes: get_background_color is
+         * alpha 0 (CSS backgrounds), and the real view sits under a viewport. */
         gtk_css_provider_load_from_data(css,
             "scrollbar." BAR_CLASS ", scrollbar." BAR_CLASS " contents,"
-            " scrollbar." BAR_CLASS " trough"
-            " { background: none; box-shadow: none; border-color: transparent; }"
-            /* after the rule above, which it overrides */
-            "scrollbar." BAR_IDLE_CLASS " { background-color: alpha(currentColor, 0.06); }"
-            /* GTK ignores "opacity" on the slider */
+            " scrollbar." BAR_CLASS " trough {"
+            " background-color: @theme_base_color; background-image: none;"
+            " box-shadow: none; border-color: transparent; border-style: none; }"
             "scrollbar." BAR_IDLE_CLASS " slider { background: none; box-shadow: none;"
             " border-color: transparent; outline-color: transparent; }", -1, NULL);
         /* above the user's gtk.css and the rules of the Preferences dialog */
@@ -647,7 +636,6 @@ void fm_scrollbar_style(GtkWidget* bar, GtkWidget* sw)
                                                   GTK_STYLE_PROVIDER_PRIORITY_USER + 2);
     }
     gtk_style_context_add_class(gtk_widget_get_style_context(bar), BAR_CLASS);
-    g_signal_connect_object(bar, "draw", G_CALLBACK(on_bar_draw), sw, 0);
     if (gtk_orientable_get_orientation(GTK_ORIENTABLE(bar)) != GTK_ORIENTATION_VERTICAL)
         return;
     g_signal_connect_object(adj, "changed", G_CALLBACK(on_bar_range_changed), bar, 0);
