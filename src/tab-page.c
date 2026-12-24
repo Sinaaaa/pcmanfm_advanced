@@ -260,6 +260,35 @@ static void on_view_policy_changed(GObject* sw, GParamSpec* pspec, gpointer user
                                        want_h, GTK_POLICY_EXTERNAL);
 }
 
+/* libfm decodes no pictures while a scrollbar is dragged, see thumb_gate() */
+static void thumb_set_hold(gpointer owner, gboolean hold);
+
+static gboolean on_bar_press(GtkWidget* bar, GdkEventButton* ev, gpointer data)
+{
+    thumb_set_hold(bar, TRUE);
+    return FALSE;
+}
+
+/* also for a lost grab, and for a bar that goes away while it is held */
+static void on_bar_let_go(GtkWidget* bar)
+{
+    thumb_set_hold(bar, FALSE);
+}
+
+static gboolean on_bar_release(GtkWidget* bar, GdkEvent* ev, gpointer data)
+{
+    on_bar_let_go(bar);
+    return FALSE;
+}
+
+static void watch_bar_drag(GtkWidget* bar)
+{
+    g_signal_connect(bar, "button-press-event", G_CALLBACK(on_bar_press), NULL);
+    g_signal_connect(bar, "button-release-event", G_CALLBACK(on_bar_release), NULL);
+    g_signal_connect(bar, "grab-broken-event", G_CALLBACK(on_bar_release), NULL);
+    g_signal_connect(bar, "unmap", G_CALLBACK(on_bar_let_go), NULL);
+}
+
 /* ---- empty strip left of the search results ----
  *
  * Search results fill the whole list view, width and height, so there
@@ -595,6 +624,8 @@ static GtkWidget* view_pane_new(FmFolderView* fv)
      * scrollbars. The icon views set the adjustments while being sized; a
      * scrollbar laid out before that misses the change and shows a full
      * height slider until the first scroll. */
+    watch_bar_drag(bar);
+    watch_bar_drag(hbar);
     gtk_grid_attach(GTK_GRID(pane), hbar, 1, 1, 1, 1);
     gtk_grid_attach(GTK_GRID(pane), bar, 2, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(pane), strip, 0, 0, 1, 1);
