@@ -43,6 +43,7 @@
 #include <glib/gstdio.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
@@ -1170,8 +1171,8 @@ static void rubber_quiet_start(RubberState* st)
 
 /* ---- thumbnail decoding by libfm ----
  * libfm makes image thumbnails on a thread of its own, through the three functions
- * of gdk-pixbuf replaced below (which may start a glycin loader). Off the main
- * thread they:
+ * of gdk-pixbuf replaced below (which may start a glycin loader), and external
+ * thumbnails through g_spawn_async(), replaced as well. Off the main thread they:
  *  - wait while a rubber band is autoscrolling,
  *  - run at the lowest CPU priority,
  *  - remember the pictures that failed, or are over libfm's pixel limit, and do not
@@ -1309,8 +1310,11 @@ GdkPixbufFormat* gdk_pixbuf_get_file_info(const gchar* filename, gint* width, gi
     gchar* key = NULL;
     gint w = 0, h = 0;
 
-    if (!g_main_context_is_owner(g_main_context_default()))
+    if (thumb_gate())
+    {
+        thumb_low_priority();
         key = thumb_key(filename);
+    }
     if (!key)
         return real(filename, width, height);
     if (thumb_has_failed(key))
@@ -1323,8 +1327,6 @@ GdkPixbufFormat* gdk_pixbuf_get_file_info(const gchar* filename, gint* width, gi
         g_free(key);
         return NULL;
     }
-    thumb_gate();
-    thumb_low_priority();
     format = real(filename, &w, &h);
     if (format)
     {
@@ -1348,8 +1350,11 @@ GdkPixbuf* gdk_pixbuf_new_from_file(const char* filename, GError** error)
     GError* err = NULL;
     gchar* key = NULL;
 
-    if (!g_main_context_is_owner(g_main_context_default()))
+    if (thumb_gate())
+    {
+        thumb_low_priority();
         key = thumb_key(filename);
+    }
     if (!key)
         return real(filename, error);
     if (thumb_has_failed(key))
@@ -1359,8 +1364,6 @@ GdkPixbuf* gdk_pixbuf_new_from_file(const char* filename, GError** error)
         g_free(key);
         return NULL;
     }
-    thumb_gate();
-    thumb_low_priority();
     pix = real(filename, &err);
     /* a file that cannot be opened or a lack of memory may pass: try those again */
     if (!pix && err && err->domain == GDK_PIXBUF_ERROR &&
@@ -1370,6 +1373,108 @@ GdkPixbuf* gdk_pixbuf_new_from_file(const char* filename, GError** error)
         g_propagate_error(error, err);
     g_free(key);
     return pix;
+}
+
+/* External thumbnailers (video, audio, documents, pictures over the limit): libfm
+ * starts them with g_spawn_async() and awaits them with g_child_watch_add(), both on
+ * its thumbnail thread. Spawns from the main thread are left alone. */
+static GHashTable* thumb_running; /* pid -> key; under thumb_fail_lock */
+
+typedef struct
+{
+    GChildWatchFunc func;
+    gpointer data;
+} ThumbWatch;
+
+/* key of the file that this command is to make a thumbnail of, or NULL */
+static gchar* thumb_command_key(gchar** argv)
+{
+    int i;
+
+    for (i = 1; argv[0] && argv[i]; i++)
+    {
+        gchar* path = g_str_has_prefix(argv[i], "file://")
+                          ? g_filename_from_uri(argv[i], NULL, NULL)
+                          : g_path_is_absolute(argv[i]) ? g_strdup(argv[i]) : NULL;
+        gchar* key = path ? thumb_key(path) : NULL;
+
+        g_free(path);
+        if (key)
+        {
+            /* another thumbnailer may well succeed: one record for each */
+            gchar* full = g_strconcat(key, " ", argv[0], NULL);
+
+            g_free(key);
+            return full;
+        }
+    }
+    return NULL;
+}
+
+gboolean g_spawn_async(const gchar* dir, gchar** argv, gchar** envp, GSpawnFlags flags,
+                       GSpawnChildSetupFunc setup, gpointer data, GPid* pid, GError** error)
+{
+    typedef gboolean (*Spawn)(const gchar*, gchar**, gchar**, GSpawnFlags,
+                              GSpawnChildSetupFunc, gpointer, GPid*, GError**);
+    Spawn real = (Spawn)dlsym(dlopen("libglib-2.0.so.0", RTLD_LAZY), "g_spawn_async");
+    gchar* key = NULL;
+    gboolean ok;
+
+    if (thumb_gate())
+    {
+        thumb_low_priority(); /* inherited by the thumbnailer */
+        key = thumb_command_key(argv);
+    }
+    if (key && thumb_has_failed(key))
+    {
+        g_set_error_literal(error, G_SPAWN_ERROR, G_SPAWN_ERROR_FAILED, "failed before");
+        g_free(key);
+        return FALSE;
+    }
+    ok = real(dir, argv, envp, flags, setup, data, pid, error);
+    if (ok && key && pid)
+    {
+        g_mutex_lock(&thumb_fail_lock);
+        if (!thumb_running)
+            thumb_running = g_hash_table_new_full(NULL, NULL, NULL, g_free);
+        g_hash_table_insert(thumb_running, GINT_TO_POINTER(*pid), key);
+        key = NULL;
+        g_mutex_unlock(&thumb_fail_lock);
+    }
+    g_free(key);
+    return ok;
+}
+
+static void on_thumbnailer_exit(GPid pid, gint status, gpointer data)
+{
+    ThumbWatch* watch = data;
+    gchar* key;
+
+    g_mutex_lock(&thumb_fail_lock);
+    key = g_strdup(g_hash_table_lookup(thumb_running, GINT_TO_POINTER(pid)));
+    g_hash_table_remove(thumb_running, GINT_TO_POINTER(pid));
+    g_mutex_unlock(&thumb_fail_lock);
+    /* one that was killed (cancelled, timed out) is not counted */
+    if (key && WIFEXITED(status) && WEXITSTATUS(status) != 0)
+        thumb_add_failure(key);
+    g_free(key);
+    watch->func(pid, status, watch->data);
+}
+
+guint g_child_watch_add(GPid pid, GChildWatchFunc func, gpointer data)
+{
+    gboolean ours;
+    ThumbWatch* watch;
+
+    g_mutex_lock(&thumb_fail_lock);
+    ours = thumb_running && g_hash_table_contains(thumb_running, GINT_TO_POINTER(pid));
+    g_mutex_unlock(&thumb_fail_lock);
+    if (!ours)
+        return g_child_watch_add_full(G_PRIORITY_DEFAULT, pid, func, data, NULL);
+    watch = g_new(ThumbWatch, 1);
+    watch->func = func;
+    watch->data = data;
+    return g_child_watch_add_full(G_PRIORITY_DEFAULT, pid, on_thumbnailer_exit, watch, g_free);
 }
 
 /* libfm uses this for the small picture inside a JPEG file */
