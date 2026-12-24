@@ -6884,6 +6884,8 @@ typedef struct
 {
     gboolean dragging;
     gint start_x_root;
+    gint start_y_root;
+    gboolean moved;   /* a drag, not a click */
     gint start_pos;
     gint pending_pos; /* wanted position of the divider */
 } PanedDrag;
@@ -6917,6 +6919,8 @@ static gboolean on_paned_button_press(GtkWidget *w, GdkEventButton *evt, PanedDr
     {
         pd->dragging = TRUE;
         pd->start_x_root = (gint)evt->x_root;
+        pd->start_y_root = (gint)evt->y_root;
+        pd->moved = FALSE;
         pd->start_pos = pd->pending_pos = gtk_paned_get_position(paned);
     }
     return FALSE; /* let GtkPaned start its own drag (grab, cursor, ...) */
@@ -6933,6 +6937,10 @@ static gboolean on_paned_motion(GtkWidget *w, GdkEventMotion *evt, PanedDrag *pd
         pd->dragging = FALSE;
         return FALSE;
     }
+    if (!pd->moved && !gtk_drag_check_threshold(w, pd->start_x_root, pd->start_y_root,
+                                                (gint)evt->x_root, (gint)evt->y_root))
+        return TRUE; /* a shaky click moves nothing */
+    pd->moved = TRUE;
     delta = (gint)evt->x_root - pd->start_x_root;
     if (gtk_widget_get_direction(w) == GTK_TEXT_DIR_RTL)
         delta = -delta;
@@ -6956,8 +6964,32 @@ static gboolean on_paned_button_release(GtkWidget *w, GdkEventButton *evt, Paned
         _paned_queue_guide(w, pd->pending_pos);
         if (pd->pending_pos != pd->start_pos)
             gtk_paned_set_position(GTK_PANED(w), pd->pending_pos); /* the only resize */
+        else if (!pd->moved && FM_TAB_PAGE(w)->folder_view) /* a click: deselect all */
+            dnd_unselect_all(GTK_WIDGET(FM_TAB_PAGE(w)->folder_view));
     }
     return FALSE;
+}
+
+/* draw the divider in the window's background color, as the toolbar is, instead of
+ * the theme's darker separator color */
+static void paned_style_divider(GtkWidget* paned)
+{
+    static gboolean added;
+
+    gtk_style_context_add_class(gtk_widget_get_style_context(paned), "fm-side-split");
+    if (!added)
+    {
+        GtkCssProvider* css = gtk_css_provider_new();
+
+        gtk_css_provider_load_from_data(css,
+            "paned.fm-side-split > separator { background-color: @theme_bg_color;"
+            " background-image: none; border-color: @theme_bg_color; }", -1, NULL);
+        /* above the user's gtk.css, too */
+        gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(paned),
+            GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+        g_object_unref(css);
+        added = TRUE;
+    }
 }
 
 /* runs after GtkPaned has drawn itself and its children */
@@ -7102,6 +7134,7 @@ static void fm_tab_page_init(FmTabPage *page)
         PanedDrag *pd = g_new0(PanedDrag, 1);
 
         g_object_set_data_full(G_OBJECT(page), "fm-paned-drag", pd, g_free);
+        paned_style_divider(GTK_WIDGET(page));
         g_signal_connect(page, "button-press-event", G_CALLBACK(on_paned_button_press), pd);
         g_signal_connect(page, "motion-notify-event", G_CALLBACK(on_paned_motion), pd);
         g_signal_connect(page, "button-release-event", G_CALLBACK(on_paned_button_release), pd);
