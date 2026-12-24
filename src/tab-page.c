@@ -38,6 +38,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <fnmatch.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <glib/gstdio.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -1131,6 +1137,222 @@ static void rubber_quiet_start(RubberState* st)
     g_debug("rubber quiet: row-changed blocked");
 }
 
+/* ---- thumbnail decoding by libfm ----
+ * libfm makes image thumbnails on a thread of its own, through the three functions
+ * of gdk-pixbuf replaced below (which may start a glycin loader). Off the main
+ * thread they:
+ *  - wait while a rubber band is autoscrolling,
+ *  - run at the lowest CPU priority,
+ *  - remember the pictures that failed, or are over libfm's pixel limit, and do not
+ *    try them again until the file or the limit changes. */
+static gint thumb_hold;          /* atomic: autoscrolling */
+static gpointer thumb_hold_owner; /* the RubberState that set it */
+
+static GMutex thumb_fail_lock;
+static GHashTable* thumb_failed; /* set of keys, also kept in thumb_fail_file */
+static gchar* thumb_fail_file;
+
+static void thumb_set_hold(gpointer owner, gboolean hold)
+{
+    if (hold)
+        thumb_hold_owner = owner;
+    else if (thumb_hold_owner != owner)
+        return;
+    else
+        thumb_hold_owner = NULL;
+    g_atomic_int_set(&thumb_hold, hold);
+}
+
+static gpointer thumb_real(const char* name)
+{
+    static gpointer lib; /* atomic */
+    gpointer h = g_atomic_pointer_get(&lib);
+
+    if (!h)
+    {
+        h = dlopen("libgdk_pixbuf-2.0.so.0", RTLD_LAZY);
+        g_atomic_pointer_set(&lib, h);
+    }
+    return dlsym(h, name);
+}
+
+/* called before decoding: TRUE on a thread other than the main one */
+static gboolean thumb_gate(void)
+{
+    int i;
+
+    if (g_main_context_is_owner(g_main_context_default()))
+        return FALSE;
+    /* bounded, so that nothing can hang on a flag left set */
+    for (i = 0; i < 1200 && g_atomic_int_get(&thumb_hold); i++)
+        g_usleep(50000);
+    return TRUE;
+}
+
+/* for this thread only; a loader started from it inherits the priority */
+static void thumb_low_priority(void)
+{
+    if (setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 19) != 0)
+        g_debug("thumbnail priority: %s", g_strerror(errno));
+}
+
+/* the key of source picture @path; NULL for anything else, the cached thumbnails
+ * among them, which libfm reads with the same functions */
+static gchar* thumb_key(const char* path)
+{
+    GStatBuf st;
+    gchar *cache, *old, *esc, *key = NULL;
+
+    cache = g_build_filename(g_get_user_cache_dir(), "thumbnails", "", NULL);
+    old = g_build_filename(g_get_home_dir(), ".thumbnails", "", NULL);
+    if (!g_str_has_prefix(path, cache) && !g_str_has_prefix(path, old) &&
+        g_stat(path, &st) == 0 && S_ISREG(st.st_mode))
+    {
+        esc = g_strescape(path, NULL);
+        key = g_strdup_printf("%d %" G_GINT64_FORMAT " %" G_GINT64_FORMAT " %s",
+                              fm_config->thumbnail_max, (gint64)st.st_size,
+                              (gint64)st.st_mtime, esc);
+        g_free(esc);
+    }
+    g_free(cache);
+    g_free(old);
+    return key;
+}
+
+static void thumb_load_failures(void) /* with the lock held */
+{
+    gchar *text = NULL, **lines;
+    int i;
+
+    if (thumb_failed)
+        return;
+    thumb_failed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    thumb_fail_file = g_build_filename(g_get_user_cache_dir(), "pcmanfm",
+                                       "thumbnail-failures", NULL);
+    if (!g_file_get_contents(thumb_fail_file, &text, NULL, NULL))
+        return;
+    lines = g_strsplit(text, "\n", -1);
+    for (i = 0; lines[i]; i++)
+        if (lines[i][0])
+            g_hash_table_add(thumb_failed, g_strdup(lines[i]));
+    g_strfreev(lines);
+    g_free(text);
+}
+
+static gboolean thumb_has_failed(const gchar* key)
+{
+    gboolean found;
+
+    g_mutex_lock(&thumb_fail_lock);
+    thumb_load_failures();
+    found = g_hash_table_contains(thumb_failed, key);
+    g_mutex_unlock(&thumb_fail_lock);
+    return found;
+}
+
+static void thumb_add_failure(const gchar* key)
+{
+    g_mutex_lock(&thumb_fail_lock);
+    thumb_load_failures();
+    if (g_hash_table_add(thumb_failed, g_strdup(key)))
+    {
+        gchar* dir = g_path_get_dirname(thumb_fail_file);
+        FILE* f;
+
+        g_mkdir_with_parents(dir, 0700);
+        f = g_fopen(thumb_fail_file, "a");
+        if (f)
+        {
+            fprintf(f, "%s\n", key);
+            fclose(f);
+        }
+        g_free(dir);
+    }
+    g_mutex_unlock(&thumb_fail_lock);
+}
+
+GdkPixbufFormat* gdk_pixbuf_get_file_info(const gchar* filename, gint* width, gint* height)
+{
+    GdkPixbufFormat* (*real)(const gchar*, gint*, gint*) = thumb_real("gdk_pixbuf_get_file_info");
+    GdkPixbufFormat* format;
+    gchar* key = NULL;
+    gint w = 0, h = 0;
+
+    if (!g_main_context_is_owner(g_main_context_default()))
+        key = thumb_key(filename);
+    if (!key)
+        return real(filename, width, height);
+    if (thumb_has_failed(key))
+    {
+        /* a size over any limit: libfm gives up without decoding */
+        if (width)
+            *width = 32768;
+        if (height)
+            *height = 32768;
+        g_free(key);
+        return NULL;
+    }
+    thumb_gate();
+    thumb_low_priority();
+    format = real(filename, &w, &h);
+    if (format)
+    {
+        if (width)
+            *width = w;
+        if (height)
+            *height = h;
+        /* libfm's own test: it will not decode this one */
+        if (fm_config->thumbnail_max > 0 &&
+            (gint64)w * h > ((gint64)fm_config->thumbnail_max << 10))
+            thumb_add_failure(key);
+    }
+    g_free(key);
+    return format;
+}
+
+GdkPixbuf* gdk_pixbuf_new_from_file(const char* filename, GError** error)
+{
+    GdkPixbuf* (*real)(const char*, GError**) = thumb_real("gdk_pixbuf_new_from_file");
+    GdkPixbuf* pix;
+    GError* err = NULL;
+    gchar* key = NULL;
+
+    if (!g_main_context_is_owner(g_main_context_default()))
+        key = thumb_key(filename);
+    if (!key)
+        return real(filename, error);
+    if (thumb_has_failed(key))
+    {
+        g_set_error_literal(error, GDK_PIXBUF_ERROR, GDK_PIXBUF_ERROR_FAILED,
+                            "failed before");
+        g_free(key);
+        return NULL;
+    }
+    thumb_gate();
+    thumb_low_priority();
+    pix = real(filename, &err);
+    /* a file that cannot be opened or a lack of memory may pass: try those again */
+    if (!pix && err && err->domain == GDK_PIXBUF_ERROR &&
+        err->code != GDK_PIXBUF_ERROR_INSUFFICIENT_MEMORY)
+        thumb_add_failure(key);
+    if (err)
+        g_propagate_error(error, err);
+    g_free(key);
+    return pix;
+}
+
+/* libfm uses this for the small picture inside a JPEG file */
+GdkPixbuf* gdk_pixbuf_new_from_stream(GInputStream* stream, GCancellable* cancellable,
+                                      GError** error)
+{
+    GdkPixbuf* (*real)(GInputStream*, GCancellable*, GError**) =
+        thumb_real("gdk_pixbuf_new_from_stream");
+
+    if (thumb_gate())
+        thumb_low_priority();
+    return real(stream, cancellable, error);
+}
+
 /* While the view autoscrolls, the rubber band keeps its columns (rows, if the view
  * scrolls sideways): the pointer position that ExoIconView reads is held on that
  * axis. Its band then changes only at the edge that scrolls. */
@@ -1523,6 +1745,7 @@ static gboolean on_rubber_draw(GtkWidget* w, cairo_t* cr, RubberState* st)
 static void rubber_stop(RubberState* st)
 {
     rubber_quiet_stop(st);
+    thumb_set_hold(st, FALSE);
     if (st->bin && band_lock.win == st->bin)
         band_lock.win = NULL;
     cache_drop(st);
@@ -1690,6 +1913,7 @@ static gboolean rubber_step(RubberState* st, gint64 now)
     st->axis = st->dir_y ? 1 : 0;
     if (!GTK_IS_TREE_VIEW(w))
         cache_start(st, bin);
+    thumb_set_hold(st, TRUE);
     /* hold the other axis where it is when the scrolling begins */
     if (!GTK_IS_TREE_VIEW(w) && st->bin == bin && band_lock.win != bin)
     {
@@ -1718,6 +1942,7 @@ static gboolean rubber_step(RubberState* st, gint64 now)
 
 stop:
     rubber_quiet_stop(st);
+    thumb_set_hold(st, FALSE);
     if (st->bin && band_lock.win == st->bin)
         band_lock.win = NULL;
     cache_drop(st);
@@ -1916,6 +2141,7 @@ static void rubber_state_free(gpointer data)
     g_clear_object(&st->bin);
     g_clear_pointer(&st->cache, cairo_surface_destroy);
     g_clear_pointer(&st->dirty, cairo_region_destroy);
+    thumb_set_hold(st, FALSE);
     g_free(data);
 }
 
