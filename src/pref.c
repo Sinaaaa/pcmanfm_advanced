@@ -2527,10 +2527,15 @@ static void pref_compact_widget(GtkWidget* w)
     if (req_w > 0 || req_h > 0)
         gtk_widget_set_size_request(w, -1, -1);
 
-    if (gtk_widget_get_margin_top(w) > 0)
-        gtk_widget_set_margin_top(w, 0);
-    if (gtk_widget_get_margin_bottom(w) > 0)
-        gtk_widget_set_margin_bottom(w, 0);
+    {
+        /* the auto-selection delay scale keeps its old margins */
+        int margin_cap = GTK_IS_SCALE(w) ? 2 : 0;
+
+        if (gtk_widget_get_margin_top(w) > margin_cap)
+            gtk_widget_set_margin_top(w, margin_cap);
+        if (gtk_widget_get_margin_bottom(w) > margin_cap)
+            gtk_widget_set_margin_bottom(w, margin_cap);
+    }
     if (gtk_widget_get_margin_start(w) > 18)
         gtk_widget_set_margin_start(w, 18);
     if (gtk_widget_get_margin_end(w) > 18)
@@ -2949,7 +2954,10 @@ static void pref_compact(GtkWidget* dlg)
     if (!provider)
     {
         char* css = g_strdup_printf(
-            ".fm-pref-compact, .fm-pref-compact * { font-size: %dpt; margin-top: 0; margin-bottom: 0; }"
+            ".fm-pref-compact, .fm-pref-compact * { font-size: %dpt; }"
+            ".fm-pref-compact *:not(scale):not(trough):not(slider):not(highlight)"
+            ":not(marks):not(mark):not(indicator):not(value)"
+            " { margin-top: 0; margin-bottom: 0; }"
             ".fm-pref-compact { padding: 0; margin: 0; border-width: 0; }"
             ".fm-pref-compact buttonbox { padding: 0; margin: 0; border-width: 0; min-height: 0; }"
             ".fm-pref-compact button { padding: 1px 6px; margin: 0; min-width: 0; min-height: 0; }"
