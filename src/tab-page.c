@@ -1177,6 +1177,7 @@ static void rubber_quiet_start(RubberState* st)
  *  - run at the lowest CPU priority,
  *  - remember the pictures that failed, or are over libfm's pixel limit, and do not
  *    try them again until the file or the limit changes. */
+extern gboolean fm_tame_thumbnailers; /* app-config.c; the low priority does not depend on it */
 static gint thumb_hold;          /* atomic: autoscrolling */
 static gpointer thumb_hold_owner; /* the RubberState that set it */
 
@@ -1216,7 +1217,7 @@ static gboolean thumb_gate(void)
     if (g_main_context_is_owner(g_main_context_default()))
         return FALSE;
     /* bounded, so that nothing can hang on a flag left set */
-    for (i = 0; i < 1200 && g_atomic_int_get(&thumb_hold); i++)
+    for (i = 0; i < 1200 && fm_tame_thumbnailers && g_atomic_int_get(&thumb_hold); i++)
         g_usleep(50000);
     return TRUE;
 }
@@ -1275,6 +1276,8 @@ static gboolean thumb_has_failed(const gchar* key)
 {
     gboolean found;
 
+    if (!fm_tame_thumbnailers)
+        return FALSE;
     g_mutex_lock(&thumb_fail_lock);
     thumb_load_failures();
     found = g_hash_table_contains(thumb_failed, key);
@@ -1284,6 +1287,8 @@ static gboolean thumb_has_failed(const gchar* key)
 
 static void thumb_add_failure(const gchar* key)
 {
+    if (!fm_tame_thumbnailers)
+        return;
     g_mutex_lock(&thumb_fail_lock);
     thumb_load_failures();
     if (g_hash_table_add(thumb_failed, g_strdup(key)))

@@ -1322,6 +1322,33 @@ static void init_rubber_ramp_row(GtkBuilder* builder)
     gtk_widget_show_all(row);
 }
 
+extern gboolean fm_tame_thumbnailers; /* app-config.c */
+
+static void on_tame_thumbnailers_toggled(GtkToggleButton* btn, gpointer unused)
+{
+    fm_tame_thumbnailers = gtk_toggle_button_get_active(btn); /* takes effect at once */
+}
+
+static void init_tame_thumbnailers_row(GtkBuilder* builder)
+{
+    GtkWidget *box = find_advanced_box(builder), *check;
+
+    if (!box)
+    {
+        g_warning("pref: no place found for the thumbnailer option");
+        return;
+    }
+    check = gtk_check_button_new_with_mnemonic(_("Tame thumbnailers during scroll events"));
+    gtk_widget_set_tooltip_text(check, _("Start no thumbnailers while the rubber band autoscrolls or a "
+                                         "scrollbar is dragged, and do not retry files whose thumbnail "
+                                         "failed before."));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_tame_thumbnailers);
+    g_signal_connect(check, "toggled", G_CALLBACK(on_tame_thumbnailers_toggled), NULL);
+    gtk_widget_set_margin_top(check, 6);
+    gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
+    gtk_widget_show_all(check);
+}
+
 /* "Show the size of a selection of up to [1000] files (0: never)" */
 extern int fm_sel_size_limit; /* app-config.c */
 
@@ -2505,6 +2532,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         init_rubber_rate_row(builder);
         init_rubber_speed_row(builder);
         init_rubber_ramp_row(builder);
+        init_tame_thumbnailers_row(builder);
         init_search_strip_width_row(builder);
         init_sel_size_limit_row(builder);
         init_open_confirm_row(builder);
