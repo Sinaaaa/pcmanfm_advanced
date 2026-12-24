@@ -3556,6 +3556,17 @@ static void on_home_path_changed(FmAppConfig *cfg, FmSidePane *sp)
 }
 #endif
 
+/* libfm-gtk3 on_sel_changed_idle() returns TRUE after clearing its timeout
+   id, so a coalesced sel-changed leaves an anonymous 100 ms timeout that
+   fm_standard_view_dispose cannot remove. Keep the disposed view alive
+   until that timeout has fired (twice at most) and died, otherwise it
+   reads the cached selection lists out of freed memory and unrefs garbage. */
+static gboolean folder_view_unref_later(gpointer data)
+{
+    g_object_unref(data);
+    return FALSE;
+}
+
 #if GTK_CHECK_VERSION(3, 0, 0)
 void fm_tab_page_destroy(GtkWidget *object)
 #else
@@ -3605,7 +3616,11 @@ void fm_tab_page_destroy(GtkObject *object)
         g_signal_handlers_disconnect_by_func(app_config, on_home_path_changed, page->side_pane);
 #endif
         _disconnect_focus_in(page->folder_view, page);
-        g_object_unref(page->folder_view);
+        /* delayed unref, see folder_view_unref_later(); G_PRIORITY_LOW is
+           below the anonymous libfm timeout's priority 200, so that one
+           always fires first, even if the main loop was blocked */
+        g_timeout_add_full(G_PRIORITY_LOW, 300, folder_view_unref_later,
+                           page->folder_view, NULL);
         page->folder_view = NULL;
     }
 #if FM_CHECK_VERSION(1, 0, 2)
