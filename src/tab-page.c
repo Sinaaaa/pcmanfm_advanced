@@ -1131,6 +1131,167 @@ static void rubber_quiet_start(RubberState* st)
     g_debug("rubber quiet: row-changed blocked");
 }
 
+/* While the view autoscrolls, the rubber band keeps its columns (rows, if the view
+ * scrolls sideways): the pointer position that ExoIconView reads is held on that
+ * axis. Its band then changes only at the edge that scrolls. */
+static struct
+{
+    GdkWindow* win; /* bin window of the scrolling view, or NULL */
+    int axis;       /* the scroll axis, as in RubberState */
+    int pos;        /* held coordinate on the other axis */
+} band_lock;
+
+/* Replaces the function of GDK for the whole program, libfm included, which is how
+ * ExoIconView gets the held coordinate. The result is the same as GDK's own for
+ * every other window, and while nothing is scrolling. */
+GdkWindow* gdk_window_get_device_position(GdkWindow* window, GdkDevice* device,
+                                          gint* x, gint* y, GdkModifierType* mask)
+{
+    gdouble dx = 0, dy = 0;
+    GdkWindow* child = gdk_window_get_device_position_double(window, device, &dx, &dy, mask);
+    gint ix = (gint)(dx < 0 ? dx - 0.5 : dx + 0.5);
+    gint iy = (gint)(dy < 0 ? dy - 0.5 : dy + 0.5);
+
+    if (window == band_lock.win)
+    {
+        if (band_lock.axis)
+            ix = band_lock.pos;
+        else
+            iy = band_lock.pos;
+    }
+    if (x)
+        *x = ix;
+    if (y)
+        *y = iy;
+    return child;
+}
+
+/* A file name or thumbnail that scrolls into view a few pixels per frame would be
+ * laid out and drawn again for every one of those frames. While the scroll cache is
+ * rendering, each is drawn once into a surface of its own and copied from there. */
+#define CELL_CACHE_MAX 600
+
+typedef struct
+{
+    cairo_surface_t* surface;
+    GObject* pixbuf; /* held, so that its address is not reused for another picture */
+    gpointer info;   /* FmFileInfo, likewise */
+} CellImage;
+
+typedef void (*CellRender)(GtkCellRenderer*, cairo_t*, GtkWidget*, const GdkRectangle*,
+                           const GdkRectangle*, GtkCellRendererState);
+
+static GHashTable* cell_images;
+static gboolean cell_cache_on; /* only inside cache_render() */
+static CellRender text_render_orig, pixbuf_render_orig;
+
+static void cell_image_free(gpointer data)
+{
+    CellImage* img = data;
+
+    cairo_surface_destroy(img->surface);
+    g_clear_object(&img->pixbuf);
+    if (img->info)
+        fm_file_info_unref(img->info);
+    g_free(img);
+}
+
+static void cell_render_cached(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
+                               const GdkRectangle* bg, const GdkRectangle* area,
+                               GtkCellRendererState flags, gboolean is_text)
+{
+    CellRender render = is_text ? text_render_orig : pixbuf_render_orig;
+    GObject* pixbuf = NULL;
+    gpointer info = NULL;
+    gchar *text = NULL, *key;
+    CellImage* img;
+
+    /* hover and focus have side effects in libfm: leave those alone */
+    if (!cell_cache_on || bg->width <= 0 || bg->height <= 0 ||
+        (flags & (GTK_CELL_RENDERER_PRELIT | GTK_CELL_RENDERER_FOCUSED)))
+    {
+        render(cell, cr, widget, bg, area, flags);
+        return;
+    }
+    if (is_text)
+        g_object_get(cell, "text", &text, NULL);
+    else
+        g_object_get(cell, "pixbuf", &pixbuf, "info", &info, NULL);
+    key = g_strdup_printf("%p %p %p %x %d %d %d %d %d %d %s", (void*)cell, (void*)pixbuf, info,
+                          flags, bg->width, bg->height, area->x - bg->x, area->y - bg->y,
+                          area->width, area->height, text ? text : "");
+    g_free(text);
+    if (!cell_images)
+        cell_images = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, cell_image_free);
+    img = g_hash_table_lookup(cell_images, key);
+    if (img)
+    {
+        g_free(key);
+        g_clear_object(&pixbuf);
+        if (info)
+            fm_file_info_unref(info);
+    }
+    else
+    {
+        cairo_t* own;
+
+        if (g_hash_table_size(cell_images) >= CELL_CACHE_MAX)
+            g_hash_table_remove_all(cell_images);
+        img = g_new0(CellImage, 1);
+        img->pixbuf = pixbuf;
+        img->info = info;
+        img->surface = cairo_surface_create_similar(cairo_get_target(cr),
+                                                    CAIRO_CONTENT_COLOR_ALPHA,
+                                                    bg->width, bg->height);
+        own = cairo_create(img->surface);
+        cairo_translate(own, -bg->x, -bg->y);
+        render(cell, own, widget, bg, area, flags);
+        cairo_destroy(own);
+        g_hash_table_insert(cell_images, key, img);
+    }
+    cairo_save(cr);
+    cairo_set_source_surface(cr, img->surface, bg->x, bg->y);
+    cairo_rectangle(cr, bg->x, bg->y, bg->width, bg->height);
+    cairo_fill(cr);
+    cairo_restore(cr);
+}
+
+static void text_render_cached(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
+                               const GdkRectangle* bg, const GdkRectangle* area,
+                               GtkCellRendererState flags)
+{
+    cell_render_cached(cell, cr, widget, bg, area, flags, TRUE);
+}
+
+static void pixbuf_render_cached(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
+                                 const GdkRectangle* bg, const GdkRectangle* area,
+                                 GtkCellRendererState flags)
+{
+    cell_render_cached(cell, cr, widget, bg, area, flags, FALSE);
+}
+
+/* put ourselves in front of libfm's two renderers, once per program */
+static void cell_cache_hook(void)
+{
+    GType text = g_type_from_name("FmCellRendererText");
+    GType pixbuf = g_type_from_name("FmCellRendererPixbuf");
+
+    if (text && !text_render_orig)
+    {
+        GtkCellRendererClass* k = g_type_class_ref(text);
+
+        text_render_orig = k->render;
+        k->render = text_render_cached;
+    }
+    if (pixbuf && !pixbuf_render_orig)
+    {
+        GtkCellRendererClass* k = g_type_class_ref(pixbuf);
+
+        pixbuf_render_orig = k->render;
+        k->render = pixbuf_render_cached;
+    }
+}
+
 static void rubber_quiet_stop(RubberState* st)
 {
     GtkTreeModel* model = st->quiet_model;
@@ -1223,6 +1384,8 @@ static void cache_invalidated(GdkWindow* win, cairo_region_t* region)
 
 static void cache_drop(RubberState* st)
 {
+    if (cell_images)
+        g_hash_table_remove_all(cell_images);
     if (st->bin)
     {
         if (!gdk_window_is_destroyed(st->bin))
@@ -1239,6 +1402,7 @@ static void cache_drop(RubberState* st)
 
 static void cache_start(RubberState* st, GdkWindow* bin)
 {
+    cell_cache_hook();
     if (st->bin || g_getenv("PCMANFM_NO_SCROLL_CACHE"))
         return;
     st->bin = g_object_ref(bin);
@@ -1277,7 +1441,9 @@ static void cache_render(RubberState* st, cairo_region_t* region, int bx, int by
         cairo_paint(cr);
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
         cairo_translate(cr, -bx, -by); /* widget coordinates, as the view expects them */
+        cell_cache_on = TRUE;
         GTK_WIDGET_GET_CLASS(st->view)->draw(st->view, cr);
+        cell_cache_on = FALSE;
         cairo_destroy(cr);
     }
 }
@@ -1357,6 +1523,8 @@ static gboolean on_rubber_draw(GtkWidget* w, cairo_t* cr, RubberState* st)
 static void rubber_stop(RubberState* st)
 {
     rubber_quiet_stop(st);
+    if (st->bin && band_lock.win == st->bin)
+        band_lock.win = NULL;
     cache_drop(st);
     if (st->timer)
     {
@@ -1522,6 +1690,13 @@ static gboolean rubber_step(RubberState* st, gint64 now)
     st->axis = st->dir_y ? 1 : 0;
     if (!GTK_IS_TREE_VIEW(w))
         cache_start(st, bin);
+    /* hold the other axis where it is when the scrolling begins */
+    if (!GTK_IS_TREE_VIEW(w) && st->bin == bin && band_lock.win != bin)
+    {
+        band_lock.axis = st->axis;
+        band_lock.pos = st->axis ? bx : by;
+        band_lock.win = bin;
+    }
     st->painted = FALSE;
     gtk_main_do_event(ev); /* on_rubber_motion() does the scrolling; "current event" is set while it runs */
     rubber_synth = FALSE;
@@ -1543,6 +1718,8 @@ static gboolean rubber_step(RubberState* st, gint64 now)
 
 stop:
     rubber_quiet_stop(st);
+    if (st->bin && band_lock.win == st->bin)
+        band_lock.win = NULL;
     cache_drop(st);
     st->timer = 0; /* the source or callback ends with the return */
     return FALSE;
@@ -1711,6 +1888,10 @@ static gboolean on_rubber_motion(GtkWidget* w, GdkEventMotion* ev, RubberState* 
         st->since_us = g_get_monotonic_time();
         rubber_stop(st);
     }
+    /* While the band is held, a motion changes nothing that the next step does not
+     * pick up, and libfm would hit-test every file for it. */
+    if (st->timer && st->bin && band_lock.win == st->bin)
+        return TRUE;
     return FALSE;
 }
 
