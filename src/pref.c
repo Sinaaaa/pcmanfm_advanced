@@ -33,6 +33,7 @@
 #include "app-config.h"
 #include "desktop.h"
 #include "main-win.h"
+#include "tab-page.h"
 
 #include <glib/gi18n.h>
 #include <string.h>
@@ -3088,6 +3089,66 @@ static void pref_hide_tab_list(GtkNotebook* nb, GtkWidget* tab_list)
     gtk_widget_hide(tab_list);
 }
 
+/* ---- the mouse wheel only scrolls the page ----
+ *
+ * Stops the widget's own scroll handler (which would change its value). The
+ * event counts as not handled, so it goes on to the page's scrolled window. */
+static gboolean pref_no_wheel(GtkWidget* w, GdkEvent* event, gpointer unused)
+{
+    g_signal_stop_emission_by_name(w, "scroll-event");
+    return FALSE;
+}
+
+/* ---- check boxes react on the box only, not on their text ----
+ *
+ * The button takes the pointer through an input window of its own, which
+ * covers all of it. Shrink that window to the part before the label. The
+ * keyboard (Space, mnemonics) is not affected. */
+#if GTK_CHECK_VERSION(3, 0, 0)
+static void pref_check_fit(GtkWidget* btn)
+{
+    GtkWidget* label = gtk_bin_get_child(GTK_BIN(btn));
+    GtkAllocation all, text;
+    int x, width;
+
+    if (!label || !gtk_widget_get_realized(btn))
+        return;
+    gtk_widget_get_allocation(btn, &all);
+    gtk_widget_get_allocation(label, &text);
+    if (gtk_widget_get_direction(btn) == GTK_TEXT_DIR_RTL)
+    {
+        x = text.x + text.width;
+        width = all.x + all.width - x;
+    }
+    else
+    {
+        x = all.x;
+        width = text.x - all.x;
+    }
+    if (width > 0)
+        gdk_window_move_resize(gtk_button_get_event_window(GTK_BUTTON(btn)),
+                               x, all.y, width, all.height);
+}
+#endif
+
+/* apply the two rules above to @w and everything inside it */
+static void pref_limit_pointer(GtkWidget* w, gpointer unused)
+{
+    if (GTK_IS_SPIN_BUTTON(w) || GTK_IS_COMBO_BOX(w) || GTK_IS_SCALE(w))
+        g_signal_connect(w, "scroll-event", G_CALLBACK(pref_no_wheel), NULL);
+#if GTK_CHECK_VERSION(3, 0, 0)
+    /* radio buttons are a subclass of check buttons: left as they are */
+    if (GTK_IS_CHECK_BUTTON(w) && !GTK_IS_RADIO_BUTTON(w))
+    {
+        /* GtkButton moves its window back on each size allocation */
+        g_signal_connect_after(w, "size-allocate", G_CALLBACK(pref_check_fit), NULL);
+        g_signal_connect_after(w, "realize", G_CALLBACK(pref_check_fit), NULL);
+    }
+#endif
+    if (GTK_IS_CONTAINER(w))
+        gtk_container_forall(GTK_CONTAINER(w), pref_limit_pointer, NULL);
+}
+
 /* Every page of the dialog gets a scrolled window of its own, so that the
  * dialog does not have to be as tall as the longest page (the Display tab has
  * grown a lot): it takes the size of its content up to PREF_PAGE_MAX_WIDTH
@@ -3145,6 +3206,7 @@ static void make_pages_scrollable(GtkNotebook* nb)
         box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 0);
         gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
+        fm_scrollbar_hide_idle_slider(bar);
         gtk_notebook_insert_page(nb, box, label, i);
         gtk_widget_show(sw);
         gtk_widget_show(bar);
@@ -3506,6 +3568,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         gtk_notebook_set_show_tabs(notebook, TRUE);
         gtk_notebook_set_scrollable(notebook, TRUE);
         pref_hide_tab_list(notebook, GTK_WIDGET(tab_label_list));
+        pref_limit_pointer(GTK_WIDGET(pref_dlg), NULL); /* wheel and check box clicks, see above */
         pref_compact(GTK_WIDGET(pref_dlg)); /* smaller font, spacing and size requests: see above */
 
         g_signal_connect(pref_dlg, "response", G_CALLBACK(on_response), &pref_dlg);

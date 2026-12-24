@@ -155,6 +155,9 @@ void fm_tab_page_set_zoom_size(FmTabPage *page, guint size);
 void fm_tab_page_zoom_refresh(FmTabPage *page);
 void fm_tab_page_preserve_zoom(FmTabPage *page);
 
+/* hide the slider of @bar, leaving a faint strip, while there is nothing to scroll */
+void fm_scrollbar_hide_idle_slider(GtkWidget *bar);
+
 #if FM_CHECK_VERSION(1, 2, 0)
 #include "pcmanfm-modules.h"
 

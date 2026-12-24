@@ -581,6 +581,56 @@ static void on_search_strip_width_changed(FmAppConfig* cfg, FmTabPage* page)
     search_strip_update(page);
 }
 
+/* ---- no slider while there is nothing to scroll ----
+ *
+ * GTK draws a full length slider then. The bar keeps its place and width,
+ * only its looks change: no slider and a barely visible trough. */
+#if GTK_CHECK_VERSION(3, 20, 0)
+#define BAR_IDLE_CLASS "fm-bar-idle"
+
+static void on_bar_range_changed(GtkAdjustment* adj, GtkWidget* bar)
+{
+    GtkStyleContext* style = gtk_widget_get_style_context(bar);
+    gboolean idle = gtk_adjustment_get_upper(adj) - gtk_adjustment_get_lower(adj)
+                    <= gtk_adjustment_get_page_size(adj) + 0.5;
+
+    if (idle == gtk_style_context_has_class(style, BAR_IDLE_CLASS))
+        return;
+    if (idle)
+        gtk_style_context_add_class(style, BAR_IDLE_CLASS);
+    else
+        gtk_style_context_remove_class(style, BAR_IDLE_CLASS);
+    gtk_widget_queue_draw(bar);
+}
+#endif
+
+void fm_scrollbar_hide_idle_slider(GtkWidget* bar)
+{
+#if GTK_CHECK_VERSION(3, 20, 0)
+    static GtkCssProvider* css = NULL;
+    GtkAdjustment* adj = gtk_range_get_adjustment(GTK_RANGE(bar));
+
+    if (!css)
+    {
+        css = gtk_css_provider_new();
+        gtk_css_provider_load_from_data(css,
+            "scrollbar." BAR_IDLE_CLASS " { background-image: none; box-shadow: none;"
+            " border-color: transparent; background-color: alpha(currentColor, 0.06); }"
+            "scrollbar." BAR_IDLE_CLASS " contents, scrollbar." BAR_IDLE_CLASS " trough"
+            " { background: none; box-shadow: none; border-color: transparent; }"
+            /* GTK ignores "opacity" on the slider */
+            "scrollbar." BAR_IDLE_CLASS " slider { background: none; box-shadow: none;"
+            " border-color: transparent; outline-color: transparent; }", -1, NULL);
+        /* above the user's gtk.css and the rules of the Preferences dialog */
+        gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
+                                                  GTK_STYLE_PROVIDER(css),
+                                                  GTK_STYLE_PROVIDER_PRIORITY_USER + 2);
+    }
+    g_signal_connect_object(adj, "changed", G_CALLBACK(on_bar_range_changed), bar, 0);
+    on_bar_range_changed(adj, bar);
+#endif
+}
+
 /* Put @fv into a new pane with a scrollbar next to it; returns the pane.
  * The pane also holds the search strip, hidden until search_strip_update()
  * shows it in a search tab. */
@@ -626,6 +676,7 @@ static GtkWidget* view_pane_new(FmFolderView* fv)
      * scrollbar laid out before that misses the change and shows a full
      * height slider until the first scroll. */
     watch_bar_drag(bar);
+    fm_scrollbar_hide_idle_slider(bar);
     watch_bar_drag(hbar);
     gtk_grid_attach(GTK_GRID(pane), hbar, 1, 1, 1, 1);
     gtk_grid_attach(GTK_GRID(pane), bar, 2, 0, 1, 1);
@@ -6346,11 +6397,37 @@ static void icon_square_install_hook(void)
     klass->render = icon_square_render;
 }
 
+/* ---- no popup with the file name on hover ----
+ *
+ * libfm's text renderer sets the name of the hovered file as the tooltip of
+ * the whole view each time it draws it. The tooltip is refused here, before
+ * GTK's own handler can show that text. */
+static gboolean on_view_query_tooltip(GtkWidget* view, gint x, gint y, gboolean keyboard,
+                                      GtkTooltip* tooltip, gpointer user_data)
+{
+    g_signal_stop_emission_by_name(view, "query-tooltip");
+    return FALSE;
+}
+
+/* once per inner view; libfm makes a new one on view mode changes */
+static void view_tooltip_block(FmTabPage* page)
+{
+    GtkWidget* inner = page->folder_view && GTK_IS_BIN(page->folder_view)
+        ? gtk_bin_get_child(GTK_BIN(page->folder_view)) : NULL;
+
+    if (inner && GTK_IS_VIEWPORT(inner))
+        inner = gtk_bin_get_child(GTK_BIN(inner));
+    if (inner && !g_signal_handler_find(inner, G_SIGNAL_MATCH_FUNC, 0, 0, NULL,
+                                        (gpointer)on_view_query_tooltip, NULL))
+        g_signal_connect(inner, "query-tooltip", G_CALLBACK(on_view_query_tooltip), NULL);
+}
+
 /* everything that is set on the label renderers of the file view; called after each
  * change of the view, its model, its zoom or its columns */
 static void view_labels_update(FmTabPage* page)
 {
     search_strip_update(page); /* empty strip left of the search results */
+    view_tooltip_block(page);
     view_spacing_apply(page);
     view_font_apply(page);
     name_trunc_update(page);
