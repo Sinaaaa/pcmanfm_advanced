@@ -75,6 +75,8 @@ char* fm_statusbar_font = NULL;
 gint fm_statusbar_height = 0;
 char* fm_location_font = NULL; /* font of the location bar; NULL = the theme's */
 gint fm_toolbar_icon_size = 0; /* pixel size of the toolbar icons and size buttons; 0 = the theme's */
+gint fm_location_text_offset = 0; /* key location_text_offset: pixels the location bar text is pushed down, -10..10; negative up (main-win.c) */
+gint fm_zoom_text_offset = 0; /* key zoom_text_offset: same, for the S/M/L/H button text */
 char* fm_tabs_font = NULL; /* font of the tab labels; NULL = the theme's */
 gint fm_menu_item_gap = 2; /* space between the entries of the popup menus, in pixels (main-win.c) */
 gint fm_mark_strip_width = 132; /* width of the color strips in View > Marks, in pixels (main-win.c) */
@@ -615,6 +617,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     g_free(fm_location_font);
     fm_location_font = NULL;
     fm_toolbar_icon_size = 0;
+    fm_location_text_offset = fm_zoom_text_offset = 0;
     g_free(fm_tabs_font);
     fm_tabs_font = NULL;
     fm_tab_height = 0;
@@ -934,6 +937,10 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
         }
         fm_key_file_get_int(kf, "ui", "toolbar_icon_size", &fm_toolbar_icon_size);
         fm_toolbar_icon_size = CLAMP(fm_toolbar_icon_size, 0, 64);
+        fm_key_file_get_int(kf, "ui", "location_text_offset", &fm_location_text_offset);
+        fm_location_text_offset = CLAMP(fm_location_text_offset, -10, 10);
+        fm_key_file_get_int(kf, "ui", "zoom_text_offset", &fm_zoom_text_offset);
+        fm_zoom_text_offset = CLAMP(fm_zoom_text_offset, -10, 10);
         sf = g_key_file_get_string(kf, "ui", "menubar_font", NULL);
         if (sf)
         {
@@ -1502,6 +1509,8 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         if (fm_location_font && fm_location_font[0])
             g_string_append_printf(buf, "location_font=%s\n", fm_location_font);
         g_string_append_printf(buf, "toolbar_icon_size=%d\n", fm_toolbar_icon_size);
+        g_string_append_printf(buf, "location_text_offset=%d\nzoom_text_offset=%d\n",
+                               fm_location_text_offset, fm_zoom_text_offset);
         g_string_append_printf(buf, "cut_label_color=#%06X\n", fm_cut_label_rgb & 0xffffff);
         if (fm_menubar_font && fm_menubar_font[0])
             g_string_append_printf(buf, "menubar_font=%s\n", fm_menubar_font);

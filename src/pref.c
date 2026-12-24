@@ -898,6 +898,8 @@ extern gint fm_menu_item_gap;
 extern gint fm_mark_strip_width;
 extern char* fm_location_font;
 extern gint fm_toolbar_icon_size;
+extern gint fm_location_text_offset;
+extern gint fm_zoom_text_offset;
 extern gint fm_statusbar_height;
 
 static GtkWidget* find_vbox(GtkWidget* w)
@@ -1717,6 +1719,14 @@ static void on_toolbar_icon_size_set(GtkSpinButton* spin, gpointer unused)
     fm_config_emit_changed(fm_config, "toolbar_style");
 }
 
+/* the text offsets of the location bar and of the S/M/L/H buttons: pixels
+ * pushed down, negative up; the spin button carries the variable */
+static void on_toolbar_text_offset_set(GtkSpinButton* spin, gint* offset)
+{
+    *offset = gtk_spin_button_get_value_as_int(spin);
+    fm_config_emit_changed(fm_config, "toolbar_style");
+}
+
 extern void fm_main_win_set_zoom_level_size(int level, int new_size); /* main-win.c */
 
 /* sets the size of the level and updates the views that show it, right away */
@@ -1951,6 +1961,42 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), btn, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    /* how far the location bar text is pushed down (negative: up) */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Location bar text _offset (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(-10, 10, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_location_text_offset);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Pixels the text of the location bar is pushed down; "
+                                       "negative pushes it up, 0 is where the theme centers it"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_toolbar_text_offset_set),
+                     &fm_location_text_offset);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    /* same, for the text of the S/M/L/H buttons */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("S/M/L/H text o_ffset (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(-10, 10, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_zoom_text_offset);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Pixels the text of the S/M/L/H buttons is pushed down; "
+                                       "negative pushes it up, 0 is where the theme centers it"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_toolbar_text_offset_set),
+                     &fm_zoom_text_offset);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);

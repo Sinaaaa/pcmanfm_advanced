@@ -65,6 +65,8 @@ extern gint fm_menu_item_gap; /* app-config.c: Preferences > Display */
 extern gint fm_mark_strip_width; /* app-config.c: Preferences > Display */
 extern char* fm_location_font;
 extern gint fm_toolbar_icon_size;
+extern gint fm_location_text_offset; /* app-config.c: Preferences > Display */
+extern gint fm_zoom_text_offset; /* app-config.c: Preferences > Display */
 
 #if GTK_CHECK_VERSION(3, 0, 0)
 static void fm_main_win_destroy(GtkWidget *object);
@@ -1602,29 +1604,52 @@ static GtkCssProvider *toolbar_provider = NULL;
 static void toolbar_style_reload(void)
 {
     char *font, *css, *zoom = NULL;
+    int loc = fm_location_text_offset; /* pixels the location text is pushed down */
+    int pad_top, pad_bottom, margin_top, margin_bottom;
 
     if (!toolbar_provider)
         return;
     font = font_to_css(fm_location_font, 0, TRUE); /* no font set: the theme's */
     /* the size buttons (S, M, XL, XXL) take the font of the location bar; their
-     * size follows the icon size, and their buttons shrink with it */
+     * size follows the icon size, and their buttons shrink with it. Their text
+     * is pushed down by fm_zoom_text_offset (negative: up) with margins of
+     * opposite signs, which shift the label without changing the height it
+     * asks for. */
     if (fm_toolbar_icon_size > 0)
-        zoom = g_strdup_printf(".fm-zoom-label {%s font-size: %dpx; }"
+        zoom = g_strdup_printf(".fm-zoom-label {%s font-size: %dpx;"
+                               "  margin-top: %dpx;"
+                               "  margin-bottom: %dpx; }"
                                "toolbar button {"
                                "  padding: 1px 3px;"
                                "  margin: 0px;"
                                "  min-width: 0px;"
                                "  min-height: 0px;"
                                "}",
-                               font, MAX(7, fm_toolbar_icon_size * 6 / 10 + 3)); /* 60% of the icon size, plus 3px */
+                               font, MAX(7, fm_toolbar_icon_size * 6 / 10 + 3), /* 60% of the icon size, plus 3px */
+                               fm_zoom_text_offset, -fm_zoom_text_offset);
     else
-        zoom = g_strdup_printf(".fm-zoom-label {%s}", font);
+        zoom = g_strdup_printf(".fm-zoom-label {%s"
+                               "  margin-top: %dpx;"
+                               "  margin-bottom: %dpx; }",
+                               font, fm_zoom_text_offset, -fm_zoom_text_offset);
+    /* The entry text is centered in the area inside its padding, so top and
+     * bottom padding differing by twice loc move it by loc. Padding cannot
+     * be negative: past 1px the total padding grows, and a negative margin
+     * on the far side keeps the tool bar from growing with it (the entry
+     * box then sticks out by that much on that side instead). The path bar
+     * button labels are shifted with margins, like the size buttons. */
+    pad_top = MAX(0, 1 + loc);
+    pad_bottom = MAX(0, 1 - loc);
+    margin_top = loc < -1 ? loc + 1 : 0;
+    margin_bottom = loc > 1 ? 1 - loc : 0;
     css = g_strdup_printf(".fm-location {%s}"
                           "entry.fm-location {"
-                          "  padding-top: 1px;"
-                          "  padding-bottom: 1px;"
-                          "  margin-top: 0px;"
-                          "  margin-bottom: 0px;"
+                          "  padding-top: %dpx;"
+                          "  padding-bottom: %dpx;"
+                          "  padding-left: 4px;" /* half the theme's 8px */
+                          "  padding-right: 4px;"
+                          "  margin-top: %dpx;"
+                          "  margin-bottom: %dpx;"
                           "  min-height: 0px;"
                           "}"
                           ".fm-location button {"
@@ -1632,7 +1657,12 @@ static void toolbar_style_reload(void)
                           "  padding-bottom: 0px;"
                           "  min-height: 0px;"
                           "}"
-                          "%s", font, zoom ? zoom : "");
+                          ".fm-location button label {"
+                          "  margin-top: %dpx;"
+                          "  margin-bottom: %dpx;"
+                          "}"
+                          "%s", font, pad_top, pad_bottom, margin_top, margin_bottom,
+                          loc, -loc, zoom ? zoom : "");
     gtk_css_provider_load_from_data(toolbar_provider, css, -1, NULL);
     g_free(css);
     g_free(font);
