@@ -976,6 +976,7 @@ static void add_veil_row(GtkWidget* box, const char* text, const char* tip,
     gtk_box_pack_start(GTK_BOX(row), speed, FALSE, FALSE, 0);
 
     g_signal_connect(btn, "toggled", G_CALLBACK(on_veil_toggled), speed);
+    gtk_widget_set_margin_start(row, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(row, margin_top);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
@@ -1064,6 +1065,7 @@ static void init_drop_rebuild_row(GtkBuilder* builder)
                                        "again. Thumbnails are not reloaded. When this is off, nothing "
                                        "is done after a drag and drop."));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(btn), fm_drop_rebuild);
+    gtk_widget_set_margin_start(btn, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(btn, 6);
     gtk_box_pack_start(GTK_BOX(box), btn, FALSE, FALSE, 0);
 
@@ -1086,6 +1088,7 @@ static void init_drop_rebuild_row(GtkBuilder* builder)
                                             "folder icon. Can be undone with Ctrl+Z."));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(complete), fm_drop_complete_failed);
     g_signal_connect(complete, "toggled", G_CALLBACK(on_drop_complete_toggled), NULL);
+    gtk_widget_set_margin_start(complete, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(complete, 6);
     gtk_box_pack_start(GTK_BOX(box), complete, FALSE, FALSE, 0);
 
@@ -1139,6 +1142,7 @@ static void init_search_keys_row(GtkBuilder* builder)
                                        "opens Catfish. On: the other way round."));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(btn), fm_catfish_on_ctrl_f);
     g_signal_connect(btn, "toggled", G_CALLBACK(on_catfish_ctrl_f_toggled), NULL);
+    gtk_widget_set_margin_start(btn, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(btn, 6);
     gtk_box_pack_start(GTK_BOX(box), btn, FALSE, FALSE, 0);
     gtk_widget_show_all(btn);
@@ -1211,6 +1215,7 @@ static void init_rubber_speed_row(GtkBuilder* builder)
     g_signal_connect(spin, "value-changed", G_CALLBACK(on_rubber_speed_changed), NULL);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), spin, FALSE, FALSE, 0);
+    gtk_widget_set_margin_start(row, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(row, 3);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
@@ -1261,10 +1266,12 @@ static void init_rubber_rate_row(GtkBuilder* builder)
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(sync), fm_rubber_scroll_sync);
     gtk_widget_set_sensitive(row, !fm_rubber_scroll_sync);
     g_signal_connect(sync, "toggled", G_CALLBACK(on_rubber_sync_toggled), row);
+    gtk_widget_set_margin_start(sync, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(sync, 6);
     gtk_box_pack_start(GTK_BOX(box), sync, FALSE, FALSE, 0);
     gtk_widget_show_all(sync);
 
+    gtk_widget_set_margin_start(row, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(row, 3);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
@@ -1322,6 +1329,7 @@ static void init_rubber_ramp_row(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(row), spins, FALSE, FALSE, 0);
 
     g_signal_connect(check, "toggled", G_CALLBACK(on_rubber_ramp_toggled), spins);
+    gtk_widget_set_margin_start(row, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(row, 3);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
@@ -1349,6 +1357,7 @@ static void init_tame_thumbnailers_row(GtkBuilder* builder)
                                          "failed before."));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_tame_thumbnailers);
     g_signal_connect(check, "toggled", G_CALLBACK(on_tame_thumbnailers_toggled), NULL);
+    gtk_widget_set_margin_start(check, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(check, 6);
     gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
     gtk_widget_show_all(check);
@@ -1382,6 +1391,7 @@ static void init_sel_size_limit_row(GtkBuilder* builder)
     g_signal_connect(spin, "value-changed", G_CALLBACK(on_sel_size_limit_changed), NULL);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), spin, FALSE, FALSE, 0);
+    gtk_widget_set_margin_start(row, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
@@ -1416,6 +1426,7 @@ static void init_open_confirm_row(GtkBuilder* builder)
     g_signal_connect(spin, "value-changed", G_CALLBACK(on_open_confirm_limit_changed), NULL);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), spin, FALSE, FALSE, 0);
+    gtk_widget_set_margin_start(row, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
@@ -1497,6 +1508,7 @@ static void init_sel_size_staged_row(GtkBuilder* builder)
                                        "the program is unresponsive while it runs; the status bar says so."));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(btn), fm_sel_size_staged);
     g_signal_connect(btn, "toggled", G_CALLBACK(on_sel_size_staged_toggled), NULL);
+    gtk_widget_set_margin_start(btn, 6); /* same inset as the frame items */
     gtk_widget_set_margin_top(btn, 3);
     gtk_box_pack_start(GTK_BOX(box), btn, FALSE, FALSE, 0);
     gtk_widget_show_all(btn);
@@ -2536,8 +2548,16 @@ static void pref_compact_widget(GtkWidget* w)
         if (gtk_widget_get_margin_bottom(w) > margin_cap)
             gtk_widget_set_margin_bottom(w, margin_cap);
     }
-    if (gtk_widget_get_margin_start(w) > 18)
-        gtk_widget_set_margin_start(w, 18);
+    {
+        /* the drop-refresh subitem is inset 6 + 18, past the usual cap */
+        int start_cap = 18;
+
+        if (GTK_IS_CHECK_BUTTON(w) && gtk_button_get_label(GTK_BUTTON(w)) &&
+            strstr(gtk_button_get_label(GTK_BUTTON(w)), "Make a new view"))
+            start_cap = 24;
+        if (gtk_widget_get_margin_start(w) > start_cap)
+            gtk_widget_set_margin_start(w, start_cap);
+    }
     if (gtk_widget_get_margin_end(w) > 18)
         gtk_widget_set_margin_end(w, 18);
 
@@ -2691,10 +2711,19 @@ static void pref_compact_widget(GtkWidget* w)
     if (GTK_IS_SCROLLED_WINDOW(w))
     {
 #if GTK_CHECK_VERSION(3, 22, 0)
+        GtkWidget* child = gtk_bin_get_child(GTK_BIN(w));
+        const char* name = child ? gtk_buildable_get_name(GTK_BUILDABLE(child)) : NULL;
+        /* the Modules lists are empty by default and their pref.ui
+         * size request was cleared above, so without a minimum
+         * content height they collapse to nothing */
+        gboolean modules = name && (strcmp(name, "modules_blacklist") == 0 ||
+                                    strcmp(name, "modules_whitelist") == 0);
+
         gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(w), TRUE);
         gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(w), TRUE);
         gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(w), 0);
-        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(w), 0);
+        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(w),
+                                                   modules ? 72 : 0);
 #endif
         gtk_scrolled_window_set_overlay_scrolling(GTK_SCROLLED_WINDOW(w), FALSE);
         gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(w), GTK_SHADOW_NONE);
@@ -2705,6 +2734,26 @@ static void pref_compact_widget(GtkWidget* w)
     if (GTK_IS_TREE_VIEW(w))
     {
         GList *cols = gtk_tree_view_get_columns(GTK_TREE_VIEW(w)), *l;
+        const char* name = gtk_buildable_get_name(GTK_BUILDABLE(w));
+
+        if (name && (strcmp(name, "modules_blacklist") == 0 ||
+                     strcmp(name, "modules_whitelist") == 0))
+        {
+            GtkWidget* parent = gtk_widget_get_parent(w);
+
+            /* the box matched modules may show up in: theme base
+             * color and the stock inset shadow, see the CSS below */
+            gtk_style_context_add_class(gtk_widget_get_style_context(w),
+                                        "fm-pref-modules-list");
+            gtk_widget_set_size_request(w, -1, 72);
+            if (parent && GTK_IS_SCROLLED_WINDOW(parent))
+            {
+                gtk_style_context_add_class(gtk_widget_get_style_context(parent),
+                                            "fm-pref-modules-list");
+                gtk_scrolled_window_set_shadow_type(GTK_SCROLLED_WINDOW(parent),
+                                                    GTK_SHADOW_IN);
+            }
+        }
 
         for (l = cols; l; l = l->next)
         {
@@ -2979,6 +3028,8 @@ static void pref_compact(GtkWidget* dlg)
             ".fm-pref-compact scrolledwindow, .fm-pref-compact viewport { padding: 0; margin: 0; }"
             ".fm-pref-compact treeview.view cell { padding: 1px 4px; min-height: 0; }"
             ".fm-pref-compact treeview.view header button { padding: 1px 4px; }"
+            ".fm-pref-compact .fm-pref-modules-list"
+            " { background-color: @theme_base_color; color: @theme_text_color; }"
             ".fm-pref-compact scrollbar { min-width: 9px; min-height: 9px; padding: 0; margin: 0; }"
             ".fm-pref-compact scrollbar slider { min-width: 7px; min-height: 7px; margin: 1px; padding: 0; }"
             ".fm-pref-compact scrollbar button { min-width: 0; min-height: 0; padding: 0; margin: 0; }"
