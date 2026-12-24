@@ -1,3 +1,6 @@
+!DESKTOP mode is not supported by this fork. I have not taken steps to intentionally break it, however there are a plethora of deep changes & I have not done any testing of this at all,
+it would surprise me if it worked perfectly & wouldn't surprise me at all if pcmanfm just dumped its core when testing this.  
+
 I use Arch BTW dependencies: (you can figure this out on your own on Debian or whatever)
 pacman -S libfm-gtk3 libfm intltool libnotify
 
