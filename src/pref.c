@@ -2546,9 +2546,9 @@ static void themes_tab_show_status(GtkWidget* status,
              || g_strcmp0(fm_theme_name, "nordic") == 0
              || g_strcmp0(fm_theme_name, "nordic-darker") == 0)
         text = g_strdup_printf(_("%s stylesheet not found: "
-                                 "themes/%s/gtk-3.0/gtk.css next to the "
-                                 "program or in a folder above it. The "
-                                 "system theme is shown instead."),
+                                 "themes/%s/gtk-3.0/gtk.css in the "
+                                 "installed data folder. The system "
+                                 "theme is shown instead."),
                                display, theme_dir);
     else
         text = g_strdup(_("The system GTK theme is used as it is."));
@@ -2610,9 +2610,10 @@ static void init_themes_tab(GtkBuilder* builder)
     g_free(system_name);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), combo);
     gtk_widget_set_tooltip_text(combo,
-            _("Nordic Bluish and Nordic Darker are bundled with the "
-              "program in themes/nordic and themes/nordic-darker. "
-              "System leaves the GTK theme of the desktop in place."));
+            _("Nordic Bluish and Nordic Darker are installed with "
+              "the program, in themes/nordic and "
+              "themes/nordic-darker in its data folder. System "
+              "leaves the GTK theme of the desktop in place."));
     gtk_combo_box_set_active(GTK_COMBO_BOX(combo),
             fm_theme_name && g_strcmp0(fm_theme_name, "nordic") == 0
             ? 0
