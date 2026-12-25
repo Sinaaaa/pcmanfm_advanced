@@ -9,7 +9,8 @@ pacman -S libfm-gtk3 libfm intltool libnotify
 
 If you use gpaste, it's better to just not use pcmanfm at all! (it ruins copy pasting in pcmanfm, fork and vanilla)
 
-After git cloning, cd into the pcmanfm_with_working_search_and_gio_trash folder & then run:
+git clone https://github.com/Sinaaaa/pcmanfm_advanced
+cd pcmanfm_advanced
 ./autogen.sh
 ./configure --prefix=/usr/local --with-gtk=3          (gtk 2 & whatever else is not really supported by this fork)
 make -j"$(nproc)"
