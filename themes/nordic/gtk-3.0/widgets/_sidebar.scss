@@ -163,7 +163,7 @@ placessidebar{
           label { color: $selected_bg_color; }
 					background-color: transparent;
 
-          @include sidebar_bg(right, transparentize($selected_bg_color, 0.3), rgba(65,67,75,0));
+          @include sidebar_bg(right, $selected_bg_color, rgba(65,67,75,0));
           &:dir(rtl) { @include sidebar_bg(left, transparentize($selected_bg_color, 0.3), rgba(65,67,75,0)); }
 					
           &:hover{
@@ -174,7 +174,7 @@ placessidebar{
 						}
           }
           &:backdrop{
-            color: $backdrop_fg_color;
+            color: $backdrop_selected_fg_color;
             .sidebar-icon {
               -gtk-icon-shadow: none;  
             }

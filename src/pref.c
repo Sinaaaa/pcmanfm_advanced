@@ -2524,10 +2524,10 @@ static void themes_tab_show_status(GtkWidget* status, gboolean nordic_missing)
     char* text;
 
     if (path)
-        text = g_strdup_printf(_("Nordic stylesheet: %s"), path);
+        text = g_strdup_printf(_("Nordic Bluish stylesheet: %s"), path);
     else if (nordic_missing || !fm_theme_name
              || g_strcmp0(fm_theme_name, "nordic") == 0)
-        text = g_strdup(_("Nordic stylesheet not found: "
+        text = g_strdup(_("Nordic Bluish stylesheet not found: "
                           "themes/nordic/gtk-3.0/gtk.css next to the program "
                           "or in a folder above it. The system theme is "
                           "shown instead."));
@@ -2576,7 +2576,7 @@ static void init_themes_tab(GtkBuilder* builder)
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new_with_mnemonic(_("_Theme:"));
     combo = gtk_combo_box_text_new();
-    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), _("Nordic"));
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), _("Nordic Bluish"));
     g_object_get(gtk_settings_get_default(), "gtk-theme-name",
                  &system_name, NULL);
     system_label = system_name && *system_name
@@ -2587,7 +2587,7 @@ static void init_themes_tab(GtkBuilder* builder)
     g_free(system_name);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), combo);
     gtk_widget_set_tooltip_text(combo,
-            _("Nordic is bundled with the program in themes/nordic. "
+            _("Nordic Bluish is bundled with the program in themes/nordic. "
               "System leaves the GTK theme of the desktop in place."));
     gtk_combo_box_set_active(GTK_COMBO_BOX(combo),
             fm_theme_name && g_strcmp0(fm_theme_name, "system") == 0 ? 1 : 0);
