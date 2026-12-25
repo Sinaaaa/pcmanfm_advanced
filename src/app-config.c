@@ -68,6 +68,11 @@ char* fm_theme_name = NULL; /* key theme in [ui]: "nordic-darker" (bundled,
                              * the default when NULL), "nordic" (Nordic
                              * Bluish), "system", or "gtk:<name>" for an
                              * installed GTK3 theme (pcmanfm.c, pref.c) */
+char* fm_icon_theme_name = NULL; /* key icon_theme in [ui]:
+                                  * "pcmanfm_a_dark_theme" (bundled in
+                                  * icons/pcmanfm_a_dark_theme, the
+                                  * default when NULL) or "system"
+                                  * (pcmanfm.c, pref.c) */
 /* keys square_bg_auto_delta, icon_label_background_auto_delta: levels
  * added to that theme color, -50..50 (tab-page.c) */
 gint fm_square_bg_auto_delta = 6;
@@ -877,6 +882,12 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
         g_free(fm_theme_name);
         fm_theme_name = tmp;
     }
+    tmp = g_key_file_get_string(kf, "ui", "icon_theme", NULL);
+    if (tmp)
+    {
+        g_free(fm_icon_theme_name);
+        fm_icon_theme_name = tmp;
+    }
     fm_key_file_get_int(kf, "ui", "square_bg_auto_delta", &fm_square_bg_auto_delta);
     fm_key_file_get_int(kf, "ui", "icon_label_background_auto_delta",
                         &fm_icon_label_bg_auto_delta);
@@ -1526,6 +1537,9 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
                                fm_square_bg_auto, fm_icon_label_bg_auto,
                                fm_square_bg_auto_delta, fm_icon_label_bg_auto_delta);
         g_string_append_printf(buf, "theme=%s\n", fm_theme_name ? fm_theme_name : "nordic-darker");
+        g_string_append_printf(buf, "icon_theme=%s\n",
+                               fm_icon_theme_name ? fm_icon_theme_name
+                                                  : "pcmanfm_a_dark_theme");
         g_string_append_printf(buf, "view_column_gap=%d\nview_row_gap=%d\n", fm_view_column_gap, fm_view_row_gap);
         g_string_append_printf(buf, "icon_size_s=%d\nicon_size_m=%d\nicon_size_xl=%d\nicon_size_xxl=%d\n",
                                fm_zoom_sizes[0], fm_zoom_sizes[1], fm_zoom_sizes[2], fm_zoom_sizes[3]);

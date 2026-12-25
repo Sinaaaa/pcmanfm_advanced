@@ -55,6 +55,12 @@ const char* pcmanfm_theme_css_path(void); /* stylesheet in use, or NULL */
 /* Installed GTK3 theme names, sorted; scans the theme folders, so
  * call only when the Themes tab is shown. Caller unrefs. */
 GPtrArray* pcmanfm_list_system_themes(void);
+/* Preferences > Themes > Icon theme: apply fm_icon_theme_name
+ * (app-config.c). FALSE only when the bundled icon theme was
+ * asked for but not found. */
+gboolean pcmanfm_apply_icon_theme(void);
+const char* pcmanfm_icon_theme_dir(void); /* bundled dir in use, or NULL */
+const char* pcmanfm_system_icon_theme_name(void); /* desktop's, or NULL */
 
 gboolean pcmanfm_can_open_path_in_terminal(FmPath* dir);
 void pcmanfm_open_folder_in_terminal(GtkWindow* parent, FmPath* dir);
