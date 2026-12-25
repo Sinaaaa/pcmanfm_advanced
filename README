@@ -4,10 +4,13 @@ it would surprise me if it worked perfectly & wouldn't surprise me at all if pcm
 As of right now, pcmanfm is a bit unstable. Meaning every once in a while it crashes randomly. (not sure if how much more frequent this is compared to vanilla pcmanfm though, maybe not by much really)
 I plan to over time debug as many of these as possible, but there are A TON of libfm bugs & even armed with Chat it's hard to accurately determine what does a coredump mean exactly. 
 
-I use Arch BTW dependencies: (you can figure this out on your own on Debian or whatever)
-pacman -S libfm-gtk3 libfm intltool libnotify
+I use Arch BTW dependencies:
+(you can figure this out on your own on Debian or whatever)
+sudo pacman -S libfm-gtk3 libfm intltool libnotify
 
 If you use gpaste, it's better to just not use pcmanfm at all! (it ruins copy pasting in pcmanfm, fork and vanilla)
+
+Install:
 
 git clone https://github.com/Sinaaaa/pcmanfm_advanced
 cd pcmanfm_advanced
