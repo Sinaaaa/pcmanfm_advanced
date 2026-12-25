@@ -27,6 +27,7 @@
 
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
+#include <fontconfig/fontconfig.h>
 #include <stdio.h>
 #include <glib/gi18n.h>
 
@@ -772,6 +773,38 @@ static void on_config_changed(FmAppConfig *cfg, gpointer _unused)
     pcmanfm_save_config(FALSE);
 }
 
+/* The fonts the default conf names, bundled below
+ * PACKAGE_DATA_DIR/fonts with their licence files. They are
+ * registered as application fonts, so they resolve by family
+ * name ("SauceCodePro Nerd Font", "FiraCode Nerd Font
+ * Propo", ...) without being installed system-wide or copied
+ * anywhere. A missing file is simply skipped by fontconfig,
+ * and the family then falls back like any uninstalled font.
+ * Registered before GTK starts, so Pango sees them from the
+ * first widget on. */
+static void register_bundled_fonts(void)
+{
+    static const char* const fonts[] = {
+        "SauceCodeProNerdFont-Regular.ttf",
+        "SauceCodeProNerdFont-Bold.ttf",
+        "FiraCodeNerdFont-Bold.ttf",
+        "FiraCodeNerdFontPropo-Bold.ttf",
+        NULL
+    };
+    FcConfig* config = FcConfigGetCurrent();
+    int i;
+
+    if(!config)
+        return;
+    for(i = 0; fonts[i]; i++)
+    {
+        char* path = g_build_filename(PACKAGE_DATA_DIR, "fonts",
+                                      fonts[i], NULL);
+        FcConfigAppFontAddFile(config, (const FcChar8*)path);
+        g_free(path);
+    }
+}
+
 int main(int argc, char** argv)
 {
     FmConfig* config;
@@ -786,6 +819,8 @@ int main(int argc, char** argv)
     bind_textdomain_codeset ( GETTEXT_PACKAGE, "UTF-8" );
     textdomain ( GETTEXT_PACKAGE );
 #endif
+
+    register_bundled_fonts();
 
     /* initialize GTK+ and parse the command line arguments */
     if(G_UNLIKELY(!gtk_init_with_args(&argc, &argv, " ", opt_entries, GETTEXT_PACKAGE, &err)))

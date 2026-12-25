@@ -95,7 +95,7 @@ PKG_CHECK_MODULES(GIO, [$gio_modules])
 AC_SUBST(GIO_CFLAGS)
 AC_SUBST(GIO_LIBS)
 
-fm_modules="$gio_modules glib-2.0 pango >= 1.20.0 libfm >= 1.0"
+fm_modules="$gio_modules glib-2.0 pango >= 1.20.0 fontconfig libfm >= 1.0"
 case "$ac_with_gtk" in
     3|3.*)
         CFLAGS="$CFLAGS -Wno-deprecated-declarations"

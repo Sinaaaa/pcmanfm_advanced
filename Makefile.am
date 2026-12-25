@@ -825,3 +825,21 @@ nobase_dist_pkgdata_DATA += \
 	icons/pcmanfm_a_dark_theme/scalable/places/user-desktop.svg \
 	icons/pcmanfm_a_dark_theme/scalable/places/user-home.svg \
 	$(NULL)
+
+# Bundled fonts named by the default conf (data/pcmanfm.conf),
+# with their licence files. Installed below $(datadir)/pcmanfm
+# like the themes and icons, keeping the layout:
+# share/pcmanfm/fonts/<file>. Registered as application fonts
+# at startup (register_bundled_fonts in src/pcmanfm.c), never
+# copied into the user's font folders. Explicit list, as
+# automake wants it for make dist.
+nobase_dist_pkgdata_DATA += \
+	fonts/SauceCodeProNerdFont-Regular.ttf \
+	fonts/SauceCodeProNerdFont-Bold.ttf \
+	fonts/FiraCodeNerdFont-Bold.ttf \
+	fonts/FiraCodeNerdFontPropo-Bold.ttf \
+	fonts/LICENSE-SauceCodePro.txt \
+	fonts/LICENSE-FiraCode.txt \
+	fonts/LICENSE-NerdFonts.txt \
+	fonts/LICENSE-audit-NerdFonts.md \
+	$(NULL)

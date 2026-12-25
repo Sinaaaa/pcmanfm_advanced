@@ -1144,6 +1144,45 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_bool(kf, "ui", "pathbar_mode_buttons", &cfg->pathbar_mode_buttons);
 }
 
+/* First run of the default profile: if the user has no
+ * conf yet (neither the profile one nor the old-style one
+ * the migration below looks for), seed it from the bundled
+ * PACKAGE_DATA_DIR/pcmanfm.conf, so a fresh install starts
+ * with this fork's settings instead of the stock defaults.
+ * An existing conf is never touched, so changes made later
+ * persist, and deleting the conf reseeds it. Other
+ * profiles are not seeded. A missing bundled file (running
+ * uninstalled from the build tree) just means no seeding. */
+static void seed_default_profile(const char* name, const char* old_name)
+{
+    char* user_path;
+    char* old_path;
+    char* contents = NULL;
+    gsize length = 0;
+
+    if(strcmp(name, "default") != 0)
+        return;
+    user_path = g_build_filename(g_get_user_config_dir(),
+                                 PCMANFM_CONFIG_SUBDIR, name,
+                                 "pcmanfm.conf", NULL);
+    old_path = g_strconcat(g_get_user_config_dir(), "/",
+                           PCMANFM_CONFIG_SUBDIR, "/", old_name,
+                           ".conf", NULL);
+    if(!g_file_test(user_path, G_FILE_TEST_EXISTS)
+       && !g_file_test(old_path, G_FILE_TEST_EXISTS)
+       && g_file_get_contents(PACKAGE_DATA_DIR "/pcmanfm.conf",
+                              &contents, &length, NULL))
+    {
+        char* dir = g_path_get_dirname(user_path);
+        if(g_mkdir_with_parents(dir, 0700) == 0)
+            g_file_set_contents(user_path, contents, length, NULL);
+        g_free(dir);
+        g_free(contents);
+    }
+    g_free(old_path);
+    g_free(user_path);
+}
+
 void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
 {
     const gchar * const *dirs, * const *dir;
@@ -1156,6 +1195,8 @@ void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
         name = "default";
         old_name = "pcmanfm"; /* for compatibility with old versions. */
     }
+
+    seed_default_profile(name, old_name);
 
     /* load system-wide settings */
     dirs = g_get_system_config_dirs();
