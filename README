@@ -120,4 +120,4 @@ then this size selection will be remembered, alas this is also a somewhat janky 
 All applicable rights & credit goes to the original pcmanfm creators. (https://github.com/lxde/pcmanfm?tab=GPL-2.0-1-ov-file GPL 2 licence) 
 The odds that anyone else would have an interest in this are not very high, but just in case I have to proclaim, this fork comes with no warranty.
 I have tried to make it daily drivable & it seems that way as of writing this, but I wouldn't use the term 
-production ready for sure.
+production ready for sure. (though to be fair I would dare claim that the original pcmanfm as of today is less so on a modern computer)
