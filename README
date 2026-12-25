@@ -90,6 +90,8 @@ Opinionated changes:
 In the end -despite what I originally planned to do- ended up making pcmanfm very customizable. In preferences>display you can change nearly all fonts & font sizes for the various ui elmenets that display 
 text at all. Some of them inherit from another's setting & I'm too lazy to list it all here, it's easy to figure out anyway. 
 Also you can make the fluff around the file view VERY compact. There are some settings that are 0 by default & setting it to 1 will snap it to font size & then raising it large enough will move them beyond actual font size.
+As of today 2026 end of December, you get my default look on installing. Now the themes & icons I'm using are shipped with pcmanfm, so you'll get it too. If you hate them, then naturally you are able to use your
+system's default GTK theme for everything & you can change my opininoated font settings in pref.>display one by one.. (and much more really) 
 
 Added View > Marking of the selected file. This will mark files via their file name label,
 this information is stored in ~/.config/pcmanfm/default/marks.conf & the scrub option will check if all saved files on
