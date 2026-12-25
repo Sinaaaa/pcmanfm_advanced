@@ -62,8 +62,8 @@ gboolean fm_square_icons = FALSE; /* key square_icons (was thumbnail_bars): ever
 guint fm_square_bg_rgb = 0x333a47; /* thumbnail is drawn on a square of this color, 0xRRGGBB,
                                     * key square_bg_color; #333A47 by default (tab-page.c) */
 const guint fm_square_bg_default_rgb = 0x333a47; /* that #333A47 */
-gboolean fm_square_bg_auto = FALSE; /* keys square_bg_auto, icon_label_background_auto: take */
-gboolean fm_icon_label_bg_auto = FALSE; /* that color from the theme instead (tab-page.c) */
+gboolean fm_square_bg_auto = TRUE; /* keys square_bg_auto, icon_label_background_auto: take */
+gboolean fm_icon_label_bg_auto = TRUE; /* that color from the theme instead (tab-page.c) */
 gboolean fm_icon_label_bg = FALSE; /* key icon_label_background: a background under
                                     * the icon label too, of this color: */
 guint fm_icon_label_bg_rgb = 0x292f3a; /* key icon_label_background_color, 0xRRGGBB,
@@ -602,7 +602,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_view_column_gap = fm_view_row_gap = 0;
     fm_square_icons = FALSE;
     fm_icon_label_bg = FALSE;
-    fm_square_bg_auto = fm_icon_label_bg_auto = FALSE;
+    fm_square_bg_auto = fm_icon_label_bg_auto = TRUE;
     fm_square_bg_rgb = fm_square_bg_default_rgb;
     fm_icon_label_bg_rgb = fm_icon_label_bg_default_rgb;
     fm_icon_label_bg_ext_left = 3;

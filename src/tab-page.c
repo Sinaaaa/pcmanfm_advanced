@@ -5159,73 +5159,103 @@ extern guint fm_square_bg_rgb; /* app-config.c, 0xRRGGBB */
 
 static GtkWidget* icon_auto_view = NULL; /* last view drawn, for the preferences */
 
-/* puts @ctx's background under @top (premultiplied) */
-static void icon_bg_add(GtkStyleContext* ctx, GdkRGBA* top)
-{
-    GdkRGBA c;
-    double a;
+#define ICON_BG_PROBE 32   /* side of the scratch surface, pixels */
+#define ICON_BG_LAYERS 32  /* more than the widgets around a view */
 
-    gtk_style_context_get_background_color(ctx, gtk_style_context_get_state(ctx), &c);
-    a = CLAMP(c.alpha, 0.0, 1.0) * (1.0 - top->alpha);
-    top->red += c.red * a;
-    top->green += c.green * a;
-    top->blue += c.blue * a;
-    top->alpha += a;
+/* paints @ctx's background, color or image, as the theme would */
+static void icon_bg_paint(GtkStyleContext* ctx, cairo_t* cr)
+{
+    gtk_render_background(ctx, cr, 0, 0, ICON_BG_PROBE, ICON_BG_PROBE);
 }
 
-/* the "stack" node of a notebook with visible tabs: many themes give it a
- * background, and it has no widget of its own to ask */
-static void icon_bg_add_notebook_stack(GtkWidget* notebook, GdkRGBA* top)
+/* the "stack" node of a notebook has no widget of its own to ask, and many
+ * themes give it the background seen behind the pages */
+static void icon_bg_paint_notebook_stack(GtkWidget* notebook, cairo_t* cr)
 {
     GtkWidgetPath* path = gtk_widget_path_copy(gtk_widget_get_path(notebook));
     GtkWidgetPath* nodes = gtk_widget_path_new();
     GtkStyleContext* ctx = gtk_style_context_new();
 
-    gtk_widget_path_append_type(nodes, G_TYPE_NONE);
-    gtk_widget_path_iter_set_object_name(nodes, -1, "header");
+    /* GTK styles the real node as the only child, tab bar shown or not: with
+     * a "header" sibling here, other rules match than the ones on screen */
     gtk_widget_path_append_type(nodes, G_TYPE_NONE);
     gtk_widget_path_iter_set_object_name(nodes, -1, "stack");
-    gtk_widget_path_append_with_siblings(path, nodes, 1);
+    gtk_widget_path_append_with_siblings(path, nodes, 0);
     gtk_style_context_set_screen(ctx, gtk_widget_get_screen(notebook));
     gtk_style_context_set_path(ctx, path);
     gtk_style_context_set_parent(ctx, gtk_widget_get_style_context(notebook));
-    icon_bg_add(ctx, top);
+    icon_bg_paint(ctx, cr);
     g_object_unref(ctx);
     gtk_widget_path_unref(nodes);
     gtk_widget_path_unref(path);
 }
 
-/* The color seen behind @view, as 0xRRGGBB: the icon view itself usually has
- * no background, so go outwards until the themed backgrounds are opaque.
- * Looked up once per frame, not once per icon. */
+/* The color behind @view, as 0xRRGGBB. The theme backgrounds of everything
+ * around it are painted on a small scratch surface, outermost first, and
+ * the theme's base color is painted over them: that is the background
+ * actually seen behind the icons, and the ancestors alone give the window
+ * chrome instead (see below). The result is read back from the surface.
+ * Done once per frame, not once per icon. */
 static guint icon_theme_bg(GtkWidget* view)
 {
     GdkFrameClock* clock = gtk_widget_get_frame_clock(view);
     gint64 frame = clock ? gdk_frame_clock_get_frame_counter(clock) + 1 : 0;
     gint64* seen = g_object_get_data(G_OBJECT(view), ICON_AUTO_FRAME_KEY);
     guint rgb = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(view), ICON_AUTO_BG_KEY));
-    GdkRGBA top = { 0.0, 0.0, 0.0, 0.0 };
+    GtkWidget* layers[ICON_BG_LAYERS];
     GtkWidget* w;
-    double rest;
+    cairo_surface_t* surface;
+    cairo_t* cr;
+    const unsigned char* row;
+    GdkRGBA base;
+    int n = 0;
 
     if (rgb && frame && seen && *seen == frame)
         return rgb - 1;
-    for (w = view; w && top.alpha < 0.999; w = gtk_widget_get_parent(w))
+    for (w = view; w && n < ICON_BG_LAYERS; w = gtk_widget_get_parent(w))
+        layers[n++] = w;
+    surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ICON_BG_PROBE, ICON_BG_PROBE);
+    cr = cairo_create(surface);
+    cairo_set_source_rgb(cr, 1.0, 1.0, 1.0); /* if nothing is opaque */
+    cairo_paint(cr);
+    while (n > 0)
     {
-        GtkStyleContext* ctx = gtk_widget_get_style_context(w);
+        GtkStyleContext* ctx;
 
-        if (GTK_IS_NOTEBOOK(w) && gtk_notebook_get_show_tabs(GTK_NOTEBOOK(w)))
-            icon_bg_add_notebook_stack(w, &top);
+        w = layers[--n];
+        ctx = gtk_widget_get_style_context(w);
         /* the normal state: not the backdrop or insensitive shade */
         gtk_style_context_save(ctx);
         gtk_style_context_set_state(ctx, GTK_STATE_FLAG_NORMAL);
-        icon_bg_add(ctx, &top);
+        icon_bg_paint(ctx, cr);
         gtk_style_context_restore(ctx);
+        if (GTK_IS_NOTEBOOK(w))
+            icon_bg_paint_notebook_stack(w, cr);
     }
-    rest = 1.0 - top.alpha; /* nothing opaque anywhere: assume white */
-    rgb = ((guint)(CLAMP(top.red + rest, 0.0, 1.0) * 255.0 + 0.5) << 16)
-        | ((guint)(CLAMP(top.green + rest, 0.0, 1.0) * 255.0 + 0.5) << 8)
-        |  (guint)(CLAMP(top.blue + rest, 0.0, 1.0) * 255.0 + 0.5);
+    /* Painting the ancestors does not reproduce the view's background: it
+     * returns the window chrome, a good step lighter than the view on a
+     * dark theme, so the label (a few levels darker than that wrong
+     * baseline) still came out lighter than the background around it.
+     * The background behind the icons is the theme's base color, the same
+     * token the scrollbar trough and the checked zoom button already use
+     * for the view background, so paint it over the probe. A theme with
+     * no such named color, or a translucent one, keeps the ancestor
+     * result underneath. */
+    if (gtk_style_context_lookup_color(gtk_widget_get_style_context(view),
+                                       "theme_base_color", &base)
+        && base.alpha > 0.0)
+    {
+        cairo_set_source_rgba(cr, base.red, base.green, base.blue,
+                              MIN(base.alpha, 1.0));
+        cairo_paint(cr);
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    /* the middle pixel, clear of borders and rounded corners */
+    row = cairo_image_surface_get_data(surface)
+        + ICON_BG_PROBE / 2 * cairo_image_surface_get_stride(surface);
+    rgb = ((const guint32*)row)[ICON_BG_PROBE / 2] & 0xffffff;
+    cairo_surface_destroy(surface);
     seen = g_new(gint64, 1);
     *seen = frame;
     g_object_set_data_full(G_OBJECT(view), ICON_AUTO_FRAME_KEY, seen, g_free);
