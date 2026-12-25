@@ -286,8 +286,9 @@ static gboolean fm_module_callback_tab_page_status(const char *name, gpointer in
 
 /* ---- bundled theme (Preferences > Themes) ----
  *
- * "nordic" (the default) loads themes/nordic/gtk-3.0/gtk.css, or the
- * flattened themes/nordic/gtk.css, as a screen-wide CSS provider at
+ * "nordic" (Nordic Bluish, the default) and "nordic-darker" load
+ * themes/<name>/gtk-3.0/gtk.css, or the flattened
+ * themes/<name>/gtk.css, as a screen-wide CSS provider at
  * application priority: above the system GTK theme, below the user's
  * ~/.config/gtk-3.0/gtk.css and this program's own providers, which
  * are at user priority. "system" removes the provider again, so the
@@ -298,7 +299,7 @@ static gboolean fm_module_callback_tab_page_status(const char *name, gpointer in
  * The stylesheet is looked for next to the executable and in the
  * folders above it (src/pcmanfm in a checkout finds ../themes), then
  * in the installed data folder. That bundled master is seeded into
- * the dotfile folder, ~/.config/pcmanfm_a/themes/nordic, on first
+ * the dotfile folder, ~/.config/pcmanfm_a/themes/<name>, on first
  * run and loaded from there, so the copy is the user's to edit; a
  * hash marker in the copy tells an edited copy (kept) from an
  * untouched one (refreshed when the bundled theme changes).
@@ -306,7 +307,7 @@ static gboolean fm_module_callback_tab_page_status(const char *name, gpointer in
  * seeding. Its
  * url(...) references are relative to the stylesheet, so the assets
  * folder of the theme has to sit where the CSS expects it:
- * themes/nordic/assets next to themes/nordic/gtk-3.0. */
+ * themes/<name>/assets next to themes/<name>/gtk-3.0. */
 extern char* fm_theme_name; /* app-config.c, key theme in [ui] */
 
 #if GTK_CHECK_VERSION(3, 0, 0)
@@ -321,6 +322,17 @@ static char* theme_try_path(const char* dir, const char* rel)
         return path;
     g_free(path);
     return NULL;
+}
+
+/* theme_try_path with a %s for the theme directory name. */
+static char* theme_try_template(const char* dir, const char* rel_template,
+                                const char* theme_dir)
+{
+    char* rel = g_strdup_printf(rel_template, theme_dir);
+    char* path = theme_try_path(dir, rel);
+
+    g_free(rel);
+    return path;
 }
 
 #define THEME_SEED_MARKER ".pcmanfm-seed"
@@ -498,29 +510,31 @@ static gboolean theme_copy_files(const char* src_root, const char* dst_root,
     return TRUE;
 }
 
-static char* theme_user_css_if_present(void)
+static char* theme_user_css_if_present(const char* theme_dir)
 {
     char* path = g_build_filename(g_get_user_config_dir(),
                                   PCMANFM_CONFIG_SUBDIR, "themes",
-                                  "nordic", "gtk-3.0/gtk.css", NULL);
+                                  theme_dir, "gtk-3.0/gtk.css", NULL);
 
     if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
         return path;
     g_free(path);
     path = g_build_filename(g_get_user_config_dir(),
                             PCMANFM_CONFIG_SUBDIR, "themes",
-                            "nordic", "gtk.css", NULL);
+                            theme_dir, "gtk.css", NULL);
     if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
         return path;
     g_free(path);
     return NULL;
 }
 
-/* Seed or refresh ~/.config/pcmanfm_a/themes/nordic from the bundled
- * master and return its stylesheet, or NULL to load the master
- * itself: seeding failed, the copy is unusable, or this is a root
- * run, which must not leave root-owned files in a user's config. */
-static char* theme_seed_user_copy(const char* bundled_css)
+/* Seed or refresh ~/.config/pcmanfm_a/themes/<theme_dir> from the
+ * bundled master and return its stylesheet, or NULL to load the
+ * master itself: seeding failed, the copy is unusable, or this is
+ * a root run, which must not leave root-owned files in a user's
+ * config. */
+static char* theme_seed_user_copy(const char* bundled_css,
+                                  const char* theme_dir)
 {
     static gboolean warned = FALSE;
     const char* css_rel;
@@ -546,7 +560,7 @@ static char* theme_seed_user_copy(const char* bundled_css)
 
     themes_dir = g_build_filename(g_get_user_config_dir(),
                                   PCMANFM_CONFIG_SUBDIR, "themes", NULL);
-    dest_root = g_build_filename(themes_dir, "nordic", NULL);
+    dest_root = g_build_filename(themes_dir, theme_dir, NULL);
     dest_css = g_build_filename(dest_root, css_rel, NULL);
 
     payload = theme_payload_files(src_root, css_rel);
@@ -617,7 +631,8 @@ static char* theme_seed_user_copy(const char* bundled_css)
 
     if (g_mkdir_with_parents(themes_dir, 0700) != 0)
         goto out;
-    tmp_dir = g_strdup_printf("%s/.nordic-seed-XXXXXX", themes_dir);
+    tmp_dir = g_strdup_printf("%s/.%s-seed-XXXXXX", themes_dir,
+                              theme_dir);
     if (!g_mkdtemp(tmp_dir))
         goto out;
     {
@@ -637,8 +652,9 @@ static char* theme_seed_user_copy(const char* bundled_css)
         do
         {
             g_free(old_dir);
-            old_dir = g_strdup_printf("%s/.nordic-old-%ld-%u", themes_dir,
-                                      (long)getpid(), g_random_int());
+            old_dir = g_strdup_printf("%s/.%s-old-%ld-%u", themes_dir,
+                                      theme_dir, (long)getpid(),
+                                      g_random_int());
         } while (g_file_test(old_dir, G_FILE_TEST_EXISTS));
         if (rename(dest_root, old_dir) != 0)
             goto out;
@@ -689,13 +705,13 @@ out:
     return result;
 }
 
-static char* theme_find_bundled_css(void)
+static char* theme_find_bundled_css(const char* theme_dir)
 {
     static const char* const rel_paths[] = {
-        "themes/nordic/gtk-3.0/gtk.css",
-        "themes/nordic/gtk.css",
-        "share/pcmanfm/themes/nordic/gtk-3.0/gtk.css",
-        "share/pcmanfm/themes/nordic/gtk.css",
+        "themes/%s/gtk-3.0/gtk.css",
+        "themes/%s/gtk.css",
+        "share/pcmanfm/themes/%s/gtk-3.0/gtk.css",
+        "share/pcmanfm/themes/%s/gtk.css",
         NULL
     };
     const char* env = g_getenv("PCMANFM_NORDIC_CSS");
@@ -714,7 +730,7 @@ static char* theme_find_bundled_css(void)
         char* parent;
 
         for (i = 0; rel_paths[i] && !path; i++)
-            path = theme_try_path(dir, rel_paths[i]);
+            path = theme_try_template(dir, rel_paths[i], theme_dir);
         parent = g_path_get_dirname(dir);
         if (g_strcmp0(parent, dir) == 0)
         {
@@ -729,32 +745,39 @@ static char* theme_find_bundled_css(void)
         return path;
 
 #ifdef PACKAGE_DATA_DIR
-    path = theme_try_path(PACKAGE_DATA_DIR, "themes/nordic/gtk-3.0/gtk.css");
+    path = theme_try_template(PACKAGE_DATA_DIR,
+                              "themes/%s/gtk-3.0/gtk.css", theme_dir);
     if (!path)
-        path = theme_try_path(PACKAGE_DATA_DIR, "themes/nordic/gtk.css");
+        path = theme_try_template(PACKAGE_DATA_DIR, "themes/%s/gtk.css",
+                                  theme_dir);
     if (path)
         return path;
 #endif
 #ifdef PACKAGE_UI_DIR
-    path = theme_try_path(PACKAGE_UI_DIR, "../themes/nordic/gtk-3.0/gtk.css");
+    path = theme_try_template(PACKAGE_UI_DIR,
+                              "../themes/%s/gtk-3.0/gtk.css", theme_dir);
     if (!path)
-        path = theme_try_path(PACKAGE_UI_DIR, "../themes/nordic/gtk.css");
+        path = theme_try_template(PACKAGE_UI_DIR, "../themes/%s/gtk.css",
+                                  theme_dir);
     if (path)
         return path;
 #endif
-    path = theme_try_path(g_get_user_data_dir(),
-                          "pcmanfm/themes/nordic/gtk-3.0/gtk.css");
+    path = theme_try_template(g_get_user_data_dir(),
+                              "pcmanfm/themes/%s/gtk-3.0/gtk.css",
+                              theme_dir);
     if (!path)
-        path = theme_try_path(g_get_user_data_dir(),
-                              "pcmanfm/themes/nordic/gtk.css");
+        path = theme_try_template(g_get_user_data_dir(),
+                                  "pcmanfm/themes/%s/gtk.css", theme_dir);
     data_dirs = g_get_system_data_dirs();
     for (i = 0; !path && data_dirs[i]; i++)
     {
-        path = theme_try_path(data_dirs[i],
-                              "pcmanfm/themes/nordic/gtk-3.0/gtk.css");
+        path = theme_try_template(data_dirs[i],
+                                  "pcmanfm/themes/%s/gtk-3.0/gtk.css",
+                                  theme_dir);
         if (!path)
-            path = theme_try_path(data_dirs[i],
-                                  "pcmanfm/themes/nordic/gtk.css");
+            path = theme_try_template(data_dirs[i],
+                                      "pcmanfm/themes/%s/gtk.css",
+                                      theme_dir);
     }
     return path;
 }
@@ -762,7 +785,7 @@ static char* theme_find_bundled_css(void)
 /* The stylesheet to load: the dotfile copy, seeded or refreshed
  * from the bundled master, or the master itself when seeding is
  * not possible. PCMANFM_NORDIC_CSS bypasses all of it. */
-static char* theme_find_nordic_css(void)
+static char* theme_find_theme_css(const char* theme_dir)
 {
     const char* env = g_getenv("PCMANFM_NORDIC_CSS");
     char* bundled;
@@ -770,10 +793,10 @@ static char* theme_find_nordic_css(void)
 
     if (env && *env)
         return g_strdup(env);
-    bundled = theme_find_bundled_css();
+    bundled = theme_find_bundled_css(theme_dir);
     if (!bundled)
-        return theme_user_css_if_present();
-    seeded = theme_seed_user_copy(bundled);
+        return theme_user_css_if_present(theme_dir);
+    seeded = theme_seed_user_copy(bundled, theme_dir);
     if (seeded)
     {
         g_free(bundled);
@@ -797,8 +820,11 @@ gboolean pcmanfm_apply_theme(void)
 {
 #if GTK_CHECK_VERSION(3, 0, 0)
     GdkScreen* screen = gdk_screen_get_default();
-    gboolean nordic = !fm_theme_name
-                      || g_strcmp0(fm_theme_name, "nordic") == 0;
+    const char* theme_dir = !fm_theme_name
+                            || g_strcmp0(fm_theme_name, "nordic") == 0
+                            ? "nordic"
+                            : g_strcmp0(fm_theme_name, "nordic-darker") == 0
+                            ? "nordic-darker" : NULL;
     char* path;
     GFile* file;
     GError* err = NULL;
@@ -812,7 +838,7 @@ gboolean pcmanfm_apply_theme(void)
     }
     g_clear_pointer(&theme_css_path, g_free);
 
-    if (!nordic)
+    if (!theme_dir)
     {
         if (fm_theme_name && g_strcmp0(fm_theme_name, "system") != 0)
             g_warning("theme: unknown theme \"%s\", using the system theme",
@@ -822,11 +848,11 @@ gboolean pcmanfm_apply_theme(void)
     if (!screen)
         return FALSE;
 
-    path = theme_find_nordic_css();
+    path = theme_find_theme_css(theme_dir);
     if (!path)
     {
-        g_warning("theme: themes/nordic/gtk-3.0/gtk.css not found, "
-                  "using the system theme");
+        g_warning("theme: themes/%s/gtk-3.0/gtk.css not found, "
+                  "using the system theme", theme_dir);
         return FALSE;
     }
     theme_provider = gtk_css_provider_new();

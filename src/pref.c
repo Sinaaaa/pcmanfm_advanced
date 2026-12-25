@@ -2511,26 +2511,45 @@ static void init_cut_color_row(GtkBuilder* builder)
     gtk_widget_show_all(row);
 }
 
-/* ---- Themes tab: "Theme: [Nordic | System GTK theme]" ----
+/* ---- Themes tab: "Theme: [Nordic Bluish | Nordic Darker | System]" ----
  * The tab is appended last, so the page numbers of the other tabs do
- * not change. Nordic is the bundled theme in themes/nordic and the
- * default; System removes it again (pcmanfm_apply_theme() in
- * pcmanfm.c). The choice is the key theme in [ui]. */
-extern char* fm_theme_name; /* app-config.c, "nordic" (default) or "system" */
+ * not change. The bundled themes are in themes/nordic (Bluish, the
+ * default) and themes/nordic-darker; System removes them again
+ * (pcmanfm_apply_theme() in pcmanfm.c). The choice is the key theme
+ * in [ui]. */
+extern char* fm_theme_name; /* app-config.c: "nordic" (default),
+                             * "nordic-darker" or "system" */
 
-static void themes_tab_show_status(GtkWidget* status, gboolean nordic_missing)
+/* The bundled theme the status line is about: the one that was
+ * asked for but missing, or the selected one. */
+static const char* themes_tab_theme_dir(const char* missing_theme)
+{
+    if (missing_theme)
+        return missing_theme;
+    return fm_theme_name
+           && g_strcmp0(fm_theme_name, "nordic-darker") == 0
+           ? "nordic-darker" : "nordic";
+}
+
+static void themes_tab_show_status(GtkWidget* status,
+                                   const char* missing_theme)
 {
     const char* path = pcmanfm_theme_css_path();
+    const char* theme_dir = themes_tab_theme_dir(missing_theme);
+    const char* display = strcmp(theme_dir, "nordic-darker") == 0
+                          ? "Nordic Darker" : "Nordic Bluish";
     char* text;
 
     if (path)
-        text = g_strdup_printf(_("Nordic Bluish stylesheet: %s"), path);
-    else if (nordic_missing || !fm_theme_name
-             || g_strcmp0(fm_theme_name, "nordic") == 0)
-        text = g_strdup(_("Nordic Bluish stylesheet not found: "
-                          "themes/nordic/gtk-3.0/gtk.css next to the program "
-                          "or in a folder above it. The system theme is "
-                          "shown instead."));
+        text = g_strdup_printf(_("%s stylesheet: %s"), display, path);
+    else if (missing_theme || !fm_theme_name
+             || g_strcmp0(fm_theme_name, "nordic") == 0
+             || g_strcmp0(fm_theme_name, "nordic-darker") == 0)
+        text = g_strdup_printf(_("%s stylesheet not found: "
+                                 "themes/%s/gtk-3.0/gtk.css next to the "
+                                 "program or in a folder above it. The "
+                                 "system theme is shown instead."),
+                               display, theme_dir);
     else
         text = g_strdup(_("The system GTK theme is used as it is."));
     gtk_label_set_text(GTK_LABEL(status), text);
@@ -2539,22 +2558,25 @@ static void themes_tab_show_status(GtkWidget* status, gboolean nordic_missing)
 
 static void on_theme_combo_changed(GtkComboBox* combo, GtkWidget* status)
 {
-    gboolean nordic = gtk_combo_box_get_active(combo) == 0;
+    int active = gtk_combo_box_get_active(combo);
+    const char* name = active == 0 ? "nordic"
+                       : active == 1 ? "nordic-darker" : "system";
 
     g_free(fm_theme_name);
-    fm_theme_name = g_strdup(nordic ? "nordic" : "system");
+    fm_theme_name = g_strdup(name);
     if (pcmanfm_apply_theme())
-        themes_tab_show_status(status, FALSE);
+        themes_tab_show_status(status, NULL);
     else
     {
-        /* Nordic was asked for but not found: fall back for real, so
-         * the dropdown does not claim a theme that is not shown */
+        /* A bundled theme was asked for but not found: fall back for
+         * real, so the dropdown does not claim a theme that is not
+         * shown */
         g_free(fm_theme_name);
         fm_theme_name = g_strdup("system");
         g_signal_handlers_block_by_func(combo, on_theme_combo_changed, status);
-        gtk_combo_box_set_active(combo, 1);
+        gtk_combo_box_set_active(combo, 2);
         g_signal_handlers_unblock_by_func(combo, on_theme_combo_changed, status);
-        themes_tab_show_status(status, TRUE);
+        themes_tab_show_status(status, name);
     }
     pcmanfm_save_config(FALSE);
 }
@@ -2577,6 +2599,7 @@ static void init_themes_tab(GtkBuilder* builder)
     label = gtk_label_new_with_mnemonic(_("_Theme:"));
     combo = gtk_combo_box_text_new();
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), _("Nordic Bluish"));
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), _("Nordic Darker"));
     g_object_get(gtk_settings_get_default(), "gtk-theme-name",
                  &system_name, NULL);
     system_label = system_name && *system_name
@@ -2587,10 +2610,14 @@ static void init_themes_tab(GtkBuilder* builder)
     g_free(system_name);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), combo);
     gtk_widget_set_tooltip_text(combo,
-            _("Nordic Bluish is bundled with the program in themes/nordic. "
+            _("Nordic Bluish and Nordic Darker are bundled with the "
+              "program in themes/nordic and themes/nordic-darker. "
               "System leaves the GTK theme of the desktop in place."));
     gtk_combo_box_set_active(GTK_COMBO_BOX(combo),
-            fm_theme_name && g_strcmp0(fm_theme_name, "system") == 0 ? 1 : 0);
+            fm_theme_name && g_strcmp0(fm_theme_name, "nordic-darker") == 0
+            ? 1
+            : fm_theme_name && g_strcmp0(fm_theme_name, "system") == 0
+            ? 2 : 0);
     note = gtk_label_new(_("Only the widget styling comes from the bundled "
                            "theme. The icon theme, font and cursor stay the "
                            "system's, and your own "
@@ -2605,7 +2632,7 @@ static void init_themes_tab(GtkBuilder* builder)
 #endif
     gtk_widget_set_halign(note, GTK_ALIGN_START);
     gtk_widget_set_halign(status, GTK_ALIGN_START);
-    themes_tab_show_status(status, FALSE);
+    themes_tab_show_status(status, NULL);
     g_signal_connect(combo, "changed",
                      G_CALLBACK(on_theme_combo_changed), status);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);

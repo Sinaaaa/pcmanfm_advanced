@@ -64,8 +64,10 @@ guint fm_square_bg_rgb = 0x333a47; /* thumbnail is drawn on a square of this col
 const guint fm_square_bg_default_rgb = 0x333a47; /* that #333A47 */
 gboolean fm_square_bg_auto = TRUE; /* keys square_bg_auto, icon_label_background_auto: take */
 gboolean fm_icon_label_bg_auto = TRUE; /* that color from the theme instead (tab-page.c) */
-char* fm_theme_name = NULL; /* key theme in [ui]: "nordic" (bundled in themes/nordic,
-                             * the default when NULL) or "system" (pcmanfm.c, pref.c) */
+char* fm_theme_name = NULL; /* key theme in [ui]: "nordic" (Nordic Bluish, bundled
+                             * in themes/nordic, the default when NULL),
+                             * "nordic-darker" (themes/nordic-darker) or "system"
+                             * (pcmanfm.c, pref.c) */
 /* keys square_bg_auto_delta, icon_label_background_auto_delta: levels
  * added to that theme color, -50..50 (tab-page.c) */
 gint fm_square_bg_auto_delta = 6;
