@@ -86,6 +86,41 @@ static void init_icon_sizes(GtkBuilder* builder, const char* name, gsize off)
     GtkTreeModel* model = gtk_combo_box_get_model(combo);
     GtkTreeIter it;
     int* val = (int*)G_STRUCT_MEMBER_P(fm_config, off);
+
+    /* the model in pref.glade offers 16x16, 20x20 and 24x24;
+     * the side pane also gets 18x18, inserted in size order,
+     * in whichever direction the model runs */
+    if (g_strcmp0(name, "pane_icon_size") == 0
+        && GTK_IS_LIST_STORE(model)
+        && gtk_tree_model_get_iter_first(model, &it))
+    {
+        gboolean have = FALSE, descending = FALSE;
+        int pos = 0, prev = 0;
+
+        do {
+            int size;
+            gtk_tree_model_get(model, &it, 1, &size, -1);
+            if (size == 18)
+                have = TRUE;
+            if (prev && size < prev)
+                descending = TRUE;
+            prev = size;
+        } while (gtk_tree_model_iter_next(model, &it));
+        if (!have && gtk_tree_model_get_iter_first(model, &it))
+        {
+            do {
+                int size;
+                gtk_tree_model_get(model, &it, 1, &size, -1);
+                if (descending ? size > 18 : size < 18)
+                    pos++;
+                else
+                    break;
+            } while (gtk_tree_model_iter_next(model, &it));
+            gtk_list_store_insert_with_values(GTK_LIST_STORE(model),
+                                              NULL, pos,
+                                              0, "18x18", 1, 18, -1);
+        }
+    }
     gtk_tree_model_get_iter_first(model, &it);
     gtk_combo_box_set_active_iter(combo, &it);
     do{
