@@ -284,23 +284,30 @@ static gboolean fm_module_callback_tab_page_status(const char *name, gpointer in
 }
 #endif
 
-/* ---- bundled theme (Preferences > Themes) ----
+/* ---- theme (Preferences > Themes) ----
  *
  * "nordic-darker" (the default) and "nordic" (Nordic Bluish) load
- * themes/<name>/gtk-3.0/gtk.css as a screen-wide CSS provider at
- * application priority: above the system GTK theme, below the user's
- * ~/.config/gtk-3.0/gtk.css and this program's own providers, which
- * are at user priority. "system" removes the provider again, so the
- * system theme, including later changes to it, shows through. Only
- * widget styling comes from the bundled theme; the icon theme, font
- * and cursor stay the system's.
+ * the bundled themes/<name>/gtk-3.0/gtk.css, and "gtk:<name>"
+ * loads an installed GTK3 theme of that name from the usual theme
+ * folders, all as a screen-wide CSS provider at application
+ * priority: above the system GTK theme, below the user's
+ * ~/.config/gtk-3.0/gtk.css and this program's own providers,
+ * which are at user priority. So a chosen theme overlays the
+ * desktop theme rather than replacing it. "system" removes the
+ * provider again, so the system theme, including later changes
+ * to it, shows through. Only widget styling comes from the
+ * chosen theme; the icon theme, font and cursor stay the
+ * system's.
  *
- * The stylesheet is loaded directly from the installed data
- * folder, PACKAGE_DATA_DIR/themes/<name>/gtk-3.0/gtk.css; nothing
- * is copied into the user's config folder. Its url(...)
- * references are relative to the stylesheet, so the assets folder
- * of the theme has to sit where the CSS expects it:
- * themes/<name>/assets next to themes/<name>/gtk-3.0. */
+ * The bundled stylesheet is loaded directly from the installed
+ * data folder, PACKAGE_DATA_DIR/themes/<name>/gtk-3.0/gtk.css;
+ * nothing is copied into the user's config folder. An installed
+ * theme is resolved by name only, with no folder scan at
+ * startup; listing the installed themes scans, and happens only
+ * when the Themes tab is first shown. Its url(...) references
+ * are relative to the stylesheet, so the assets folder of a
+ * theme has to sit where the CSS expects it: themes/<name>/assets
+ * next to themes/<name>/gtk-3.0. */
 extern char* fm_theme_name; /* app-config.c, key theme in [ui] */
 
 #if GTK_CHECK_VERSION(3, 0, 0)
@@ -337,6 +344,164 @@ static char* theme_find_bundled_css(const char* theme_dir)
                               "themes/%s/gtk-3.0/gtk.css", theme_dir);
 }
 
+/* An installed theme name from the config: a folder name, never
+ * a path. */
+static gboolean theme_system_name_is_safe(const char* name)
+{
+    return name && *name && name[0] != '.' && !strchr(name, '/');
+}
+
+/* The stylesheet inside one theme folder: the newest gtk-3.x
+ * folder not newer than the running GTK, down to gtk-3.0, with
+ * gtk-dark.css preferred when a dark variant is wanted and
+ * used as a last resort when it is all the theme has. */
+static char* theme_css_in_root(const char* root, gboolean prefer_dark)
+{
+    int start = gtk_get_minor_version();
+    int pass;
+
+    if (!g_file_test(root, G_FILE_TEST_IS_DIR))
+        return NULL;
+    if (start % 2)
+        start--;
+    for (pass = 0; pass < 2; pass++)
+    {
+        gboolean dark = prefer_dark ? pass == 0 : pass == 1;
+        const char* file = dark ? "gtk-dark.css" : "gtk.css";
+        int minor;
+
+        for (minor = start; minor >= 0; minor -= 2)
+        {
+            char* rel = g_strdup_printf("gtk-3.%d/%s", minor, file);
+            char* path = theme_try_path(root, rel);
+
+            g_free(rel);
+            if (path)
+                return path;
+        }
+    }
+    return NULL;
+}
+
+static void theme_add_root(GPtrArray* roots, char* root)
+{
+    guint i;
+
+    for (i = 0; i < roots->len; i++)
+        if (strcmp(g_ptr_array_index(roots, i), root) == 0)
+        {
+            g_free(root);
+            return;
+        }
+    g_ptr_array_add(roots, root);
+}
+
+/* The folders GTK looks for themes in, in its order, plus the
+ * themes folder next to this program's data folder, which is
+ * the datadir GTK itself was built with in the usual install. */
+static GPtrArray* theme_system_roots(void)
+{
+    GPtrArray* roots = g_ptr_array_new_with_free_func(g_free);
+    const gchar* const* data_dirs = g_get_system_data_dirs();
+    int i;
+
+    theme_add_root(roots, g_build_filename(g_get_user_data_dir(),
+                                           "themes", NULL));
+    theme_add_root(roots, g_build_filename(g_get_home_dir(),
+                                           ".themes", NULL));
+    for (i = 0; data_dirs[i]; i++)
+        theme_add_root(roots, g_build_filename(data_dirs[i],
+                                               "themes", NULL));
+    theme_add_root(roots, g_build_filename(PACKAGE_DATA_DIR, "..",
+                                           "themes", NULL));
+    return roots;
+}
+
+/* Resolve one installed theme by name. No directory listing:
+ * this is the startup path. */
+static char* theme_find_system_css(const char* name)
+{
+    GPtrArray* roots;
+    char* path = NULL;
+    gboolean prefer_dark = FALSE;
+    GtkSettings* settings = gtk_settings_get_default();
+    guint i;
+
+    if (!theme_system_name_is_safe(name))
+        return NULL;
+    if (settings)
+        g_object_get(settings, "gtk-application-prefer-dark-theme",
+                     &prefer_dark, NULL);
+    roots = theme_system_roots();
+    for (i = 0; i < roots->len && !path; i++)
+    {
+        char* root = g_build_filename(g_ptr_array_index(roots, i),
+                                      name, NULL);
+
+        path = theme_css_in_root(root, prefer_dark);
+        g_free(root);
+    }
+    g_ptr_array_unref(roots);
+    return path;
+}
+
+static gint theme_compare_names(gconstpointer a, gconstpointer b)
+{
+    const char* const* name_a = a;
+    const char* const* name_b = b;
+    char* folded_a = g_utf8_casefold(*name_a, -1);
+    char* folded_b = g_utf8_casefold(*name_b, -1);
+    gint result = strcmp(folded_a, folded_b);
+
+    g_free(folded_a);
+    g_free(folded_b);
+    return result;
+}
+
+/* Every installed GTK3 theme name, sorted, first folder winning
+ * for a name that exists in several. This scans the theme
+ * folders, so it is called only when the Themes tab is shown,
+ * never at startup. Caller unrefs the array. */
+GPtrArray* pcmanfm_list_system_themes(void)
+{
+    GPtrArray* names = g_ptr_array_new_with_free_func(g_free);
+    GHashTable* seen = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                             g_free, NULL);
+    GPtrArray* roots = theme_system_roots();
+    guint i;
+
+    for (i = 0; i < roots->len; i++)
+    {
+        GDir* dir = g_dir_open(g_ptr_array_index(roots, i), 0, NULL);
+        const char* name;
+
+        if (!dir)
+            continue;
+        while ((name = g_dir_read_name(dir)) != NULL)
+        {
+            char* root;
+            char* css;
+
+            if (name[0] == '.' || g_hash_table_contains(seen, name))
+                continue;
+            root = g_build_filename(g_ptr_array_index(roots, i),
+                                    name, NULL);
+            css = theme_css_in_root(root, FALSE);
+            g_free(root);
+            if (!css)
+                continue; /* no GTK3 stylesheet: not listed */
+            g_free(css);
+            g_hash_table_add(seen, g_strdup(name));
+            g_ptr_array_add(names, g_strdup(name));
+        }
+        g_dir_close(dir);
+    }
+    g_ptr_array_unref(roots);
+    g_hash_table_unref(seen);
+    g_ptr_array_sort(names, theme_compare_names);
+    return names;
+}
+
 static void on_theme_parsing_error(GtkCssProvider* provider,
                                    GtkCssSection* section, GError* error,
                                    gpointer unused)
@@ -346,20 +511,23 @@ static void on_theme_parsing_error(GtkCssProvider* provider,
     if (shown++ < 5) /* a theme for another GTK version can warn a lot */
         g_warning("theme: %s", error ? error->message : "CSS parsing error");
 }
-#endif
 
 gboolean pcmanfm_apply_theme(void)
 {
-#if GTK_CHECK_VERSION(3, 0, 0)
     GdkScreen* screen = gdk_screen_get_default();
-    const char* theme_dir = !fm_theme_name
-                            || g_strcmp0(fm_theme_name, "nordic-darker") == 0
-                            ? "nordic-darker"
-                            : g_strcmp0(fm_theme_name, "nordic") == 0
-                            ? "nordic" : NULL;
+    const char* bundled_dir = NULL;
+    const char* system_name = NULL;
     char* path;
     GFile* file;
     GError* err = NULL;
+
+    if (!fm_theme_name
+        || g_strcmp0(fm_theme_name, "nordic-darker") == 0)
+        bundled_dir = "nordic-darker";
+    else if (g_strcmp0(fm_theme_name, "nordic") == 0)
+        bundled_dir = "nordic";
+    else if (g_str_has_prefix(fm_theme_name, "gtk:"))
+        system_name = fm_theme_name + 4;
 
     if (theme_provider)
     {
@@ -370,21 +538,24 @@ gboolean pcmanfm_apply_theme(void)
     }
     g_clear_pointer(&theme_css_path, g_free);
 
-    if (!theme_dir)
+    if (fm_theme_name && g_strcmp0(fm_theme_name, "system") == 0)
+        return TRUE;
+    if (!bundled_dir && !system_name)
     {
-        if (fm_theme_name && g_strcmp0(fm_theme_name, "system") != 0)
-            g_warning("theme: unknown theme \"%s\", using the system theme",
-                      fm_theme_name);
+        g_warning("theme: unknown theme \"%s\", using the system theme",
+                  fm_theme_name);
         return TRUE;
     }
     if (!screen)
         return FALSE;
 
-    path = theme_find_bundled_css(theme_dir);
+    path = bundled_dir ? theme_find_bundled_css(bundled_dir)
+                       : theme_find_system_css(system_name);
     if (!path)
     {
-        g_warning("theme: themes/%s/gtk-3.0/gtk.css not found, "
-                  "using the system theme", theme_dir);
+        g_warning("theme: \"%s\" stylesheet not found, "
+                  "using the system theme",
+                  bundled_dir ? bundled_dir : system_name);
         return FALSE;
     }
     theme_provider = gtk_css_provider_new();
@@ -410,19 +581,28 @@ gboolean pcmanfm_apply_theme(void)
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     theme_css_path = path;
     return TRUE;
-#else
-    return TRUE;
-#endif
 }
 
 const char* pcmanfm_theme_css_path(void)
 {
-#if GTK_CHECK_VERSION(3, 0, 0)
     return theme_css_path;
-#else
-    return NULL;
-#endif
 }
+#else
+gboolean pcmanfm_apply_theme(void)
+{
+    return TRUE;
+}
+
+const char* pcmanfm_theme_css_path(void)
+{
+    return NULL;
+}
+
+GPtrArray* pcmanfm_list_system_themes(void)
+{
+    return g_ptr_array_new_with_free_func(g_free);
+}
+#endif
 
 static void on_config_changed(FmAppConfig *cfg, gpointer _unused)
 {

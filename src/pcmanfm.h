@@ -49,9 +49,12 @@ char* pcmanfm_get_profile_dir(gboolean create);
 void pcmanfm_save_config(gboolean immediate);
 
 /* Preferences > Themes: apply fm_theme_name (app-config.c). FALSE only
- * when Nordic was asked for but its stylesheet was not found. */
+ * when a theme was asked for but its stylesheet was not found. */
 gboolean pcmanfm_apply_theme(void);
 const char* pcmanfm_theme_css_path(void); /* stylesheet in use, or NULL */
+/* Installed GTK3 theme names, sorted; scans the theme folders, so
+ * call only when the Themes tab is shown. Caller unrefs. */
+GPtrArray* pcmanfm_list_system_themes(void);
 
 gboolean pcmanfm_can_open_path_in_terminal(FmPath* dir);
 void pcmanfm_open_folder_in_terminal(GtkWindow* parent, FmPath* dir);
