@@ -881,6 +881,7 @@ extern gint fm_zoom_sizes[4];
 extern gint fm_view_column_gap, fm_view_row_gap;
 extern gboolean fm_square_icons;
 extern gboolean fm_icon_label_bg;
+extern gboolean fm_square_bg_auto, fm_icon_label_bg_auto;
 extern guint fm_square_bg_rgb; /* app-config.c, 0xRRGGBB */
 extern const guint fm_square_bg_default_rgb; /* #333A47 */
 extern guint fm_icon_label_bg_rgb; /* app-config.c, 0xRRGGBB */
@@ -1851,6 +1852,62 @@ static void on_icon_label_bg_color_reset(GtkButton* reset_btn, GtkColorButton* b
     fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
 }
 
+/* "Automatic background color": while it is on, the color row below it is
+ * insensitive and its button shows the color taken from the theme. The color
+ * chosen by hand is kept for when it is switched off again. */
+static void auto_bg_show(GtkWidget* check)
+{
+    GtkColorButton* btn = g_object_get_data(G_OBJECT(check), "fm-button");
+    gboolean label = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(check), "fm-label"));
+    gboolean on = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(check));
+    guint rgb = on ? fm_icon_auto_preview_rgb(label)
+                   : label ? fm_icon_label_bg_rgb : fm_square_bg_rgb;
+    GdkRGBA c;
+
+    c.red = ((rgb >> 16) & 0xff) / 255.0;
+    c.green = ((rgb >> 8) & 0xff) / 255.0;
+    c.blue = (rgb & 0xff) / 255.0;
+    c.alpha = 1.0;
+    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(btn), &c); /* no "color-set" */
+    gtk_widget_set_sensitive(g_object_get_data(G_OBJECT(check), "fm-row"), !on);
+}
+
+static void on_auto_bg_toggled(GtkToggleButton* check, gboolean* flag)
+{
+    *flag = gtk_toggle_button_get_active(check);
+    auto_bg_show(GTK_WIDGET(check));
+    fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
+}
+
+static void on_auto_bg_theme_changed(GtkWidget* btn, GtkWidget* check)
+{
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(check)))
+        auto_bg_show(check);
+}
+
+/* packs the checkbox into @box; @row holds the color @btn it overrides */
+static void add_auto_bg_check(GtkWidget* box, GtkWidget* row, GtkWidget* btn,
+                              gboolean* flag, gboolean label)
+{
+    GtkWidget* check = gtk_check_button_new_with_label(_("Automatic background color"));
+
+    gtk_widget_set_tooltip_text(check, label
+            ? _("Taken from the theme: a little darker than its background "
+                "(lighter on black)")
+            : _("Taken from the theme: a little lighter than its background "
+                "(darker on white)"));
+    g_object_set_data(G_OBJECT(check), "fm-row", row);
+    g_object_set_data(G_OBJECT(check), "fm-button", btn);
+    g_object_set_data(G_OBJECT(check), "fm-label", GINT_TO_POINTER(label));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), *flag);
+    auto_bg_show(check);
+    g_signal_connect(check, "toggled", G_CALLBACK(on_auto_bg_toggled), flag);
+    g_signal_connect_object(btn, "style-updated", G_CALLBACK(on_auto_bg_theme_changed), check, 0);
+    gtk_widget_set_margin_top(check, 6);
+    gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
+    gtk_widget_show(check);
+}
+
 static void add_view_gap_row(GtkWidget* box, const char* text, gint* gap)
 {
     GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -1870,6 +1927,7 @@ static void add_view_gap_row(GtkWidget* box, const char* text, gint* gap)
 
 static void init_status_and_zoom_rows(GtkBuilder* builder)
 {
+    GtkWidget* square_rows;
     GObject* anchor = gtk_builder_get_object(builder, "si_unit"); /* a Display tab option */
     GtkWidget *box = NULL, *w, *row, *label, *btn, *reset, *check, *label_check, *label_rows;
     GdkRGBA c;
@@ -2189,11 +2247,15 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
-    gtk_widget_set_sensitive(row, fm_square_icons);
     gtk_widget_set_margin_top(row, 6);
-    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    square_rows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    add_auto_bg_check(square_rows, row, btn, &fm_square_bg_auto, FALSE);
+    gtk_box_pack_start(GTK_BOX(square_rows), row, FALSE, FALSE, 0);
+    gtk_widget_set_sensitive(square_rows, fm_square_icons);
+    gtk_box_pack_start(GTK_BOX(box), square_rows, FALSE, FALSE, 0);
+    gtk_widget_show(square_rows);
     gtk_widget_show_all(row);
-    g_signal_connect(check, "toggled", G_CALLBACK(on_square_icons_toggled), row);
+    g_signal_connect(check, "toggled", G_CALLBACK(on_square_icons_toggled), square_rows);
 
     label_check = gtk_check_button_new_with_mnemonic(_("_Icon label background"));
     gtk_widget_set_tooltip_text(label_check, _("Show a background under the label of every icon, "
@@ -2227,6 +2289,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
     gtk_widget_set_margin_top(row, 6);
+    add_auto_bg_check(label_rows, row, btn, &fm_icon_label_bg_auto, TRUE);
     gtk_box_pack_start(GTK_BOX(label_rows), row, FALSE, FALSE, 0);
 
     /* two rows of two sides: one row of four is wider than the page, and

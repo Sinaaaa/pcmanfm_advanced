@@ -160,6 +160,10 @@ void fm_tab_page_preserve_zoom(FmTabPage *page);
  * nothing to scroll */
 void fm_scrollbar_style(GtkWidget *bar, GtkWidget *sw);
 
+/* the automatic icon (@label FALSE) or label background color, 0xRRGGBB,
+ * as the current theme gives it */
+guint fm_icon_auto_preview_rgb(gboolean label);
+
 #if FM_CHECK_VERSION(1, 2, 0)
 #include "pcmanfm-modules.h"
 

@@ -5138,6 +5138,142 @@ extern gint fm_icon_label_bg_ext_top;
 extern gint fm_icon_label_bg_ext_bottom;
 
 
+/* ---- automatic icon and label background ----
+ *
+ * The theme's background color behind the icon view, shifted by a few
+ * levels: the square a bit lighter, the label a bit darker. When that color
+ * is so close to white or black that one of the two shifts does not fit,
+ * both change: on white the two get darker, on black both get lighter. */
+#define ICON_AUTO_SQUARE        6
+#define ICON_AUTO_LABEL       (-5)
+#define ICON_AUTO_WHITE_SQUARE (-3)
+#define ICON_AUTO_WHITE_LABEL  (-5)
+#define ICON_AUTO_BLACK_SQUARE   3
+#define ICON_AUTO_BLACK_LABEL    5
+
+#define ICON_AUTO_BG_KEY "fm-auto-bg"       /* the background of a view, + 1 */
+#define ICON_AUTO_FRAME_KEY "fm-auto-frame" /* the frame it was looked up in */
+
+extern gboolean fm_square_bg_auto, fm_icon_label_bg_auto; /* app-config.c */
+extern guint fm_square_bg_rgb; /* app-config.c, 0xRRGGBB */
+
+static GtkWidget* icon_auto_view = NULL; /* last view drawn, for the preferences */
+
+/* puts @ctx's background under @top (premultiplied) */
+static void icon_bg_add(GtkStyleContext* ctx, GdkRGBA* top)
+{
+    GdkRGBA c;
+    double a;
+
+    gtk_style_context_get_background_color(ctx, gtk_style_context_get_state(ctx), &c);
+    a = CLAMP(c.alpha, 0.0, 1.0) * (1.0 - top->alpha);
+    top->red += c.red * a;
+    top->green += c.green * a;
+    top->blue += c.blue * a;
+    top->alpha += a;
+}
+
+/* the "stack" node of a notebook with visible tabs: many themes give it a
+ * background, and it has no widget of its own to ask */
+static void icon_bg_add_notebook_stack(GtkWidget* notebook, GdkRGBA* top)
+{
+    GtkWidgetPath* path = gtk_widget_path_copy(gtk_widget_get_path(notebook));
+    GtkWidgetPath* nodes = gtk_widget_path_new();
+    GtkStyleContext* ctx = gtk_style_context_new();
+
+    gtk_widget_path_append_type(nodes, G_TYPE_NONE);
+    gtk_widget_path_iter_set_object_name(nodes, -1, "header");
+    gtk_widget_path_append_type(nodes, G_TYPE_NONE);
+    gtk_widget_path_iter_set_object_name(nodes, -1, "stack");
+    gtk_widget_path_append_with_siblings(path, nodes, 1);
+    gtk_style_context_set_screen(ctx, gtk_widget_get_screen(notebook));
+    gtk_style_context_set_path(ctx, path);
+    gtk_style_context_set_parent(ctx, gtk_widget_get_style_context(notebook));
+    icon_bg_add(ctx, top);
+    g_object_unref(ctx);
+    gtk_widget_path_unref(nodes);
+    gtk_widget_path_unref(path);
+}
+
+/* The color seen behind @view, as 0xRRGGBB: the icon view itself usually has
+ * no background, so go outwards until the themed backgrounds are opaque.
+ * Looked up once per frame, not once per icon. */
+static guint icon_theme_bg(GtkWidget* view)
+{
+    GdkFrameClock* clock = gtk_widget_get_frame_clock(view);
+    gint64 frame = clock ? gdk_frame_clock_get_frame_counter(clock) + 1 : 0;
+    gint64* seen = g_object_get_data(G_OBJECT(view), ICON_AUTO_FRAME_KEY);
+    guint rgb = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(view), ICON_AUTO_BG_KEY));
+    GdkRGBA top = { 0.0, 0.0, 0.0, 0.0 };
+    GtkWidget* w;
+    double rest;
+
+    if (rgb && frame && seen && *seen == frame)
+        return rgb - 1;
+    for (w = view; w && top.alpha < 0.999; w = gtk_widget_get_parent(w))
+    {
+        GtkStyleContext* ctx = gtk_widget_get_style_context(w);
+
+        if (GTK_IS_NOTEBOOK(w) && gtk_notebook_get_show_tabs(GTK_NOTEBOOK(w)))
+            icon_bg_add_notebook_stack(w, &top);
+        /* the normal state: not the backdrop or insensitive shade */
+        gtk_style_context_save(ctx);
+        gtk_style_context_set_state(ctx, GTK_STATE_FLAG_NORMAL);
+        icon_bg_add(ctx, &top);
+        gtk_style_context_restore(ctx);
+    }
+    rest = 1.0 - top.alpha; /* nothing opaque anywhere: assume white */
+    rgb = ((guint)(CLAMP(top.red + rest, 0.0, 1.0) * 255.0 + 0.5) << 16)
+        | ((guint)(CLAMP(top.green + rest, 0.0, 1.0) * 255.0 + 0.5) << 8)
+        |  (guint)(CLAMP(top.blue + rest, 0.0, 1.0) * 255.0 + 0.5);
+    seen = g_new(gint64, 1);
+    *seen = frame;
+    g_object_set_data_full(G_OBJECT(view), ICON_AUTO_FRAME_KEY, seen, g_free);
+    g_object_set_data(G_OBJECT(view), ICON_AUTO_BG_KEY, GUINT_TO_POINTER(rgb + 1));
+    if (icon_auto_view != view && gtk_widget_get_mapped(view))
+    {
+        if (icon_auto_view)
+            g_object_remove_weak_pointer(G_OBJECT(icon_auto_view), (gpointer*)&icon_auto_view);
+        icon_auto_view = view;
+        g_object_add_weak_pointer(G_OBJECT(view), (gpointer*)&icon_auto_view);
+    }
+    return rgb;
+}
+
+/* the automatic color of the label background (@label) or of the square */
+static guint icon_auto_rgb(GtkWidget* view, gboolean label)
+{
+    guint bg = icon_theme_bg(view), out = 0;
+    int r = (bg >> 16) & 0xff, g = (bg >> 8) & 0xff, b = bg & 0xff;
+    int light = (MAX(r, MAX(g, b)) + MIN(r, MIN(g, b))) / 2;
+    int d, i;
+
+    if (light + ICON_AUTO_SQUARE > 255)
+        d = label ? ICON_AUTO_WHITE_LABEL : ICON_AUTO_WHITE_SQUARE;
+    else if (light + ICON_AUTO_LABEL < 0)
+        d = label ? ICON_AUTO_BLACK_LABEL : ICON_AUTO_BLACK_SQUARE;
+    else
+        d = label ? ICON_AUTO_LABEL : ICON_AUTO_SQUARE;
+    for (i = 16; i >= 0; i -= 8)
+        out |= (guint)CLAMP((int)((bg >> i) & 0xff) + d, 0, 255) << i;
+    return out;
+}
+
+/* the same for the preferences: ask the icon view drawn last, or, if none
+ * was (opened from the desktop), a window that is never shown */
+guint fm_icon_auto_preview_rgb(gboolean label)
+{
+    GtkWidget* dummy;
+    guint rgb;
+
+    if (icon_auto_view)
+        return icon_auto_rgb(icon_auto_view, label);
+    dummy = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    rgb = icon_auto_rgb(dummy, label);
+    gtk_widget_destroy(dummy);
+    return rgb;
+}
+
 static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
                               const GdkRectangle* background_area, const GdkRectangle* cell_area,
                               GtkCellRendererState flags)
@@ -5179,13 +5315,16 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
             xalign = 1.0f - xalign;
         x = (int)(xalign * (cell_area->width - w - 2 * xpad));
         y = (int)(yalign * (cell_area->height - h - 2 * ypad));
+        guint label_rgb = fm_icon_label_bg_auto ? icon_auto_rgb(widget, TRUE)
+                                                : fm_icon_label_bg_rgb;
+
         if (w + fm_icon_label_bg_ext_left + fm_icon_label_bg_ext_right > 0 &&
             h + fm_icon_label_bg_ext_top + fm_icon_label_bg_ext_bottom > 0)
         {
             cairo_save(cr);
-            cairo_set_source_rgb(cr, ((fm_icon_label_bg_rgb >> 16) & 0xff) / 255.0,
-                                     ((fm_icon_label_bg_rgb >> 8) & 0xff) / 255.0,
-                                     (fm_icon_label_bg_rgb & 0xff) / 255.0);
+            cairo_set_source_rgb(cr, ((label_rgb >> 16) & 0xff) / 255.0,
+                                     ((label_rgb >> 8) & 0xff) / 255.0,
+                                     (label_rgb & 0xff) / 255.0);
             cairo_rectangle(cr, cell_area->x + x - fm_icon_label_bg_ext_left,
                             cell_area->y + y - fm_icon_label_bg_ext_top,
                             w + fm_icon_label_bg_ext_left + fm_icon_label_bg_ext_right,
@@ -6262,7 +6401,7 @@ static void (*icon_square_render_orig)(GtkCellRenderer*, cairo_t*, GtkWidget*, c
  * to the square color. A translucent color is blended over the
  * square color. */
 static guint icon_square_selected_rgb(GtkCellRenderer* cell, GtkWidget* widget,
-                                      GtkCellRendererState flags)
+                                      GtkCellRendererState flags, guint square)
 {
     GtkStyleContext* ctx = gtk_widget_get_style_context(widget);
     GdkRGBA c;
@@ -6273,15 +6412,15 @@ static guint icon_square_selected_rgb(GtkCellRenderer* cell, GtkWidget* widget,
                                           &c);
     if (c.alpha <= 0.0
         && !gtk_style_context_lookup_color(ctx, "theme_selected_bg_color", &c))
-        return fm_square_bg_rgb;
+        return square;
     if (c.alpha > 1.0)
         c.alpha = 1.0;
     r = (guint)((c.red * c.alpha
-                 + ((fm_square_bg_rgb >> 16) & 0xff) / 255.0 * (1.0 - c.alpha)) * 255.0 + 0.5);
+                 + ((square >> 16) & 0xff) / 255.0 * (1.0 - c.alpha)) * 255.0 + 0.5);
     g = (guint)((c.green * c.alpha
-                 + ((fm_square_bg_rgb >> 8) & 0xff) / 255.0 * (1.0 - c.alpha)) * 255.0 + 0.5);
+                 + ((square >> 8) & 0xff) / 255.0 * (1.0 - c.alpha)) * 255.0 + 0.5);
     b = (guint)((c.blue * c.alpha
-                 + (fm_square_bg_rgb & 0xff) / 255.0 * (1.0 - c.alpha)) * 255.0 + 0.5);
+                 + (square & 0xff) / 255.0 * (1.0 - c.alpha)) * 255.0 + 0.5);
     return (MIN(r, 255) << 16) | (MIN(g, 255) << 8) | MIN(b, 255);
 }
 
@@ -6338,8 +6477,11 @@ static void icon_square_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wi
         if (pix && side > 0)
         {
             gboolean selected = (flags & GTK_CELL_RENDERER_SELECTED) != 0;
-            guint rgb = selected ? icon_square_selected_rgb(cell, widget, flags)
-                                 : fm_square_bg_rgb;
+            guint rgb = fm_square_bg_auto ? icon_auto_rgb(widget, FALSE)
+                                          : fm_square_bg_rgb;
+
+            if (selected)
+                rgb = icon_square_selected_rgb(cell, widget, flags, rgb);
 
             sq = icon_squared(pix, side, rgb, selected);
             if (selected && area->width > side)

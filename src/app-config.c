@@ -62,6 +62,8 @@ gboolean fm_square_icons = FALSE; /* key square_icons (was thumbnail_bars): ever
 guint fm_square_bg_rgb = 0x333a47; /* thumbnail is drawn on a square of this color, 0xRRGGBB,
                                     * key square_bg_color; #333A47 by default (tab-page.c) */
 const guint fm_square_bg_default_rgb = 0x333a47; /* that #333A47 */
+gboolean fm_square_bg_auto = FALSE; /* keys square_bg_auto, icon_label_background_auto: take */
+gboolean fm_icon_label_bg_auto = FALSE; /* that color from the theme instead (tab-page.c) */
 gboolean fm_icon_label_bg = FALSE; /* key icon_label_background: a background under
                                     * the icon label too, of this color: */
 guint fm_icon_label_bg_rgb = 0x292f3a; /* key icon_label_background_color, 0xRRGGBB,
@@ -600,6 +602,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_view_column_gap = fm_view_row_gap = 0;
     fm_square_icons = FALSE;
     fm_icon_label_bg = FALSE;
+    fm_square_bg_auto = fm_icon_label_bg_auto = FALSE;
     fm_square_bg_rgb = fm_square_bg_default_rgb;
     fm_icon_label_bg_rgb = fm_icon_label_bg_default_rgb;
     fm_icon_label_bg_ext_left = 3;
@@ -858,6 +861,8 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_bool(kf, "ui", "thumbnail_bars", &fm_square_icons); /* the old name */
     fm_key_file_get_bool(kf, "ui", "square_icons", &fm_square_icons);
     fm_key_file_get_bool(kf, "ui", "icon_label_background", &fm_icon_label_bg);
+    fm_key_file_get_bool(kf, "ui", "square_bg_auto", &fm_square_bg_auto);
+    fm_key_file_get_bool(kf, "ui", "icon_label_background_auto", &fm_icon_label_bg_auto);
     fm_key_file_get_int(kf, "ui", "icon_label_background_ext_left", &fm_icon_label_bg_ext_left);
     fm_key_file_get_int(kf, "ui", "icon_label_background_ext_right", &fm_icon_label_bg_ext_right);
     fm_key_file_get_int(kf, "ui", "icon_label_background_ext_top", &fm_icon_label_bg_ext_top);
@@ -1496,6 +1501,8 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
                                fm_icon_label_bg_rgb & 0xffffff,
                                fm_icon_label_bg_ext_left, fm_icon_label_bg_ext_right,
                                fm_icon_label_bg_ext_top, fm_icon_label_bg_ext_bottom);
+        g_string_append_printf(buf, "square_bg_auto=%d\nicon_label_background_auto=%d\n",
+                               fm_square_bg_auto, fm_icon_label_bg_auto);
         g_string_append_printf(buf, "view_column_gap=%d\nview_row_gap=%d\n", fm_view_column_gap, fm_view_row_gap);
         g_string_append_printf(buf, "icon_size_s=%d\nicon_size_m=%d\nicon_size_xl=%d\nicon_size_xxl=%d\n",
                                fm_zoom_sizes[0], fm_zoom_sizes[1], fm_zoom_sizes[2], fm_zoom_sizes[3]);
