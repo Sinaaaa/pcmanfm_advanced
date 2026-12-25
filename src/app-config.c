@@ -73,6 +73,11 @@ char* fm_icon_theme_name = NULL; /* key icon_theme in [ui]:
                                   * icons/pcmanfm_a_dark_theme, the
                                   * default when NULL) or "system"
                                   * (pcmanfm.c, pref.c) */
+gint fm_side_pane_padding = 0; /* key side_pane_padding in [ui]: extra
+                                * vertical padding above and below
+                                * each Places / Directory Tree row,
+                                * 0..50, 0 keeps libfm's spacing
+                                * (tab-page.c, pref.c) */
 /* keys square_bg_auto_delta, icon_label_background_auto_delta: levels
  * added to that theme color, -50..50 (tab-page.c) */
 gint fm_square_bg_auto_delta = 6;
@@ -613,6 +618,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_rubber_ramp_secs = 5;
     fm_drop_complete_failed = TRUE;
     fm_view_column_gap = fm_view_row_gap = 0;
+    fm_side_pane_padding = 0;
     fm_square_icons = FALSE;
     fm_icon_label_bg = FALSE;
     fm_square_bg_auto = fm_icon_label_bg_auto = TRUE;
@@ -888,6 +894,8 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
         g_free(fm_icon_theme_name);
         fm_icon_theme_name = tmp;
     }
+    fm_key_file_get_int(kf, "ui", "side_pane_padding", &fm_side_pane_padding);
+    fm_side_pane_padding = CLAMP(fm_side_pane_padding, 0, 50);
     fm_key_file_get_int(kf, "ui", "square_bg_auto_delta", &fm_square_bg_auto_delta);
     fm_key_file_get_int(kf, "ui", "icon_label_background_auto_delta",
                         &fm_icon_label_bg_auto_delta);
@@ -1540,6 +1548,7 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         g_string_append_printf(buf, "icon_theme=%s\n",
                                fm_icon_theme_name ? fm_icon_theme_name
                                                   : "pcmanfm_a_dark_theme");
+        g_string_append_printf(buf, "side_pane_padding=%d\n", fm_side_pane_padding);
         g_string_append_printf(buf, "view_column_gap=%d\nview_row_gap=%d\n", fm_view_column_gap, fm_view_row_gap);
         g_string_append_printf(buf, "icon_size_s=%d\nicon_size_m=%d\nicon_size_xl=%d\nicon_size_xxl=%d\n",
                                fm_zoom_sizes[0], fm_zoom_sizes[1], fm_zoom_sizes[2], fm_zoom_sizes[3]);

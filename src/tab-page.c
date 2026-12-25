@@ -52,6 +52,7 @@
 #define SIDE_FONT_DEFAULT_SIZE 7 /* pt; used while no side pane font is set */
 
 extern gint fm_zoom_sizes[4]; /* app-config.c: icon sizes of the S / M / XL / XXL buttons */
+extern gint fm_side_pane_padding; /* app-config.c: extra row padding of the side pane, 0..50 */
 
 /* Additional entries for FmFileMenu popup */
 /* it is also used for FmSidePane context menu popup */
@@ -128,6 +129,7 @@ static void on_folder_marks_changed(FmAppConfig* cfg, FmTabPage* page);
 static void side_pane_labels_update(FmTabPage* page);
 static void on_side_pane_mode_labels(FmSidePane* sp, FmTabPage* page);
 static void on_side_font_changed(FmAppConfig* cfg, FmTabPage* page);
+static void on_side_padding_changed(FmAppConfig* cfg, FmTabPage* page);
 static void on_side_width_changed(FmAppConfig* cfg, FmTabPage* page);
 static void on_drag_end_child_added(GtkContainer* c, GtkWidget* child, FmTabPage* page);
 static void on_drag_end_child_removed(GtkContainer* c, GtkWidget* child, FmTabPage* page);
@@ -3646,6 +3648,7 @@ void fm_tab_page_destroy(GtkObject *object)
     g_signal_handlers_disconnect_by_func(app_config, on_view_gap_changed, page);
     g_signal_handlers_disconnect_by_func(app_config, on_folder_marks_changed, page);
     g_signal_handlers_disconnect_by_func(app_config, on_side_font_changed, page);
+    g_signal_handlers_disconnect_by_func(app_config, on_side_padding_changed, page);
     g_signal_handlers_disconnect_by_func(app_config, on_side_width_changed, page);
     free_folder(page);
     if(page->nav_history)
@@ -6100,6 +6103,30 @@ static void on_view_font_changed(FmAppConfig* cfg, FmTabPage* page)
 #define SIDE_LABEL_HOOKED "fm-side-label-hooked"
 #define SIDE_EJECT_HIDDEN "fm-side-eject-hidden"
 #define SIDE_FONT_ATTACHED "fm-side-font"
+#define SIDE_YPAD_BASE "fm-side-ypad-base" /* original ypad + 1, so 0 is known too */
+
+/* Side pane padding (Preferences > Display): the setting is added to the
+ * ypad libfm gave the renderer, remembered the first time, so 0 restores
+ * the original spacing exactly. TRUE when the ypad actually changed. */
+static gboolean side_renderer_padding_apply(GtkCellRenderer* r)
+{
+    gpointer base_data = g_object_get_data(G_OBJECT(r), SIDE_YPAD_BASE);
+    guint base, want, cur;
+
+    if (!base_data)
+    {
+        g_object_get(r, "ypad", &base, NULL);
+        g_object_set_data(G_OBJECT(r), SIDE_YPAD_BASE, GUINT_TO_POINTER(base + 1));
+    }
+    else
+        base = GPOINTER_TO_UINT(base_data) - 1;
+    want = base + CLAMP(fm_side_pane_padding, 0, 50);
+    g_object_get(r, "ypad", &cur, NULL);
+    if (cur == want)
+        return FALSE;
+    g_object_set(r, "ypad", want, NULL);
+    return TRUE;
+}
 
 /* the font of the side pane labels: one shared CSS provider on the tree view,
  * like the file view font above, built from app_config->side_pane_font */
@@ -6275,6 +6302,8 @@ static void side_pane_labels_update(FmTabPage* page)
                 hooked = TRUE;
                 continue;
             }
+            if (side_renderer_padding_apply(r)) /* icon and text renderer alike */
+                hooked = TRUE;
             if (!GTK_IS_CELL_RENDERER_TEXT(r) || g_object_get_data(G_OBJECT(r), SIDE_LABEL_HOOKED))
                 continue;
             g_object_set_data(G_OBJECT(r), SIDE_LABEL_HOOKED, GINT_TO_POINTER(1));
@@ -6310,6 +6339,19 @@ static void on_side_font_changed(FmAppConfig* cfg, FmTabPage* page)
     gtk_widget_queue_resize(GTK_WIDGET(view));
 }
 
+/* "changed::side_pane_padding" of app_config, connected per page: the rows
+ * have to be measured again for the new padding */
+static void on_side_padding_changed(FmAppConfig* cfg, FmTabPage* page)
+{
+    GtkTreeView* view = side_pane_view(page);
+
+    if (!view)
+        return;
+    side_pane_labels_update(page); /* applies the padding to the renderers */
+    gtk_tree_view_columns_autosize(view);
+    gtk_widget_queue_resize(GTK_WIDGET(view));
+}
+
 /* "changed::folder_marks" of app_config, connected per page: only the colors
  * change, so a redraw is enough (the data functions run on each draw) */
 static void on_folder_marks_changed(FmAppConfig* cfg, FmTabPage* page)
@@ -6330,6 +6372,7 @@ static void on_folder_marks_changed(FmAppConfig* cfg, FmTabPage* page) { }
 static void side_pane_labels_update(FmTabPage* page) { }
 static void on_side_pane_mode_labels(FmSidePane* sp, FmTabPage* page) { }
 static void on_side_font_changed(FmAppConfig* cfg, FmTabPage* page) { }
+static void on_side_padding_changed(FmAppConfig* cfg, FmTabPage* page) { }
 static void name_trunc_update(FmTabPage* page) { }
 static void name_trunc_install_hooks(void) { }
 static void view_font_apply(FmTabPage* page) { }
@@ -7350,6 +7393,7 @@ static void fm_tab_page_init(FmTabPage *page)
     g_signal_connect(app_config, "changed::folder_marks", G_CALLBACK(on_folder_marks_changed), page);
     g_signal_connect(app_config, "changed::cut_files", G_CALLBACK(on_folder_marks_changed), page); /* same redraw */
     g_signal_connect(app_config, "changed::side_pane_font", G_CALLBACK(on_side_font_changed), page);
+    g_signal_connect(app_config, "changed::side_pane_padding", G_CALLBACK(on_side_padding_changed), page);
     g_signal_connect(app_config, "changed::splitter_pos", G_CALLBACK(on_side_width_changed), page);
     page->side_pane = fm_side_pane_new();
     fm_side_pane_set_mode(page->side_pane, (mode & FM_SP_MODE_MASK));

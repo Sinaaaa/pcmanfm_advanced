@@ -871,6 +871,18 @@ static void on_side_width_set(GtkSpinButton* spin, gpointer unused)
     fm_config_emit_changed(fm_config, "splitter_pos"); /* tab pages move their divider */
 }
 
+extern gint fm_side_pane_padding; /* app-config.c, 0..50 */
+
+static void on_side_padding_set(GtkSpinButton* spin, gpointer unused)
+{
+    int v = gtk_spin_button_get_value_as_int(spin);
+
+    if (v == fm_side_pane_padding)
+        return;
+    fm_side_pane_padding = v;
+    fm_config_emit_changed(fm_config, "side_pane_padding"); /* tab pages re-pad their rows */
+}
+
 extern gboolean fm_startup_veil; /* app-config.c */
 extern gint fm_startup_veil_ms;   /* app-config.c */
 extern gint fm_startup_veil_settle_ms; /* app-config.c */
@@ -2437,6 +2449,25 @@ static void init_side_font_row(GtkBuilder* builder)
         gtk_widget_show_all(row);
         g_object_unref(combo);
     }
+
+    /* extra vertical padding of the places / directory tree rows,
+     * one row below the icon size */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Si_de pane padding:"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(0, 50, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_side_pane_padding);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn,
+            _("Extra vertical padding above and below each Places "
+              "or Directory Tree row, in pixels. 0 keeps the "
+              "current spacing."));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_side_padding_set), NULL);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
 }
 
 /* Label color of cut files (Display tab): files that were cut (Ctrl+X, Cut in
