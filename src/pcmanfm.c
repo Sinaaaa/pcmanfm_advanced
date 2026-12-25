@@ -286,7 +286,7 @@ static gboolean fm_module_callback_tab_page_status(const char *name, gpointer in
 
 /* ---- bundled theme (Preferences > Themes) ----
  *
- * "nordic" (Nordic Bluish, the default) and "nordic-darker" load
+ * "nordic-darker" (the default) and "nordic" (Nordic Bluish) load
  * themes/<name>/gtk-3.0/gtk.css, or the flattened
  * themes/<name>/gtk.css, as a screen-wide CSS provider at
  * application priority: above the system GTK theme, below the user's
@@ -821,10 +821,10 @@ gboolean pcmanfm_apply_theme(void)
 #if GTK_CHECK_VERSION(3, 0, 0)
     GdkScreen* screen = gdk_screen_get_default();
     const char* theme_dir = !fm_theme_name
-                            || g_strcmp0(fm_theme_name, "nordic") == 0
-                            ? "nordic"
-                            : g_strcmp0(fm_theme_name, "nordic-darker") == 0
-                            ? "nordic-darker" : NULL;
+                            || g_strcmp0(fm_theme_name, "nordic-darker") == 0
+                            ? "nordic-darker"
+                            : g_strcmp0(fm_theme_name, "nordic") == 0
+                            ? "nordic" : NULL;
     char* path;
     GFile* file;
     GError* err = NULL;

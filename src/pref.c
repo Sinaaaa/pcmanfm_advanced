@@ -2513,12 +2513,12 @@ static void init_cut_color_row(GtkBuilder* builder)
 
 /* ---- Themes tab: "Theme: [Nordic Bluish | Nordic Darker | System]" ----
  * The tab is appended last, so the page numbers of the other tabs do
- * not change. The bundled themes are in themes/nordic (Bluish, the
- * default) and themes/nordic-darker; System removes them again
+ * not change. The bundled themes are in themes/nordic-darker (the
+ * default) and themes/nordic (Bluish); System removes them again
  * (pcmanfm_apply_theme() in pcmanfm.c). The choice is the key theme
  * in [ui]. */
-extern char* fm_theme_name; /* app-config.c: "nordic" (default),
-                             * "nordic-darker" or "system" */
+extern char* fm_theme_name; /* app-config.c: "nordic-darker" (default),
+                             * "nordic" or "system" */
 
 /* The bundled theme the status line is about: the one that was
  * asked for but missing, or the selected one. */
@@ -2526,8 +2526,8 @@ static const char* themes_tab_theme_dir(const char* missing_theme)
 {
     if (missing_theme)
         return missing_theme;
-    return fm_theme_name
-           && g_strcmp0(fm_theme_name, "nordic-darker") == 0
+    return !fm_theme_name
+           || g_strcmp0(fm_theme_name, "nordic-darker") == 0
            ? "nordic-darker" : "nordic";
 }
 
@@ -2614,10 +2614,11 @@ static void init_themes_tab(GtkBuilder* builder)
               "program in themes/nordic and themes/nordic-darker. "
               "System leaves the GTK theme of the desktop in place."));
     gtk_combo_box_set_active(GTK_COMBO_BOX(combo),
-            fm_theme_name && g_strcmp0(fm_theme_name, "nordic-darker") == 0
-            ? 1
-            : fm_theme_name && g_strcmp0(fm_theme_name, "system") == 0
-            ? 2 : 0);
+            fm_theme_name && g_strcmp0(fm_theme_name, "nordic") == 0
+            ? 0
+            : !fm_theme_name
+              || g_strcmp0(fm_theme_name, "nordic-darker") == 0
+            ? 1 : 2);
     note = gtk_label_new(_("Only the widget styling comes from the bundled "
                            "theme. The icon theme, font and cursor stay the "
                            "system's, and your own "

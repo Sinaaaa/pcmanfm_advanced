@@ -64,10 +64,10 @@ guint fm_square_bg_rgb = 0x333a47; /* thumbnail is drawn on a square of this col
 const guint fm_square_bg_default_rgb = 0x333a47; /* that #333A47 */
 gboolean fm_square_bg_auto = TRUE; /* keys square_bg_auto, icon_label_background_auto: take */
 gboolean fm_icon_label_bg_auto = TRUE; /* that color from the theme instead (tab-page.c) */
-char* fm_theme_name = NULL; /* key theme in [ui]: "nordic" (Nordic Bluish, bundled
-                             * in themes/nordic, the default when NULL),
-                             * "nordic-darker" (themes/nordic-darker) or "system"
-                             * (pcmanfm.c, pref.c) */
+char* fm_theme_name = NULL; /* key theme in [ui]: "nordic-darker" (bundled in
+                             * themes/nordic-darker, the default when NULL),
+                             * "nordic" (Nordic Bluish, themes/nordic) or
+                             * "system" (pcmanfm.c, pref.c) */
 /* keys square_bg_auto_delta, icon_label_background_auto_delta: levels
  * added to that theme color, -50..50 (tab-page.c) */
 gint fm_square_bg_auto_delta = 6;
@@ -1525,7 +1525,7 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
                                     "icon_label_background_auto_delta=%d\n",
                                fm_square_bg_auto, fm_icon_label_bg_auto,
                                fm_square_bg_auto_delta, fm_icon_label_bg_auto_delta);
-        g_string_append_printf(buf, "theme=%s\n", fm_theme_name ? fm_theme_name : "nordic");
+        g_string_append_printf(buf, "theme=%s\n", fm_theme_name ? fm_theme_name : "nordic-darker");
         g_string_append_printf(buf, "view_column_gap=%d\nview_row_gap=%d\n", fm_view_column_gap, fm_view_row_gap);
         g_string_append_printf(buf, "icon_size_s=%d\nicon_size_m=%d\nicon_size_xl=%d\nicon_size_xxl=%d\n",
                                fm_zoom_sizes[0], fm_zoom_sizes[1], fm_zoom_sizes[2], fm_zoom_sizes[3]);
