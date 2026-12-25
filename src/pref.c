@@ -2510,7 +2510,114 @@ static void init_cut_color_row(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
 }
+
+/* ---- Themes tab: "Theme: [Nordic | System GTK theme]" ----
+ * The tab is appended last, so the page numbers of the other tabs do
+ * not change. Nordic is the bundled theme in themes/nordic and the
+ * default; System removes it again (pcmanfm_apply_theme() in
+ * pcmanfm.c). The choice is the key theme in [ui]. */
+extern char* fm_theme_name; /* app-config.c, "nordic" (default) or "system" */
+
+static void themes_tab_show_status(GtkWidget* status, gboolean nordic_missing)
+{
+    const char* path = pcmanfm_theme_css_path();
+    char* text;
+
+    if (path)
+        text = g_strdup_printf(_("Nordic stylesheet: %s"), path);
+    else if (nordic_missing || !fm_theme_name
+             || g_strcmp0(fm_theme_name, "nordic") == 0)
+        text = g_strdup(_("Nordic stylesheet not found: "
+                          "themes/nordic/gtk-3.0/gtk.css next to the program "
+                          "or in a folder above it. The system theme is "
+                          "shown instead."));
+    else
+        text = g_strdup(_("The system GTK theme is used as it is."));
+    gtk_label_set_text(GTK_LABEL(status), text);
+    g_free(text);
+}
+
+static void on_theme_combo_changed(GtkComboBox* combo, GtkWidget* status)
+{
+    gboolean nordic = gtk_combo_box_get_active(combo) == 0;
+
+    g_free(fm_theme_name);
+    fm_theme_name = g_strdup(nordic ? "nordic" : "system");
+    if (pcmanfm_apply_theme())
+        themes_tab_show_status(status, FALSE);
+    else
+    {
+        /* Nordic was asked for but not found: fall back for real, so
+         * the dropdown does not claim a theme that is not shown */
+        g_free(fm_theme_name);
+        fm_theme_name = g_strdup("system");
+        g_signal_handlers_block_by_func(combo, on_theme_combo_changed, status);
+        gtk_combo_box_set_active(combo, 1);
+        g_signal_handlers_unblock_by_func(combo, on_theme_combo_changed, status);
+        themes_tab_show_status(status, TRUE);
+    }
+    pcmanfm_save_config(FALSE);
+}
+
+static void init_themes_tab(GtkBuilder* builder)
+{
+    GtkNotebook* nb = GTK_NOTEBOOK(gtk_builder_get_object(builder, "notebook"));
+    GtkWidget *page, *row, *label, *combo, *note, *status;
+    char* system_name = NULL;
+    char* system_label;
+
+    if (!nb)
+    {
+        g_warning("pref: no notebook found for the Themes tab");
+        return;
+    }
+    page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 12);
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("_Theme:"));
+    combo = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), _("Nordic"));
+    g_object_get(gtk_settings_get_default(), "gtk-theme-name",
+                 &system_name, NULL);
+    system_label = system_name && *system_name
+                   ? g_strdup_printf(_("System GTK theme (%s)"), system_name)
+                   : g_strdup(_("System GTK theme"));
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), system_label);
+    g_free(system_label);
+    g_free(system_name);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), combo);
+    gtk_widget_set_tooltip_text(combo,
+            _("Nordic is bundled with the program in themes/nordic. "
+              "System leaves the GTK theme of the desktop in place."));
+    gtk_combo_box_set_active(GTK_COMBO_BOX(combo),
+            fm_theme_name && g_strcmp0(fm_theme_name, "system") == 0 ? 1 : 0);
+    note = gtk_label_new(_("Only the widget styling comes from the bundled "
+                           "theme. The icon theme, font and cursor stay the "
+                           "system's, and your own "
+                           "~/.config/gtk-3.0/gtk.css still overrides it."));
+    status = gtk_label_new(NULL);
+    gtk_label_set_line_wrap(GTK_LABEL(note), TRUE);
+    gtk_label_set_line_wrap(GTK_LABEL(status), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(status), TRUE);
+#if GTK_CHECK_VERSION(3, 16, 0)
+    gtk_label_set_xalign(GTK_LABEL(note), 0.0);
+    gtk_label_set_xalign(GTK_LABEL(status), 0.0);
+#endif
+    gtk_widget_set_halign(note, GTK_ALIGN_START);
+    gtk_widget_set_halign(status, GTK_ALIGN_START);
+    themes_tab_show_status(status, FALSE);
+    g_signal_connect(combo, "changed",
+                     G_CALLBACK(on_theme_combo_changed), status);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), combo, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), row, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), note, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), status, FALSE, FALSE, 0);
+    gtk_notebook_append_page(nb, page, gtk_label_new(_("Themes")));
+    gtk_widget_show_all(page);
+}
 #else
+static void init_themes_tab(GtkBuilder* builder) { }
 static void init_cut_color_row(GtkBuilder* builder) { }
 static void init_view_font_row(GtkBuilder* builder) { }
 static void init_side_font_row(GtkBuilder* builder) { }
@@ -3533,6 +3640,8 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         INIT_BOOL_SHOW(builder, FmConfig, defer_content_test, NULL);
 #endif
         INIT_BOOL(builder, FmConfig, force_startup_notify, NULL);
+
+        init_themes_tab(builder); /* last page, before the tab list is built */
 
         /* initialize the left side list used for switching among tabs */
         tab_label_list = GTK_TREE_VIEW(gtk_builder_get_object(builder, "tab_label_list"));

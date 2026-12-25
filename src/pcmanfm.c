@@ -284,6 +284,588 @@ static gboolean fm_module_callback_tab_page_status(const char *name, gpointer in
 }
 #endif
 
+/* ---- bundled theme (Preferences > Themes) ----
+ *
+ * "nordic" (the default) loads themes/nordic/gtk-3.0/gtk.css, or the
+ * flattened themes/nordic/gtk.css, as a screen-wide CSS provider at
+ * application priority: above the system GTK theme, below the user's
+ * ~/.config/gtk-3.0/gtk.css and this program's own providers, which
+ * are at user priority. "system" removes the provider again, so the
+ * system theme, including later changes to it, shows through. Only
+ * widget styling comes from the bundled theme; the icon theme, font
+ * and cursor stay the system's.
+ *
+ * The stylesheet is looked for next to the executable and in the
+ * folders above it (src/pcmanfm in a checkout finds ../themes), then
+ * in the installed data folder. That bundled master is seeded into
+ * the dotfile folder, ~/.config/pcmanfm_a/themes/nordic, on first
+ * run and loaded from there, so the copy is the user's to edit; a
+ * hash marker in the copy tells an edited copy (kept) from an
+ * untouched one (refreshed when the bundled theme changes).
+ * PCMANFM_NORDIC_CSS names the file directly and bypasses the
+ * seeding. Its
+ * url(...) references are relative to the stylesheet, so the assets
+ * folder of the theme has to sit where the CSS expects it:
+ * themes/nordic/assets next to themes/nordic/gtk-3.0. */
+extern char* fm_theme_name; /* app-config.c, key theme in [ui] */
+
+#if GTK_CHECK_VERSION(3, 0, 0)
+static GtkCssProvider* theme_provider = NULL;
+static char* theme_css_path = NULL; /* the stylesheet in use, or NULL */
+
+static char* theme_try_path(const char* dir, const char* rel)
+{
+    char* path = g_build_filename(dir, rel, NULL);
+
+    if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
+        return path;
+    g_free(path);
+    return NULL;
+}
+
+#define THEME_SEED_MARKER ".pcmanfm-seed"
+
+/* Recursive delete, for seed temp folders and the replaced copy. */
+static void theme_remove_tree(const char* path)
+{
+    GDir* dir;
+    const char* name;
+
+    if (g_file_test(path, G_FILE_TEST_IS_SYMLINK)
+        || !g_file_test(path, G_FILE_TEST_IS_DIR))
+    {
+        remove(path);
+        return;
+    }
+    dir = g_dir_open(path, 0, NULL);
+    if (dir)
+    {
+        while ((name = g_dir_read_name(dir)) != NULL)
+        {
+            char* child = g_build_filename(path, name, NULL);
+            theme_remove_tree(child);
+            g_free(child);
+        }
+        g_dir_close(dir);
+    }
+    rmdir(path);
+}
+
+/* Collect the regular files below root as paths relative to root,
+ * skipping the seed marker. FALSE on symlinks and anything odd, so
+ * a folder containing those counts as user-owned, never refreshed. */
+static gboolean theme_collect_files(const char* root, const char* rel_dir,
+                                    GPtrArray* files)
+{
+    char* dir_path = rel_dir ? g_build_filename(root, rel_dir, NULL)
+                             : g_strdup(root);
+    GDir* dir = g_dir_open(dir_path, 0, NULL);
+    const char* name;
+    gboolean ok = TRUE;
+
+    g_free(dir_path);
+    if (!dir)
+        return FALSE;
+    while (ok && (name = g_dir_read_name(dir)) != NULL)
+    {
+        char* rel = rel_dir ? g_build_filename(rel_dir, name, NULL)
+                            : g_strdup(name);
+        char* path = g_build_filename(root, rel, NULL);
+
+        if (!rel_dir && strcmp(name, THEME_SEED_MARKER) == 0)
+        {
+            /* the marker is not part of the payload */
+        }
+        else if (g_file_test(path, G_FILE_TEST_IS_SYMLINK))
+            ok = FALSE;
+        else if (g_file_test(path, G_FILE_TEST_IS_DIR))
+            ok = theme_collect_files(root, rel, files);
+        else if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
+        {
+            g_ptr_array_add(files, rel);
+            rel = NULL;
+        }
+        else
+            ok = FALSE;
+        g_free(rel);
+        g_free(path);
+    }
+    g_dir_close(dir);
+    return ok;
+}
+
+static gint theme_compare_strings(gconstpointer a, gconstpointer b)
+{
+    return strcmp(*(char* const*)a, *(char* const*)b);
+}
+
+/* The files that make up the theme as installed: LICENSE, the
+ * stylesheet, and assets/. In a checkout the SCSS sources and the
+ * rest of gtk-3.0/ are left behind, matching make install. */
+static GPtrArray* theme_payload_files(const char* root, const char* css_rel)
+{
+    GPtrArray* all = g_ptr_array_new_with_free_func(g_free);
+    GPtrArray* payload = g_ptr_array_new_with_free_func(g_free);
+    guint i;
+
+    if (!theme_collect_files(root, NULL, all))
+    {
+        g_ptr_array_unref(all);
+        g_ptr_array_unref(payload);
+        return NULL;
+    }
+    for (i = 0; i < all->len; i++)
+    {
+        char* rel = g_ptr_array_index(all, i);
+        if (strcmp(rel, "LICENSE") == 0
+            || strcmp(rel, css_rel) == 0
+            || g_str_has_prefix(rel, "assets/"))
+            g_ptr_array_add(payload, g_strdup(rel));
+    }
+    g_ptr_array_unref(all);
+    g_ptr_array_sort(payload, theme_compare_strings);
+    return payload;
+}
+
+static GPtrArray* theme_dest_files(const char* root)
+{
+    GPtrArray* files = g_ptr_array_new_with_free_func(g_free);
+
+    if (!theme_collect_files(root, NULL, files))
+    {
+        g_ptr_array_unref(files);
+        return NULL;
+    }
+    g_ptr_array_sort(files, theme_compare_strings);
+    return files;
+}
+
+static char* theme_hash_files(const char* root, GPtrArray* files)
+{
+    GChecksum* sum = g_checksum_new(G_CHECKSUM_SHA256);
+    char* hash = NULL;
+    guint i;
+
+    for (i = 0; i < files->len; i++)
+    {
+        char* rel = g_ptr_array_index(files, i);
+        char* path = g_build_filename(root, rel, NULL);
+        char* contents = NULL;
+        gsize length = 0;
+        gboolean ok = g_file_get_contents(path, &contents, &length, NULL);
+
+        g_free(path);
+        if (!ok)
+        {
+            g_free(contents);
+            goto out;
+        }
+        g_checksum_update(sum, (const guchar*)rel, strlen(rel));
+        g_checksum_update(sum, (const guchar*)"\0", 1);
+        g_checksum_update(sum, (const guchar*)contents, length);
+        g_free(contents);
+    }
+    hash = g_strdup(g_checksum_get_string(sum));
+out:
+    g_checksum_free(sum);
+    return hash;
+}
+
+static gboolean theme_copy_files(const char* src_root, const char* dst_root,
+                                 GPtrArray* files)
+{
+    guint i;
+
+    for (i = 0; i < files->len; i++)
+    {
+        char* rel = g_ptr_array_index(files, i);
+        char* src = g_build_filename(src_root, rel, NULL);
+        char* dst = g_build_filename(dst_root, rel, NULL);
+        char* parent = g_path_get_dirname(dst);
+        char* contents = NULL;
+        gsize length = 0;
+        gboolean ok = g_mkdir_with_parents(parent, 0755) == 0
+            && g_file_get_contents(src, &contents, &length, NULL)
+            && g_file_set_contents(dst, contents, length, NULL);
+
+        g_free(src);
+        g_free(dst);
+        g_free(parent);
+        g_free(contents);
+        if (!ok)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static char* theme_user_css_if_present(void)
+{
+    char* path = g_build_filename(g_get_user_config_dir(),
+                                  PCMANFM_CONFIG_SUBDIR, "themes",
+                                  "nordic", "gtk-3.0/gtk.css", NULL);
+
+    if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
+        return path;
+    g_free(path);
+    path = g_build_filename(g_get_user_config_dir(),
+                            PCMANFM_CONFIG_SUBDIR, "themes",
+                            "nordic", "gtk.css", NULL);
+    if (g_file_test(path, G_FILE_TEST_IS_REGULAR))
+        return path;
+    g_free(path);
+    return NULL;
+}
+
+/* Seed or refresh ~/.config/pcmanfm_a/themes/nordic from the bundled
+ * master and return its stylesheet, or NULL to load the master
+ * itself: seeding failed, the copy is unusable, or this is a root
+ * run, which must not leave root-owned files in a user's config. */
+static char* theme_seed_user_copy(const char* bundled_css)
+{
+    static gboolean warned = FALSE;
+    const char* css_rel;
+    char *src_root = NULL, *themes_dir = NULL, *dest_root = NULL;
+    char *dest_css = NULL, *tmp_dir = NULL, *old_dir = NULL;
+    char *marker = NULL, *src_hash = NULL, *dest_hash = NULL;
+    char* result = NULL;
+    GPtrArray* payload = NULL;
+    gboolean refresh = FALSE;
+
+    if (getuid() == 0)
+        return NULL;
+    if (g_str_has_suffix(bundled_css, "/gtk-3.0/gtk.css"))
+        css_rel = "gtk-3.0/gtk.css";
+    else if (g_str_has_suffix(bundled_css, "/gtk.css"))
+        css_rel = "gtk.css";
+    else
+        return NULL;
+    src_root = g_strndup(bundled_css,
+                         strlen(bundled_css) - strlen(css_rel) - 1);
+    if (!*src_root)
+        goto out;
+
+    themes_dir = g_build_filename(g_get_user_config_dir(),
+                                  PCMANFM_CONFIG_SUBDIR, "themes", NULL);
+    dest_root = g_build_filename(themes_dir, "nordic", NULL);
+    dest_css = g_build_filename(dest_root, css_rel, NULL);
+
+    payload = theme_payload_files(src_root, css_rel);
+    if (!payload || payload->len == 0)
+        goto out;
+    src_hash = theme_hash_files(src_root, payload);
+    if (!src_hash)
+        goto out;
+
+    if (g_file_test(dest_root, G_FILE_TEST_EXISTS))
+    {
+        GPtrArray* dest_files;
+        char* marker_path;
+        char* marker_text = NULL;
+
+        if (g_file_test(dest_root, G_FILE_TEST_IS_SYMLINK)
+            || !g_file_test(dest_root, G_FILE_TEST_IS_DIR))
+            goto out;
+        dest_files = theme_dest_files(dest_root);
+        if (!dest_files)
+        {
+            /* symlinks or worse in there: user-owned, load as is */
+            if (g_file_test(dest_css, G_FILE_TEST_IS_REGULAR))
+                result = g_strdup(dest_css);
+            goto out;
+        }
+        if (dest_files->len == 0)
+        {
+            /* an empty folder, or only a marker: seed into it */
+            g_ptr_array_unref(dest_files);
+            theme_remove_tree(dest_root);
+        }
+        else
+        {
+            marker_path = g_build_filename(dest_root,
+                                           THEME_SEED_MARKER, NULL);
+            if (g_file_get_contents(marker_path, &marker_text,
+                                    NULL, NULL))
+                marker = g_strdup(g_strstrip(marker_text));
+            g_free(marker_path);
+            g_free(marker_text);
+            if (!marker)
+            {
+                /* no marker: put there by hand, or pinned by
+                 * deleting the marker; never overwrite */
+                if (g_file_test(dest_css, G_FILE_TEST_IS_REGULAR))
+                    result = g_strdup(dest_css);
+                g_ptr_array_unref(dest_files);
+                goto out;
+            }
+            dest_hash = theme_hash_files(dest_root, dest_files);
+            g_ptr_array_unref(dest_files);
+            if (!dest_hash || strcmp(dest_hash, marker) != 0)
+            {
+                /* edited since seeding: the user's version wins */
+                if (g_file_test(dest_css, G_FILE_TEST_IS_REGULAR))
+                    result = g_strdup(dest_css);
+                goto out;
+            }
+            if (strcmp(src_hash, marker) == 0)
+            {
+                result = g_strdup(dest_css); /* up to date */
+                goto out;
+            }
+            refresh = TRUE; /* untouched, but the master changed */
+        }
+    }
+
+    if (g_mkdir_with_parents(themes_dir, 0700) != 0)
+        goto out;
+    tmp_dir = g_strdup_printf("%s/.nordic-seed-XXXXXX", themes_dir);
+    if (!g_mkdtemp(tmp_dir))
+        goto out;
+    {
+        char* marker_path = g_build_filename(tmp_dir,
+                                             THEME_SEED_MARKER, NULL);
+        char* marker_text = g_strdup_printf("%s\n", src_hash);
+        gboolean ok = theme_copy_files(src_root, tmp_dir, payload)
+            && g_file_set_contents(marker_path, marker_text, -1, NULL);
+
+        g_free(marker_path);
+        g_free(marker_text);
+        if (!ok)
+            goto out;
+    }
+    if (refresh)
+    {
+        do
+        {
+            g_free(old_dir);
+            old_dir = g_strdup_printf("%s/.nordic-old-%ld-%u", themes_dir,
+                                      (long)getpid(), g_random_int());
+        } while (g_file_test(old_dir, G_FILE_TEST_EXISTS));
+        if (rename(dest_root, old_dir) != 0)
+            goto out;
+        if (rename(tmp_dir, dest_root) != 0)
+        {
+            rename(old_dir, dest_root); /* put the old copy back */
+            goto out;
+        }
+        g_free(tmp_dir);
+        tmp_dir = NULL;
+        theme_remove_tree(old_dir);
+    }
+    else if (rename(tmp_dir, dest_root) != 0)
+    {
+        /* another instance seeded first, or the folder appeared */
+        if (g_file_test(dest_css, G_FILE_TEST_IS_REGULAR))
+            result = g_strdup(dest_css);
+        goto out;
+    }
+    else
+    {
+        g_free(tmp_dir);
+        tmp_dir = NULL;
+    }
+    result = g_strdup(dest_css);
+
+out:
+    if (!result && !warned)
+    {
+        warned = TRUE;
+        g_warning("theme: user copy in %s not usable, "
+                  "using the bundled copy",
+                  dest_root ? dest_root : "the config folder");
+    }
+    if (tmp_dir)
+        theme_remove_tree(tmp_dir);
+    g_free(src_root);
+    g_free(themes_dir);
+    g_free(dest_root);
+    g_free(dest_css);
+    g_free(tmp_dir);
+    g_free(old_dir);
+    g_free(marker);
+    g_free(src_hash);
+    g_free(dest_hash);
+    if (payload)
+        g_ptr_array_unref(payload);
+    return result;
+}
+
+static char* theme_find_bundled_css(void)
+{
+    static const char* const rel_paths[] = {
+        "themes/nordic/gtk-3.0/gtk.css",
+        "themes/nordic/gtk.css",
+        "share/pcmanfm/themes/nordic/gtk-3.0/gtk.css",
+        "share/pcmanfm/themes/nordic/gtk.css",
+        NULL
+    };
+    const char* env = g_getenv("PCMANFM_NORDIC_CSS");
+    char *exe, *dir, *path = NULL;
+    const gchar* const* data_dirs;
+    int i, up;
+
+    if (env && *env)
+        return g_strdup(env);
+
+    exe = g_file_read_link("/proc/self/exe", NULL);
+    dir = exe ? g_path_get_dirname(exe) : NULL;
+    g_free(exe);
+    for (up = 0; dir && up < 4 && !path; up++)
+    {
+        char* parent;
+
+        for (i = 0; rel_paths[i] && !path; i++)
+            path = theme_try_path(dir, rel_paths[i]);
+        parent = g_path_get_dirname(dir);
+        if (g_strcmp0(parent, dir) == 0)
+        {
+            g_free(parent);
+            parent = NULL;
+        }
+        g_free(dir);
+        dir = parent;
+    }
+    g_free(dir);
+    if (path)
+        return path;
+
+#ifdef PACKAGE_DATA_DIR
+    path = theme_try_path(PACKAGE_DATA_DIR, "themes/nordic/gtk-3.0/gtk.css");
+    if (!path)
+        path = theme_try_path(PACKAGE_DATA_DIR, "themes/nordic/gtk.css");
+    if (path)
+        return path;
+#endif
+#ifdef PACKAGE_UI_DIR
+    path = theme_try_path(PACKAGE_UI_DIR, "../themes/nordic/gtk-3.0/gtk.css");
+    if (!path)
+        path = theme_try_path(PACKAGE_UI_DIR, "../themes/nordic/gtk.css");
+    if (path)
+        return path;
+#endif
+    path = theme_try_path(g_get_user_data_dir(),
+                          "pcmanfm/themes/nordic/gtk-3.0/gtk.css");
+    if (!path)
+        path = theme_try_path(g_get_user_data_dir(),
+                              "pcmanfm/themes/nordic/gtk.css");
+    data_dirs = g_get_system_data_dirs();
+    for (i = 0; !path && data_dirs[i]; i++)
+    {
+        path = theme_try_path(data_dirs[i],
+                              "pcmanfm/themes/nordic/gtk-3.0/gtk.css");
+        if (!path)
+            path = theme_try_path(data_dirs[i],
+                                  "pcmanfm/themes/nordic/gtk.css");
+    }
+    return path;
+}
+
+/* The stylesheet to load: the dotfile copy, seeded or refreshed
+ * from the bundled master, or the master itself when seeding is
+ * not possible. PCMANFM_NORDIC_CSS bypasses all of it. */
+static char* theme_find_nordic_css(void)
+{
+    const char* env = g_getenv("PCMANFM_NORDIC_CSS");
+    char* bundled;
+    char* seeded;
+
+    if (env && *env)
+        return g_strdup(env);
+    bundled = theme_find_bundled_css();
+    if (!bundled)
+        return theme_user_css_if_present();
+    seeded = theme_seed_user_copy(bundled);
+    if (seeded)
+    {
+        g_free(bundled);
+        return seeded;
+    }
+    return bundled;
+}
+
+static void on_theme_parsing_error(GtkCssProvider* provider,
+                                   GtkCssSection* section, GError* error,
+                                   gpointer unused)
+{
+    static int shown = 0;
+
+    if (shown++ < 5) /* a theme for another GTK version can warn a lot */
+        g_warning("theme: %s", error ? error->message : "CSS parsing error");
+}
+#endif
+
+gboolean pcmanfm_apply_theme(void)
+{
+#if GTK_CHECK_VERSION(3, 0, 0)
+    GdkScreen* screen = gdk_screen_get_default();
+    gboolean nordic = !fm_theme_name
+                      || g_strcmp0(fm_theme_name, "nordic") == 0;
+    char* path;
+    GFile* file;
+    GError* err = NULL;
+
+    if (theme_provider)
+    {
+        if (screen)
+            gtk_style_context_remove_provider_for_screen(
+                screen, GTK_STYLE_PROVIDER(theme_provider));
+        g_clear_object(&theme_provider);
+    }
+    g_clear_pointer(&theme_css_path, g_free);
+
+    if (!nordic)
+    {
+        if (fm_theme_name && g_strcmp0(fm_theme_name, "system") != 0)
+            g_warning("theme: unknown theme \"%s\", using the system theme",
+                      fm_theme_name);
+        return TRUE;
+    }
+    if (!screen)
+        return FALSE;
+
+    path = theme_find_nordic_css();
+    if (!path)
+    {
+        g_warning("theme: themes/nordic/gtk-3.0/gtk.css not found, "
+                  "using the system theme");
+        return FALSE;
+    }
+    theme_provider = gtk_css_provider_new();
+    g_signal_connect(theme_provider, "parsing-error",
+                     G_CALLBACK(on_theme_parsing_error), NULL);
+    file = g_file_new_for_path(path);
+    if (!gtk_css_provider_load_from_file(theme_provider, file, &err)
+        && err && err->domain != GTK_CSS_PROVIDER_ERROR)
+    {
+        /* the file itself could not be read; parsing errors are
+         * reported above and the rest of the theme still applies */
+        g_warning("theme: could not load %s: %s", path, err->message);
+        g_clear_error(&err);
+        g_object_unref(file);
+        g_clear_object(&theme_provider);
+        g_free(path);
+        return FALSE;
+    }
+    g_clear_error(&err);
+    g_object_unref(file);
+    gtk_style_context_add_provider_for_screen(
+        screen, GTK_STYLE_PROVIDER(theme_provider),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    theme_css_path = path;
+    return TRUE;
+#else
+    return TRUE;
+#endif
+}
+
+const char* pcmanfm_theme_css_path(void)
+{
+#if GTK_CHECK_VERSION(3, 0, 0)
+    return theme_css_path;
+#else
+    return NULL;
+#endif
+}
+
 static void on_config_changed(FmAppConfig *cfg, gpointer _unused)
 {
     pcmanfm_save_config(FALSE);
@@ -365,6 +947,7 @@ int main(int argc, char** argv)
 
     /* load pcmanfm-specific config file */
     fm_app_config_load_from_profile(FM_APP_CONFIG(config), profile);
+    pcmanfm_apply_theme(); /* Preferences > Themes, before any window is made */
     g_signal_connect(config, "changed::saved_search", G_CALLBACK(on_config_changed), NULL);
 
     /* the main part */

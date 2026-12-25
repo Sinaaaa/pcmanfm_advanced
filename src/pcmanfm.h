@@ -48,6 +48,11 @@ gboolean pcmanfm_open_folder(GAppLaunchContext* ctx, GList* folder_infos, gpoint
 char* pcmanfm_get_profile_dir(gboolean create);
 void pcmanfm_save_config(gboolean immediate);
 
+/* Preferences > Themes: apply fm_theme_name (app-config.c). FALSE only
+ * when Nordic was asked for but its stylesheet was not found. */
+gboolean pcmanfm_apply_theme(void);
+const char* pcmanfm_theme_css_path(void); /* stylesheet in use, or NULL */
+
 gboolean pcmanfm_can_open_path_in_terminal(FmPath* dir);
 void pcmanfm_open_folder_in_terminal(GtkWindow* parent, FmPath* dir);
 
