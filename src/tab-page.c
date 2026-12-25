@@ -5140,21 +5140,21 @@ extern gint fm_icon_label_bg_ext_bottom;
 
 /* ---- automatic icon and label background ----
  *
- * The theme's background color behind the icon view, shifted by a few
- * levels: the square a bit lighter, the label a bit darker. When that color
- * is so close to white or black that one of the two shifts does not fit,
- * both change: on white the two get darker, on black both get lighter. */
-#define ICON_AUTO_SQUARE        6
-#define ICON_AUTO_LABEL       (-5)
-#define ICON_AUTO_WHITE_SQUARE (-3)
-#define ICON_AUTO_WHITE_LABEL  (-5)
-#define ICON_AUTO_BLACK_SQUARE   3
-#define ICON_AUTO_BLACK_LABEL    5
+ * The theme's background color behind the icon view, shifted by the
+ * configured number of levels: the square lighter by 6 and the label
+ * darker by 5, unless those deltas are changed in the preferences.
+ * When that color is so close to white or black that one of the two
+ * shifts does not fit, both change, scaled from the same deltas: on
+ * white the square takes half its delta in the other direction, on
+ * black the label's delta changes sign and the square takes half of
+ * its own. At the defaults: -3 / -5 on white, +3 / +5 on black. */
 
 #define ICON_AUTO_BG_KEY "fm-auto-bg"       /* the background of a view, + 1 */
 #define ICON_AUTO_FRAME_KEY "fm-auto-frame" /* the frame it was looked up in */
 
 extern gboolean fm_square_bg_auto, fm_icon_label_bg_auto; /* app-config.c */
+extern gint fm_square_bg_auto_delta; /* app-config.c, -50..50, 6 by default */
+extern gint fm_icon_label_bg_auto_delta; /* -5 by default */
 extern guint fm_square_bg_rgb; /* app-config.c, 0xRRGGBB */
 
 static GtkWidget* icon_auto_view = NULL; /* last view drawn, for the preferences */
@@ -5278,12 +5278,14 @@ static guint icon_auto_rgb(GtkWidget* view, gboolean label)
     int light = (MAX(r, MAX(g, b)) + MIN(r, MIN(g, b))) / 2;
     int d, i;
 
-    if (light + ICON_AUTO_SQUARE > 255)
-        d = label ? ICON_AUTO_WHITE_LABEL : ICON_AUTO_WHITE_SQUARE;
-    else if (light + ICON_AUTO_LABEL < 0)
-        d = label ? ICON_AUTO_BLACK_LABEL : ICON_AUTO_BLACK_SQUARE;
+    if (light + fm_square_bg_auto_delta > 255)
+        d = label ? fm_icon_label_bg_auto_delta
+                  : -fm_square_bg_auto_delta / 2;
+    else if (light + fm_icon_label_bg_auto_delta < 0)
+        d = label ? -fm_icon_label_bg_auto_delta
+                  : fm_square_bg_auto_delta / 2;
     else
-        d = label ? ICON_AUTO_LABEL : ICON_AUTO_SQUARE;
+        d = label ? fm_icon_label_bg_auto_delta : fm_square_bg_auto_delta;
     for (i = 16; i >= 0; i -= 8)
         out |= (guint)CLAMP((int)((bg >> i) & 0xff) + d, 0, 255) << i;
     return out;

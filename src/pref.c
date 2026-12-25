@@ -882,6 +882,8 @@ extern gint fm_view_column_gap, fm_view_row_gap;
 extern gboolean fm_square_icons;
 extern gboolean fm_icon_label_bg;
 extern gboolean fm_square_bg_auto, fm_icon_label_bg_auto;
+extern gint fm_square_bg_auto_delta; /* app-config.c, -50..50, 6 by default */
+extern gint fm_icon_label_bg_auto_delta; /* -5 by default */
 extern guint fm_square_bg_rgb; /* app-config.c, 0xRRGGBB */
 extern const guint fm_square_bg_default_rgb; /* #333A47 */
 extern guint fm_icon_label_bg_rgb; /* app-config.c, 0xRRGGBB */
@@ -1853,8 +1855,9 @@ static void on_icon_label_bg_color_reset(GtkButton* reset_btn, GtkColorButton* b
 }
 
 /* "Automatic background color": while it is on, the color row below it is
- * insensitive and its button shows the color taken from the theme. The color
- * chosen by hand is kept for when it is switched off again. */
+ * insensitive, its button shows the color taken from the theme, and the
+ * delta row under the checkbox is sensitive. The color chosen by hand is
+ * kept for when it is switched off again. */
 static void auto_bg_show(GtkWidget* check)
 {
     GtkColorButton* btn = g_object_get_data(G_OBJECT(check), "fm-button");
@@ -1870,6 +1873,7 @@ static void auto_bg_show(GtkWidget* check)
     c.alpha = 1.0;
     gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(btn), &c); /* no "color-set" */
     gtk_widget_set_sensitive(g_object_get_data(G_OBJECT(check), "fm-row"), !on);
+    gtk_widget_set_sensitive(g_object_get_data(G_OBJECT(check), "fm-delta-row"), on);
 }
 
 static void on_auto_bg_toggled(GtkToggleButton* check, gboolean* flag)
@@ -1885,27 +1889,55 @@ static void on_auto_bg_theme_changed(GtkWidget* btn, GtkWidget* check)
         auto_bg_show(check);
 }
 
-/* packs the checkbox into @box; @row holds the color @btn it overrides */
+/* the delta spin button under the checkbox: @check carries the delta
+ * variable, so the color button preview can be refreshed with it */
+static void on_auto_bg_delta_set(GtkSpinButton* spin, GtkWidget* check)
+{
+    gint* delta = g_object_get_data(G_OBJECT(check), "fm-delta");
+
+    *delta = gtk_spin_button_get_value_as_int(spin);
+    auto_bg_show(check); /* the color button shows the new automatic color */
+    fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
+}
+
+/* packs the checkbox and its delta row into @box; @row holds the color
+ * @btn it overrides, @delta is the shift from the theme background */
 static void add_auto_bg_check(GtkWidget* box, GtkWidget* row, GtkWidget* btn,
-                              gboolean* flag, gboolean label)
+                              gboolean* flag, gint* delta, gboolean label)
 {
     GtkWidget* check = gtk_check_button_new_with_label(_("Automatic background color"));
+    GtkWidget* delta_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget* delta_label = gtk_label_new(_("Background color delta:"));
+    GtkWidget* spin = gtk_spin_button_new_with_range(-50, 50, 1);
 
     gtk_widget_set_tooltip_text(check, label
-            ? _("Taken from the theme: a little darker than its background "
-                "(lighter on black)")
-            : _("Taken from the theme: a little lighter than its background "
-                "(darker on white)"));
+            ? _("Taken from the theme background, shifted by the delta below "
+                "(the other way on black)")
+            : _("Taken from the theme background, shifted by the delta below "
+                "(the other way on white)"));
+    gtk_entry_set_width_chars(GTK_ENTRY(spin), 3);
+    gtk_widget_set_tooltip_text(spin, _("Levels added to the theme background color: "
+                                        "positive is lighter, negative is darker"));
     g_object_set_data(G_OBJECT(check), "fm-row", row);
     g_object_set_data(G_OBJECT(check), "fm-button", btn);
     g_object_set_data(G_OBJECT(check), "fm-label", GINT_TO_POINTER(label));
+    g_object_set_data(G_OBJECT(check), "fm-delta", delta);
+    g_object_set_data(G_OBJECT(check), "fm-delta-row", delta_row);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), *flag);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), *delta);
     auto_bg_show(check);
     g_signal_connect(check, "toggled", G_CALLBACK(on_auto_bg_toggled), flag);
+    g_signal_connect(spin, "value-changed", G_CALLBACK(on_auto_bg_delta_set), check);
     g_signal_connect_object(btn, "style-updated", G_CALLBACK(on_auto_bg_theme_changed), check, 0);
+    gtk_box_pack_start(GTK_BOX(delta_row), delta_label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(delta_row), spin, FALSE, FALSE, 0);
+    gtk_widget_set_margin_start(delta_row, 18); /* a sub-setting of the checkbox */
+    gtk_widget_set_margin_top(delta_row, 3);
     gtk_widget_set_margin_top(check, 6);
     gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), delta_row, FALSE, FALSE, 0);
     gtk_widget_show(check);
+    gtk_widget_show_all(delta_row);
 }
 
 static void add_view_gap_row(GtkWidget* box, const char* text, gint* gap)
@@ -2249,7 +2281,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
     gtk_widget_set_margin_top(row, 6);
     square_rows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    add_auto_bg_check(square_rows, row, btn, &fm_square_bg_auto, FALSE);
+    add_auto_bg_check(square_rows, row, btn, &fm_square_bg_auto,
+                      &fm_square_bg_auto_delta, FALSE);
     gtk_box_pack_start(GTK_BOX(square_rows), row, FALSE, FALSE, 0);
     gtk_widget_set_sensitive(square_rows, fm_square_icons);
     gtk_box_pack_start(GTK_BOX(box), square_rows, FALSE, FALSE, 0);
@@ -2289,7 +2322,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
     gtk_widget_set_margin_top(row, 6);
-    add_auto_bg_check(label_rows, row, btn, &fm_icon_label_bg_auto, TRUE);
+    add_auto_bg_check(label_rows, row, btn, &fm_icon_label_bg_auto,
+                      &fm_icon_label_bg_auto_delta, TRUE);
     gtk_box_pack_start(GTK_BOX(label_rows), row, FALSE, FALSE, 0);
 
     /* two rows of two sides: one row of four is wider than the page, and
