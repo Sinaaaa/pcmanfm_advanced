@@ -68,6 +68,11 @@ guint fm_square_bg_rgb = 0x333a47; /* thumbnail is drawn on a square of this col
 const guint fm_square_bg_default_rgb = 0x333a47; /* that #333A47 */
 gboolean fm_square_bg_auto = TRUE; /* keys square_bg_auto, icon_label_background_auto: take */
 gboolean fm_icon_label_bg_auto = TRUE; /* that color from the theme instead (tab-page.c) */
+gint fm_fg_mode = 0; /* key fg_color_mode in [ui], "White-ish foreground color" of
+                      * Preferences > Themes: 0 the theme's foreground color,
+                      * 1 white, 2 the color below (pcmanfm.c) */
+guint fm_fg_rgb = 0xd8dee9; /* key fg_color, 0xRRGGBB, the custom color */
+const guint fm_fg_default_rgb = 0xd8dee9;
 char* fm_theme_name = NULL; /* key theme in [ui]: "nordic-darker" (bundled,
                              * the default when NULL), "nordic" (Nordic
                              * Bluish), "system", or "gtk:<name>" for an
@@ -639,6 +644,8 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_drop_complete_failed = TRUE;
     fm_view_column_gap = fm_view_row_gap = 0;
     fm_side_pane_padding = 0;
+    fm_fg_mode = 0;
+    fm_fg_rgb = fm_fg_default_rgb;
     fm_square_icons = FALSE;
     fm_video_labels = TRUE;
     fm_video_labels_max = 100;
@@ -922,6 +929,19 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_bool(kf, "ui", "icon_label_background", &fm_icon_label_bg);
     fm_key_file_get_bool(kf, "ui", "square_bg_auto", &fm_square_bg_auto);
     fm_key_file_get_bool(kf, "ui", "icon_label_background_auto", &fm_icon_label_bg_auto);
+    fm_key_file_get_int(kf, "ui", "fg_color_mode", &fm_fg_mode);
+    fm_fg_mode = CLAMP(fm_fg_mode, 0, 2);
+    tmp = g_key_file_get_string(kf, "ui", "fg_color", NULL);
+    if (tmp)
+    {
+        GdkRGBA rgba;
+
+        if (gdk_rgba_parse(&rgba, tmp))
+            fm_fg_rgb = (((guint)(rgba.red * 255.0 + 0.5) & 0xff) << 16)
+                      | (((guint)(rgba.green * 255.0 + 0.5) & 0xff) << 8)
+                      |  ((guint)(rgba.blue * 255.0 + 0.5) & 0xff);
+        g_free(tmp);
+    }
     tmp = g_key_file_get_string(kf, "ui", "theme", NULL); /* Preferences > Themes */
     if (tmp)
     {
@@ -1636,6 +1656,8 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
                                     "icon_label_background_auto_delta=%d\n",
                                fm_square_bg_auto, fm_icon_label_bg_auto,
                                fm_square_bg_auto_delta, fm_icon_label_bg_auto_delta);
+        g_string_append_printf(buf, "fg_color_mode=%d\nfg_color=#%06X\n",
+                               fm_fg_mode, fm_fg_rgb & 0xffffff);
         g_string_append_printf(buf, "theme=%s\n", fm_theme_name ? fm_theme_name : "nordic-darker");
         g_string_append_printf(buf, "icon_theme=%s\n",
                                fm_icon_theme_name ? fm_icon_theme_name

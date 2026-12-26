@@ -2918,6 +2918,111 @@ static void on_theme_combo_popup(GtkWidget* combo)
     themes_tab_populate(combo);
 }
 
+/* "White-ish foreground color": the choice, and below it the color button,
+ * which is sensitive for Custom only and otherwise shows the color in use */
+extern gint fm_fg_mode; /* app-config.c: 0 theme, 1 white, 2 custom */
+extern guint fm_fg_rgb; /* app-config.c, 0xRRGGBB */
+extern const guint fm_fg_default_rgb;
+
+static void fg_color_show(GtkWidget* btn)
+{
+    GtkWidget* reset = g_object_get_data(G_OBJECT(btn), "fm-reset");
+    GdkRGBA c = { 1.0, 1.0, 1.0, 1.0 }; /* white */
+
+    if (fm_fg_mode == 2)
+    {
+        c.red = ((fm_fg_rgb >> 16) & 0xff) / 255.0;
+        c.green = ((fm_fg_rgb >> 8) & 0xff) / 255.0;
+        c.blue = (fm_fg_rgb & 0xff) / 255.0;
+    }
+    else if (fm_fg_mode == 0)
+        gtk_style_context_lookup_color(gtk_widget_get_style_context(btn),
+                                       "theme_fg_color", &c);
+    gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(btn), &c); /* no "color-set" */
+    gtk_widget_set_sensitive(reset, fm_fg_rgb != fm_fg_default_rgb);
+}
+
+static void on_fg_mode_changed(GtkComboBox* combo, GtkWidget* color_row)
+{
+    const char* id = gtk_combo_box_get_active_id(combo);
+    int mode;
+
+    if (!id)
+        return;
+    mode = g_ascii_digit_value(id[0]);
+    fm_fg_mode = mode;
+    gtk_widget_set_sensitive(color_row, mode == 2);
+    pcmanfm_apply_fg_color();
+    fg_color_show(g_object_get_data(G_OBJECT(color_row), "fm-button"));
+}
+
+static void on_fg_color_set(GtkColorButton* btn, gpointer unused)
+{
+    GdkRGBA c;
+
+    gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(btn), &c);
+    fm_fg_rgb = (((guint)(c.red * 255.0 + 0.5) & 0xff) << 16)
+              | (((guint)(c.green * 255.0 + 0.5) & 0xff) << 8)
+              |  ((guint)(c.blue * 255.0 + 0.5) & 0xff);
+    pcmanfm_apply_fg_color();
+    fg_color_show(GTK_WIDGET(btn));
+}
+
+static void on_fg_color_reset(GtkButton* reset, GtkWidget* btn)
+{
+    fm_fg_rgb = fm_fg_default_rgb;
+    pcmanfm_apply_fg_color();
+    fg_color_show(btn);
+}
+
+/* the theme was changed: the button may show a color of the theme */
+static void on_fg_style_updated(GtkWidget* btn, gpointer unused)
+{
+    if (fm_fg_mode == 0)
+        fg_color_show(btn);
+}
+
+static void add_fg_color_rows(GtkWidget* page)
+{
+    GtkWidget *row, *color_row, *label, *combo, *btn, *reset;
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("White-ish _foreground color:"));
+    combo = gtk_combo_box_text_new();
+    /* the ids are the values of fm_fg_mode */
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "1", _("White"));
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "0", _("From current color theme"));
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "2", _("Custom"));
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo),
+                                fm_fg_mode == 1 ? "1" : fm_fg_mode == 2 ? "2" : "0");
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), combo);
+    gtk_widget_set_tooltip_text(combo, _("Color of the text and symbolic icons"));
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), combo, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), row, FALSE, FALSE, 0);
+
+    color_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_margin_start(color_row, 24);
+    label = gtk_label_new_with_mnemonic(_("Custom co_lor:"));
+    btn = gtk_color_button_new();
+    gtk_color_button_set_title(GTK_COLOR_BUTTON(btn), _("White-ish foreground color"));
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    reset = gtk_button_new_with_label(_("Reset"));
+    g_object_set_data(G_OBJECT(btn), "fm-reset", reset);
+    g_object_set_data(G_OBJECT(color_row), "fm-button", btn);
+    gtk_box_pack_start(GTK_BOX(color_row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(color_row), btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(color_row), reset, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), color_row, FALSE, FALSE, 0);
+    gtk_widget_set_sensitive(color_row, fm_fg_mode == 2);
+    fg_color_show(btn);
+
+    g_signal_connect(combo, "changed", G_CALLBACK(on_fg_mode_changed), color_row);
+    g_signal_connect(btn, "color-set", G_CALLBACK(on_fg_color_set), NULL);
+    g_signal_connect(btn, "style-updated", G_CALLBACK(on_fg_style_updated), NULL);
+    g_signal_connect(reset, "clicked", G_CALLBACK(on_fg_color_reset), btn);
+}
+
 static void init_themes_tab(GtkBuilder* builder)
 {
     GtkNotebook* nb = GTK_NOTEBOOK(gtk_builder_get_object(builder, "notebook"));
@@ -3019,6 +3124,7 @@ static void init_themes_tab(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(icon_row), icon_label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(icon_row), icon_combo, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), row, FALSE, FALSE, 0);
+    add_fg_color_rows(page);
     gtk_box_pack_start(GTK_BOX(page), icon_row, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), note, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), status, FALSE, FALSE, 0);

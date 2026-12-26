@@ -52,6 +52,9 @@ void pcmanfm_save_config(gboolean immediate);
  * when a theme was asked for but its stylesheet was not found. */
 gboolean pcmanfm_apply_theme(void);
 const char* pcmanfm_theme_css_path(void); /* stylesheet in use, or NULL */
+/* Preferences > Themes > White-ish foreground color: apply fm_fg_mode and
+ * fm_fg_rgb (app-config.c) */
+void pcmanfm_apply_fg_color(void);
 /* Installed GTK3 theme names, sorted; scans the theme folders, so
  * call only when the Themes tab is shown. Caller unrefs. */
 GPtrArray* pcmanfm_list_system_themes(void);

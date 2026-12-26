@@ -590,6 +590,89 @@ const char* pcmanfm_theme_css_path(void)
     return theme_css_path;
 }
 
+/* ---- White-ish foreground color (Preferences > Themes) ----
+ *
+ * One color for the text and symbolic icons: file labels and side pane rows
+ * (selected ones too), menu bar, menus, tool bar (the current icon size too),
+ * current tab, status bar and dialog text. Tool bar buttons that are disabled
+ * get the theme's gray. It is above the user's gtk.css and the chosen theme,
+ * so their own colors do not show. Priority wins over selector specificity
+ * between providers, hence the :not() parts: hovered and disabled menu
+ * entries and inactive tabs stay out of these rules to keep the theme's
+ * colors. Labels inherit from the widget that holds them. Folder marks and
+ * cut files are painted over the label afterwards and are not affected. */
+extern gint fm_fg_mode; /* app-config.c: 0 theme, 1 white, 2 custom */
+extern guint fm_fg_rgb; /* app-config.c, 0xRRGGBB */
+
+#define FG_ON  ":not(:selected):not(:disabled)"
+#define FG_ITEM  ":not(:hover):not(:disabled)"
+
+void pcmanfm_apply_fg_color(void)
+{
+    static GtkCssProvider* provider = NULL;
+    GdkScreen* screen = gdk_screen_get_default();
+    char custom[8];
+    const char* color = "@theme_fg_color"; /* follows a change of the theme */
+    char* css;
+    GError* err = NULL;
+
+    if (!screen)
+        return;
+    if (fm_fg_mode == 1)
+        color = "#FFFFFF";
+    else if (fm_fg_mode == 2)
+    {
+        g_snprintf(custom, sizeof(custom), "#%06X", fm_fg_rgb & 0xffffff);
+        color = custom;
+    }
+    if (!provider)
+    {
+        provider = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_screen(screen,
+                GTK_STYLE_PROVIDER(provider),
+                GTK_STYLE_PROVIDER_PRIORITY_USER + 2);
+    }
+    css = g_strdup_printf(
+        /* inherited by whatever has no color of its own */
+        "window.background, dialog.background,"
+        /* file view (all modes) and side pane */
+        ".view" FG_ON ", iconview" FG_ON ","
+        /* menu bar, menus and right click menu */
+        "menubar > menuitem" FG_ITEM ", menu menuitem" FG_ITEM ","
+        /* tool bar and location bar */
+        "toolbar, toolbar button:not(:disabled):not(:checked),"
+        "toolbar entry:not(:disabled),"
+        ".fm-location:not(:disabled), .fm-location button:not(:disabled),"
+        /* side pane title, current tab, status bar */
+        ".fm-side-split button:not(:disabled), notebook tab:checked,"
+        ".compact-statusbar label:not(:disabled),"
+        ".compact-statusbar entry:not(:disabled), .fm-find-popup entry,"
+        /* text of the Preferences and message dialogs */
+        ".fm-pref-compact stack label" FG_ON ", messagedialog label" FG_ON
+        " { color: %s; }"
+        /* the parts inside them, the boxes in between included: "inherit"
+         * takes the color of the direct parent. Not "*" for menus, which
+         * would undo the theme's dimming of the accelerators. */
+        "menubar > menuitem" FG_ITEM " label, menubar > menuitem" FG_ITEM " box,"
+        "menu menuitem" FG_ITEM " label, menu menuitem" FG_ITEM " accellabel,"
+        "menu menuitem" FG_ITEM " box,"
+        "toolbar button:not(:disabled):not(:checked) *,"
+        ".fm-location button:not(:disabled) *,"
+        ".fm-side-split button:not(:disabled) *, notebook tab:checked box,"
+        "notebook tab:checked label"
+        " { color: inherit; }"
+        /* also when selected: file labels, side pane rows, the current icon size */
+        ".view:selected, iconview:selected, .fm-zoom-button button:checked,"
+        ".fm-zoom-button button:checked * { color: %s; }"
+        /* tool bar buttons that cannot be used now: the theme's gray */
+        "toolbar button:disabled, toolbar button:disabled *"
+        " { color: @insensitive_fg_color; }", color, color);
+    if (!gtk_css_provider_load_from_data(provider, css, -1, &err))
+        g_warning("foreground color CSS: %s", err ? err->message : "?");
+    g_clear_error(&err);
+    g_free(css);
+}
+
 /* ---- icon theme (Preferences > Themes > Icon theme) ----
  *
  * "pcmanfm_a_dark_theme" (the default) is the bundled icon
@@ -752,6 +835,10 @@ GPtrArray* pcmanfm_list_system_themes(void)
     return g_ptr_array_new_with_free_func(g_free);
 }
 
+void pcmanfm_apply_fg_color(void)
+{
+}
+
 gboolean pcmanfm_apply_icon_theme(void)
 {
     return TRUE;
@@ -884,6 +971,7 @@ int main(int argc, char** argv)
     /* load pcmanfm-specific config file */
     fm_app_config_load_from_profile(FM_APP_CONFIG(config), profile);
     pcmanfm_apply_theme(); /* Preferences > Themes, before any window is made */
+    pcmanfm_apply_fg_color();
     pcmanfm_apply_icon_theme();
     g_signal_connect(config, "changed::saved_search", G_CALLBACK(on_config_changed), NULL);
 

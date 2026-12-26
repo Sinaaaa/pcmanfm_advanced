@@ -1714,7 +1714,7 @@ static GtkIconSize toolbar_icon_size_enum(int px)
 
 /* Stock images take the nearest icon of the theme without scaling it, so a
  * stock icon is swapped for its themed (symbolic) name, which obeys the pixel
- * size; the stock id is kept to put it back when the size is reset to 0. */
+ * size and, being symbolic, the foreground color; the stock id is kept. */
 #define TOOLBAR_ORIG_STOCK "fm-toolbar-orig-stock"
 #define TOOLBAR_ORIG_SIZE  "fm-toolbar-orig-size" /* GtkIconSize + 1 */
 
@@ -1761,33 +1761,28 @@ static void toolbar_set_image_size(GtkWidget *w, gpointer data)
             }
         }
         orig = g_object_get_data(G_OBJECT(img), TOOLBAR_ORIG_STOCK);
-        if (px > 0)
+        if (orig)
         {
-            if (orig)
+            const char *name = toolbar_stock_icon(orig, w);
+
+            /* the arrows are symbolic at every size: only those take the
+             * foreground color (Preferences > Themes) */
+            if (name)
             {
-                const char *name = toolbar_stock_icon(orig, w);
+                GtkIconTheme *theme = gtk_icon_theme_get_default();
+                char *sym = g_strconcat(name, "-symbolic", NULL);
 
-                if (name)
-                {
-                    GtkIconTheme *theme = gtk_icon_theme_get_default();
-                    char *sym = g_strconcat(name, "-symbolic", NULL);
-
-                    gtk_image_set_from_icon_name(img, gtk_icon_theme_has_icon(theme, sym) ? sym : name,
-                                                 GTK_ICON_SIZE_SMALL_TOOLBAR);
-                    g_free(sym);
-                }
-                else /* no themed name known: at least ask for the size */
-                    gtk_image_set_from_stock(img, orig, toolbar_icon_size_enum(px));
+                gtk_image_set_from_icon_name(img, gtk_icon_theme_has_icon(theme, sym) ? sym : name,
+                                             GTK_ICON_SIZE_SMALL_TOOLBAR);
+                g_free(sym);
             }
-            gtk_image_set_pixel_size(img, px);
-        }
-        else
-        {
-            if (orig)
+            else if (px > 0) /* no themed name known: at least ask for the size */
+                gtk_image_set_from_stock(img, orig, toolbar_icon_size_enum(px));
+            else
                 gtk_image_set_from_stock(img, orig,
                                          (GtkIconSize)(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(img), TOOLBAR_ORIG_SIZE)) - 1));
-            gtk_image_set_pixel_size(img, -1);
         }
+        gtk_image_set_pixel_size(img, px > 0 ? px : -1);
     }
     else if (GTK_IS_CONTAINER(w))
         gtk_container_forall(GTK_CONTAINER(w), toolbar_set_image_size, data);
