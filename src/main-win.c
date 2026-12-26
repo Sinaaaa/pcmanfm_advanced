@@ -187,6 +187,36 @@ static GtkWidget* key_nav_list_dlg = NULL;
 
 static GQuark main_win_qdata;
 
+extern gboolean fm_fixed_new_tab; /* app-config.c: Preferences > General */
+extern char* fm_new_tab_location;
+
+/* A search tab remembers the folder the search was started in: Backspace
+ * and Previous show that folder in the same tab instead of going up from
+ * search:// or doing nothing (a fresh search tab has no history to go
+ * back to). The folder is kept on the page, so it survives navigating
+ * away to a result and back to the results. */
+#define SEARCH_ORIGIN_KEY "fm-search-origin"
+
+static FmPath* search_origin(FmTabPage* page)
+{
+    FmPath* cwd = page ? fm_tab_page_get_cwd(page) : NULL;
+    char* disp = cwd ? fm_path_display_name(cwd, TRUE) : NULL;
+    gboolean search = disp && g_str_has_prefix(disp, "search:");
+
+    g_free(disp);
+    return search ? g_object_get_data(G_OBJECT(page), SEARCH_ORIGIN_KEY) : NULL;
+}
+
+static gboolean go_search_origin(FmMainWin* win)
+{
+    FmPath* origin = search_origin(win->current_page);
+
+    if (!origin)
+        return FALSE;
+    fm_main_win_chdir(win, origin); /* history keeps the results one Back away */
+    return TRUE;
+}
+
 static void fm_main_win_class_init(FmMainWinClass *klass)
 {
     GObjectClass *g_object_class = G_OBJECT_CLASS(klass);
@@ -658,7 +688,8 @@ static gboolean on_view_key_press_event(FmFolderView* fv, GdkEventKey* evt, FmMa
     switch(evt->keyval)
     {
     case GDK_KEY_BackSpace:
-        on_go_up(NULL, win);
+        if (!go_search_origin(win)) /* in search results: the folder searched */
+            on_go_up(NULL, win);
         break;
     }
     return FALSE;
@@ -4961,6 +4992,8 @@ static void open_search_tab(FmMainWin* win, FmPath* cwd, const char* query, cons
     if (idx >= 0)
     {
         FmTabPage* page = FM_TAB_PAGE(gtk_notebook_get_nth_page(win->notebook, idx));
+        g_object_set_data_full(G_OBJECT(page), SEARCH_ORIGIN_KEY,
+                               fm_path_ref(cwd), (GDestroyNotify)fm_path_unref);
         fm_tab_label_set_text(page->tab_label, title);
 #if FM_CHECK_VERSION(1, 2, 0)
         g_signal_connect(page, "loaded", G_CALLBACK(on_search_page_loaded), NULL);
@@ -5370,7 +5403,30 @@ static void on_new_win(GtkAction* act, FmMainWin* win)
 static void on_new_tab(GtkAction* act, FmMainWin* win)
 {
     FmPath* path = fm_tab_page_get_cwd(win->current_page);
+    FmPath* fixed = NULL;
+
+    if (fm_fixed_new_tab)
+    {
+        const char* loc = fm_new_tab_location;
+
+        if (loc && loc[0] && strcmp(loc, "~") != 0)
+        {
+            char* expanded = g_str_has_prefix(loc, "~/")
+                ? g_build_filename(fm_get_home_dir(), loc + 2, NULL)
+                : g_strdup(loc);
+
+            /* a fixed folder that is gone falls back to home, not an
+             * error tab; URIs (trash:/// and the like) are taken as
+             * they are */
+            if (expanded[0] != '/' || g_file_test(expanded, G_FILE_TEST_IS_DIR))
+                fixed = fm_path_new_for_str(expanded);
+            g_free(expanded);
+        }
+        path = fixed ? fixed : fm_path_get_home();
+    }
     fm_main_win_add_tab(win, path);
+    if (fixed)
+        fm_path_unref(fixed);
     /* FR #1967725: focus location bar for newly created tab */
     gtk_window_set_focus(GTK_WINDOW(win), GTK_WIDGET(win->location));
     if (win->idle_handler)
@@ -5412,13 +5468,17 @@ static void _update_hist_buttons(FmMainWin* win)
     gtk_action_set_sensitive(act, fm_nav_history_can_forward(nh));
 #endif
     act = gtk_ui_manager_get_action(win->ui, "/menubar/GoMenu/Prev");
-    gtk_action_set_sensitive(act, fm_nav_history_can_back(nh));
+    /* a fresh search tab has no history, but Previous still has
+     * somewhere to go: the folder the search was started in */
+    gtk_action_set_sensitive(act, fm_nav_history_can_back(nh)
+                                  || search_origin(win->current_page) != NULL);
     update_file_menu(win, fm_tab_page_get_cwd(win->current_page));
 }
 
 static void on_go_back(GtkAction* act, FmMainWin* win)
 {
-    fm_tab_page_back(win->current_page);
+    if (!go_search_origin(win)) /* in search results: the folder searched */
+        fm_tab_page_back(win->current_page);
     _update_hist_buttons(win);
 }
 

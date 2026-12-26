@@ -51,6 +51,8 @@ int fm_rubber_scroll_speed = 500; /* key rubber_scroll_speed: pixels per second 
 int fm_search_strip_width = 18; /* key search_strip_width: width in pixels of the empty margin strip left of the search results, under 5 = no strip (tab-page.c) */
 gboolean fm_catfish_on_ctrl_f = FALSE; /* key catfish_ctrl_f: Ctrl+F opens Catfish and Ctrl+J Find Files, instead of the other way round (main-win.c) */
 gboolean fm_drop_rebuild_full = TRUE;  /* key drop_rebuild_view: make a new view widget (thumbnails kept) instead of the light refresh */
+gboolean fm_fixed_new_tab = TRUE; /* key fixed_new_tab: New Tab opens fm_new_tab_location instead of the current folder (main-win.c) */
+char* fm_new_tab_location = NULL; /* key new_tab_location: that folder; NULL or empty = the home folder, so the default needs no path in the config */
 
 /* Preferences > Display: icon pixel sizes of the S / M / XL / XXL buttons,
  * font ("Family Style Size", NULL = system font at 9 pt) and height in
@@ -603,6 +605,9 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_drop_rebuild = TRUE;
     fm_drop_rebuild_full = TRUE;
     fm_catfish_on_ctrl_f = FALSE;
+    fm_fixed_new_tab = TRUE;
+    g_free(fm_new_tab_location);
+    fm_new_tab_location = NULL; /* the home folder */
     fm_rubber_scroll_speed = 500;
     fm_search_strip_width = 18;
     fm_rubber_scroll_rate = 200;
@@ -855,6 +860,16 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_bool(kf, "ui", "drop_rebuild_view", &fm_drop_rebuild_full);
     fm_key_file_get_bool(kf, "ui", "drop_complete_failed", &fm_drop_complete_failed);
     fm_key_file_get_bool(kf, "ui", "catfish_ctrl_f", &fm_catfish_on_ctrl_f);
+    fm_key_file_get_bool(kf, "ui", "fixed_new_tab", &fm_fixed_new_tab);
+    tmp = g_key_file_get_string(kf, "ui", "new_tab_location", NULL);
+    if (tmp) /* a file without the key must not reset what an earlier file set */
+    {
+        g_free(fm_new_tab_location);
+        fm_new_tab_location = tmp[0] ? tmp : NULL; /* empty = the home folder */
+        if (!tmp[0])
+            g_free(tmp);
+        tmp = NULL;
+    }
     fm_key_file_get_int(kf, "ui", "rubber_scroll_speed", &fm_rubber_scroll_speed);
     fm_rubber_scroll_speed = CLAMP(fm_rubber_scroll_speed, 0, 1000);
     fm_key_file_get_int(kf, "ui", "search_strip_width", &fm_search_strip_width);
@@ -1560,6 +1575,10 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
                                fm_folder_veil, fm_folder_veil_ms, fm_folder_veil_settle_ms);
         g_string_append_printf(buf, "drop_rebuild=%d\ndrop_rebuild_view=%d\ndrop_complete_failed=%d\n", fm_drop_rebuild, fm_drop_rebuild_full, fm_drop_complete_failed);
         g_string_append_printf(buf, "catfish_ctrl_f=%d\n", fm_catfish_on_ctrl_f);
+        g_string_append_printf(buf, "fixed_new_tab=%d\n", fm_fixed_new_tab);
+        if (fm_new_tab_location && fm_new_tab_location[0]
+            && strcmp(fm_new_tab_location, fm_get_home_dir()) != 0)
+            g_string_append_printf(buf, "new_tab_location=%s\n", fm_new_tab_location);
         g_string_append_printf(buf, "rubber_scroll_speed=%d\nrubber_scroll_rate=%d\nrubber_scroll_sync=%d\n", fm_rubber_scroll_speed, fm_rubber_scroll_rate, fm_rubber_scroll_sync);
         g_string_append_printf(buf, "tame_thumbnailers=%d\n", fm_tame_thumbnailers);
         g_string_append_printf(buf, "search_strip_width=%d\n", fm_search_strip_width);

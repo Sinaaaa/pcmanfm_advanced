@@ -1525,6 +1525,89 @@ static void init_edit_desktop_row(GtkBuilder* builder)
     gtk_widget_show(check);
 }
 
+/* "[x] Enable fixed new tab locations" and, indented under it,
+ * "New tab location: [entry]" (General tab, below the other tab options) */
+extern gboolean fm_fixed_new_tab; /* app-config.c */
+extern char* fm_new_tab_location;
+
+static void on_fixed_new_tab_toggled(GtkToggleButton* btn, gpointer sub_row)
+{
+    fm_fixed_new_tab = gtk_toggle_button_get_active(btn);
+    gtk_widget_set_sensitive(GTK_WIDGET(sub_row), fm_fixed_new_tab);
+}
+
+static void on_new_tab_location_changed(GtkEntry* entry, gpointer unused)
+{
+    const char* text = gtk_entry_get_text(entry);
+    char* path;
+
+    while (*text == ' ' || *text == '\t')
+        text++;
+    path = g_strchomp(g_strdup(text));
+    g_free(fm_new_tab_location);
+    /* empty, or the home folder itself, is stored as no location:
+     * the home folder, without a user path in the config */
+    fm_new_tab_location = (path[0] && strcmp(path, fm_get_home_dir()) != 0)
+        ? path : NULL;
+    if (!fm_new_tab_location)
+        g_free(path);
+}
+
+static void init_fixed_new_tab_row(GtkBuilder* builder)
+{
+    GtkWidget* anchor = GTK_WIDGET(gtk_builder_get_object(builder, "change_tab_on_drop"));
+    GtkWidget *parent = anchor ? gtk_widget_get_parent(anchor) : NULL;
+    GtkWidget *box, *check, *sub, *label, *entry;
+
+    if (!parent)
+    {
+        g_warning("pref: no place found for the fixed new tab location option");
+        return;
+    }
+    box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    check = gtk_check_button_new_with_mnemonic(_("Enable _fixed new tab locations"));
+    gtk_widget_set_tooltip_text(check, _("On: New Tab (Ctrl+T, the menu and the toolbar button) "
+                                         "opens the folder below instead of the current folder. "
+                                         "Opening a specific folder in a new tab is not affected."));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_fixed_new_tab);
+    gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
+
+    sub = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new(_("New tab location:"));
+    entry = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(entry), 36);
+    gtk_entry_set_text(GTK_ENTRY(entry),
+                       fm_new_tab_location && fm_new_tab_location[0]
+                           ? fm_new_tab_location : fm_get_home_dir());
+    gtk_widget_set_tooltip_text(entry, _("Folder a new tab opens in. Empty, or the home folder "
+                                         "itself, means the home folder. A leading ~/ means "
+                                         "the home folder too."));
+    gtk_widget_set_hexpand(entry, TRUE);
+    g_signal_connect(entry, "changed", G_CALLBACK(on_new_tab_location_changed), NULL);
+    gtk_box_pack_start(GTK_BOX(sub), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(sub), entry, TRUE, TRUE, 0);
+    gtk_widget_set_margin_start(sub, 18); /* under the check box label */
+    gtk_widget_set_sensitive(sub, fm_fixed_new_tab);
+    gtk_box_pack_start(GTK_BOX(box), sub, FALSE, FALSE, 0);
+
+    g_signal_connect(check, "toggled", G_CALLBACK(on_fixed_new_tab_toggled), sub);
+    if (GTK_IS_GRID(parent))
+        gtk_grid_insert_next_to(GTK_GRID(parent), anchor, GTK_POS_BOTTOM);
+    if (GTK_IS_BOX(parent))
+    {
+        gint pos = 0;
+
+        gtk_container_child_get(GTK_CONTAINER(parent), anchor, "position", &pos, NULL);
+        gtk_box_pack_start(GTK_BOX(parent), box, FALSE, FALSE, 0);
+        gtk_box_reorder_child(GTK_BOX(parent), box, pos + 1);
+    }
+    else if (GTK_IS_GRID(parent))
+        gtk_grid_attach_next_to(GTK_GRID(parent), box, anchor, GTK_POS_BOTTOM, 1, 1);
+    else
+        gtk_container_add(GTK_CONTAINER(parent), box);
+    gtk_widget_show_all(box);
+}
+
 /* classic right-click menu option removed: the custom menu is the default */
 extern gboolean fm_classic_context_menu; /* app-config.c — still loaded/saved, always off in the UI */
 
@@ -2949,6 +3032,7 @@ static void init_search_strip_width_row(GtkBuilder* builder) { }
 static void init_sel_size_limit_row(GtkBuilder* builder) { }
 static void init_open_confirm_row(GtkBuilder* builder) { }
 static void init_edit_desktop_row(GtkBuilder* builder) { }
+static void init_fixed_new_tab_row(GtkBuilder* builder) { }
 static void init_classic_context_menu_row(GtkBuilder* builder) { }
 static void init_sel_size_staged_row(GtkBuilder* builder) { }
 static void init_status_and_zoom_rows(GtkBuilder* builder) { }
@@ -3813,6 +3897,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         INIT_BOOL_SHOW(builder, FmAppConfig, focus_previous, NULL);
 #endif
         INIT_BOOL_SHOW(builder, FmAppConfig, change_tab_on_drop, NULL);
+        init_fixed_new_tab_row(builder);
         gtk_widget_show(GTK_WIDGET(gtk_builder_get_object(builder, "on_unmount_vbox")));
         if (app_config->close_on_unmount)
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(gtk_builder_get_object(builder, "close_on_unmount")), TRUE);
