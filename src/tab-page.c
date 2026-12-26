@@ -645,6 +645,34 @@ void fm_scrollbar_style(GtkWidget* bar, GtkWidget* sw)
 #endif
 }
 
+/* The range of a view can change while GTK is in the middle of a layout, and
+ * a scrollbar outside the view may then keep its old slider, which cannot be
+ * dragged properly until a scroll updates it. So lay the bar out once more
+ * when things are quiet. */
+#define BAR_REFRESH_KEY "fm-bar-refresh" /* on a bar: an idle is pending */
+
+static gboolean bar_refresh_idle(gpointer bar)
+{
+    g_object_set_data(G_OBJECT(bar), BAR_REFRESH_KEY, NULL);
+    gtk_widget_queue_resize(GTK_WIDGET(bar));
+    return G_SOURCE_REMOVE;
+}
+
+static void on_bar_adjustment_changed(GtkAdjustment* adj, GtkWidget* bar)
+{
+    if (g_object_get_data(G_OBJECT(bar), BAR_REFRESH_KEY))
+        return;
+    g_object_set_data(G_OBJECT(bar), BAR_REFRESH_KEY, GINT_TO_POINTER(1));
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, bar_refresh_idle,
+                    g_object_ref(bar), g_object_unref);
+}
+
+static void watch_bar_range(GtkWidget* bar)
+{
+    g_signal_connect_object(gtk_range_get_adjustment(GTK_RANGE(bar)), "changed",
+                            G_CALLBACK(on_bar_adjustment_changed), bar, 0);
+}
+
 /* Put @fv into a new pane with a scrollbar next to it; returns the pane.
  * The pane also holds the search strip, hidden until search_strip_update()
  * shows it in a search tab. */
@@ -698,6 +726,8 @@ static GtkWidget* view_pane_new(FmFolderView* fv)
     fm_scrollbar_style(bar, GTK_WIDGET(sw));
     fm_scrollbar_style(hbar, GTK_WIDGET(sw));
     watch_bar_drag(hbar);
+    watch_bar_range(bar);
+    watch_bar_range(hbar);
     gtk_grid_attach(GTK_GRID(pane), hbar, 1, 1, 1, 1);
     gtk_grid_attach(GTK_GRID(pane), bar, 2, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(pane), strip, 0, 0, 1, 1);
