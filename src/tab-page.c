@@ -6574,8 +6574,8 @@ static GdkPixbuf* icon_squared(GdkPixbuf* pix, int side, guint rgb, gboolean sel
 }
 
 /* Wide video thumbnails leave a band empty above and below the picture. The
- * size goes in the lower one and, for a name like "Show.S01E04", the episode
- * number in the upper one. Neither is shown in a folder with more items than
+ * upper one has the episode number, for a name like "Show.S01E04", and the
+ * lower one the size; without a number they have the size and the date. Neither is shown in a folder with more items than
  * the preference allows; names are read at idle time. */
 extern gboolean fm_video_labels; /* app-config.c */
 extern gint fm_video_labels_max;
@@ -6613,17 +6613,16 @@ static gboolean video_parse_idle(gpointer unused)
     if (g_hash_table_size(video_episodes) >= VIDEO_EPISODE_MAX_NAMES)
         g_hash_table_remove_all(video_episodes);
     g_hash_table_insert(video_episodes, g_strdup(name), GINT_TO_POINTER(value));
-    if (value > 0)
-    {
-        if (cell_images) /* cells painted without the number */
-            g_hash_table_remove_all(cell_images);
-        gtk_widget_queue_draw(view);
-    }
+    if (cell_images) /* cells painted while the answer was not known */
+        g_hash_table_remove_all(cell_images);
+    gtk_widget_queue_draw(view);
     g_hash_table_iter_remove(&it);
     return G_SOURCE_CONTINUE;
 }
 
-/* the episode number, or -1 if there is none or it is not known yet */
+#define VIDEO_EPISODE_UNKNOWN (-2)
+
+/* the episode number, -1 if there is none, or VIDEO_EPISODE_UNKNOWN */
 static int video_episode(GtkWidget* view, const char* name)
 {
     int value;
@@ -6640,7 +6639,7 @@ static int video_episode(GtkWidget* view, const char* name)
         g_hash_table_insert(video_pending, g_strdup(name), g_object_ref(view));
     if (!video_parse_id)
         video_parse_id = g_idle_add_full(G_PRIORITY_LOW, video_parse_idle, NULL, NULL);
-    return -1;
+    return VIDEO_EPISODE_UNKNOWN;
 }
 
 /* The rows and columns @layout really paints, relative to its origin. Pango's
@@ -6800,7 +6799,6 @@ static void video_overlay(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
     if (mime && g_str_has_prefix(fm_mime_type_get_type(mime), "video/"))
     {
         double mb = fm_file_info_get_size(info) / (fm_config->si_unit ? 1e6 : 1048576.0);
-        char text[32];
         int episode = video_episode(widget, fm_file_info_get_disp_name(info));
 
         /* place the slot and the picture as the renderer does */
@@ -6813,17 +6811,33 @@ static void video_overlay(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
             : area->y + ypad + (int)(yalign * (area->height - h - 2 * ypad));
         below = slot_y + side - (pic_y + h);
 
-        /* kept small: at most 12px up to 100px icons, 14px at 210. It sits a
-         * little under the middle, where it looks centred. */
-        g_snprintf(text, sizeof(text), "%.0f MB", mb);
-        video_band_text(widget, cr, text, slot_x,
-                        pic_y + h + (below + 10) / 24, side, below,
-                        12 + MAX(side - 100, 0) / 40);
-        if (episode >= 0)
+        /* The upper label is large. The lower one is kept small: at most 12px
+         * up to 100px icons, 14px at 210; it sits a little under the middle,
+         * where it looks centred. */
+        if (episode != VIDEO_EPISODE_UNKNOWN) /* else the size could jump */
         {
-            g_snprintf(text, sizeof(text), "%02d", episode);
-            video_band_text(widget, cr, text, slot_x, slot_y, side,
+            char upper[32], lower[32] = "";
+
+            g_snprintf(lower, sizeof(lower), "%.0f MB", mb);
+            if (episode >= 0)
+                g_snprintf(upper, sizeof(upper), "%02d", episode);
+            else
+            {
+                GDateTime* when = g_date_time_new_from_unix_local(fm_file_info_get_mtime(info));
+                char* date = when ? g_date_time_format(when, "%Y-%m-%d") : NULL;
+
+                g_strlcpy(upper, lower, sizeof(upper));
+                g_strlcpy(lower, date ? date : "", sizeof(lower));
+                g_free(date);
+                if (when)
+                    g_date_time_unref(when);
+            }
+            video_band_text(widget, cr, upper, slot_x, slot_y, side,
                             pic_y - slot_y, 48);
+            if (lower[0])
+                video_band_text(widget, cr, lower, slot_x,
+                                pic_y + h + (below + 10) / 24, side, below,
+                                12 + MAX(side - 100, 0) / 40);
         }
     }
     fm_file_info_unref(info);

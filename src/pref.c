@@ -2358,8 +2358,9 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     add_view_gap_row(box, _("Extra space between ro_ws (px):"), &fm_view_row_gap);
 
     check = gtk_check_button_new_with_mnemonic(_("Extra _video information labels"));
-    gtk_widget_set_tooltip_text(check, _("Show the episode number above and the file size "
-                                          "below wide video thumbnails"));
+    gtk_widget_set_tooltip_text(check, _("On wide video thumbnails, show the episode number "
+                                          "and file size, or the file size and date "
+                                          "modified if the name has no episode number"));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_video_labels);
     gtk_widget_set_margin_top(check, 6);
     gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
