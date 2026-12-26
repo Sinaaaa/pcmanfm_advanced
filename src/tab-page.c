@@ -666,6 +666,11 @@ static GtkWidget* view_pane_new(FmFolderView* fv)
                              gtk_scrolled_window_get_hadjustment(sw));
     strip = gtk_event_box_new();
     gtk_event_box_set_visible_window(GTK_EVENT_BOX(strip), FALSE);
+    /* main-win.c show_all()s new tab pages: keep both hidden until
+     * search_strip_update() shows them in a search tab, or they
+     * flash in folder tabs until the folder finishes loading */
+    gtk_widget_set_no_show_all(hbar, TRUE);
+    gtk_widget_set_no_show_all(strip, TRUE);
     gtk_widget_set_size_request(strip, MAX(fm_search_strip_width, 0), -1);
     gtk_widget_add_events(strip, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK
                                   | GDK_POINTER_MOTION_MASK | GDK_SCROLL_MASK);
@@ -7292,8 +7297,11 @@ static gboolean on_paned_button_release(GtkWidget *w, GdkEventButton *evt, Paned
     return FALSE;
 }
 
-/* draw the divider in the window's background color, as the toolbar is, instead of
- * the theme's darker separator color */
+/* Draw the divider in the window's background color, as the toolbar is,
+ * instead of the theme's darker separator color, and pin its width: the
+ * theme allocates a wide separator (about 8 px with Nordic), and painting
+ * all of it in @theme_bg_color against the @theme_base_color panes reads
+ * as a thick light band. 3 px is the drag guide's width. */
 static void paned_style_divider(GtkWidget* paned)
 {
     static gboolean added;
@@ -7304,8 +7312,12 @@ static void paned_style_divider(GtkWidget* paned)
         GtkCssProvider* css = gtk_css_provider_new();
 
         gtk_css_provider_load_from_data(css,
-            "paned.fm-side-split > separator { background-color: @theme_bg_color;"
-            " background-image: none; border-color: @theme_bg_color; }", -1, NULL);
+            "paned.fm-side-split > separator,"
+            " paned.fm-side-split > separator.wide {"
+            " min-width: 3px; min-height: 3px; margin: 0; padding: 0;"
+            " border-width: 0; background-color: @theme_bg_color;"
+            " background-image: none; border-color: @theme_bg_color; }",
+            -1, NULL);
         /* above the user's gtk.css, too */
         gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(paned),
             GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
