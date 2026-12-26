@@ -191,10 +191,9 @@ extern gboolean fm_fixed_new_tab; /* app-config.c: Preferences > General */
 extern char* fm_new_tab_location;
 
 /* A search tab remembers the folder the search was started in: Backspace
- * and Previous show that folder in the same tab instead of going up from
- * search:// or doing nothing (a fresh search tab has no history to go
- * back to). The folder is kept on the page, so it survives navigating
- * away to a result and back to the results. */
+ * and Go to parent folder show that folder in the same tab instead of
+ * going up from search://. The folder is kept on the page, so it
+ * survives navigating away to a result and back to the results. */
 #define SEARCH_ORIGIN_KEY "fm-search-origin"
 
 static FmPath* search_origin(FmTabPage* page)
@@ -543,7 +542,10 @@ static void update_file_menu(FmMainWin* win, FmPath *path)
     gtk_action_set_sensitive(act, path && can_term);
 #endif
     act = gtk_ui_manager_get_action(win->ui, "/menubar/GoMenu/Up");
-    gtk_action_set_sensitive(act, path && fm_path_get_parent(path));
+    /* in search results the parent folder is the folder searched,
+     * even when the search path itself has no parent */
+    gtk_action_set_sensitive(act, path && (fm_path_get_parent(path)
+                                           || search_origin(win->current_page)));
 }
 
 static void on_folder_view_sort_changed(FmFolderView* fv, FmMainWin* win)
@@ -688,8 +690,7 @@ static gboolean on_view_key_press_event(FmFolderView* fv, GdkEventKey* evt, FmMa
     switch(evt->keyval)
     {
     case GDK_KEY_BackSpace:
-        if (!go_search_origin(win)) /* in search results: the folder searched */
-            on_go_up(NULL, win);
+        on_go_up(NULL, win);
         break;
     }
     return FALSE;
@@ -5003,6 +5004,7 @@ static void open_search_tab(FmMainWin* win, FmPath* cwd, const char* query, cons
             gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(page->folder_view),
                                            GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
         gtk_notebook_set_current_page(win->notebook, idx);
+        update_file_menu(win, search); /* Go to parent folder sensitivity */
     }
     fm_path_unref(search);
 }
@@ -5468,17 +5470,13 @@ static void _update_hist_buttons(FmMainWin* win)
     gtk_action_set_sensitive(act, fm_nav_history_can_forward(nh));
 #endif
     act = gtk_ui_manager_get_action(win->ui, "/menubar/GoMenu/Prev");
-    /* a fresh search tab has no history, but Previous still has
-     * somewhere to go: the folder the search was started in */
-    gtk_action_set_sensitive(act, fm_nav_history_can_back(nh)
-                                  || search_origin(win->current_page) != NULL);
+    gtk_action_set_sensitive(act, fm_nav_history_can_back(nh));
     update_file_menu(win, fm_tab_page_get_cwd(win->current_page));
 }
 
 static void on_go_back(GtkAction* act, FmMainWin* win)
 {
-    if (!go_search_origin(win)) /* in search results: the folder searched */
-        fm_tab_page_back(win->current_page);
+    fm_tab_page_back(win->current_page);
     _update_hist_buttons(win);
 }
 
@@ -5490,7 +5488,12 @@ static void on_go_forward(GtkAction* act, FmMainWin* win)
 
 static void on_go_up(GtkAction* act, FmMainWin* win)
 {
-    FmPath* parent = fm_path_get_parent(fm_tab_page_get_cwd(win->current_page));
+    FmPath* parent;
+
+    if (go_search_origin(win)) /* in search results, the parent folder
+                                * is the folder searched */
+        return;
+    parent = fm_path_get_parent(fm_tab_page_get_cwd(win->current_page));
     if(parent)
         fm_main_win_chdir( win, parent);
 }
