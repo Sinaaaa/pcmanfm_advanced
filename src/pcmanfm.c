@@ -1217,7 +1217,12 @@ void pcmanfm_save_config(gboolean immediate)
 {
     if(immediate)
     {
+        /* the side pane icon size is stored in pcmanfm.conf; libfm only
+         * holds the runtime value, so do not write it to libfm.conf */
+        gint pane_icon_size = fm_config->pane_icon_size;
+        fm_config->pane_icon_size = 24; /* the libfm default */
         fm_config_save(fm_config, NULL);
+        fm_config->pane_icon_size = pane_icon_size;
         fm_app_config_save_profile(app_config, profile);
     }
     else

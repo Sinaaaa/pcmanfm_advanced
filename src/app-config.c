@@ -97,6 +97,7 @@ char* fm_statusbar_font = NULL;
 gint fm_statusbar_height = 0;
 char* fm_location_font = NULL; /* font of the location bar; NULL = the theme's */
 gint fm_toolbar_icon_size = 0; /* pixel size of the toolbar icons and size buttons; 0 = the theme's */
+gint fm_side_pane_icon_size = 18; /* key side_pane_icon_size: side pane icons, stored here instead of libfm.conf; mirrored into FmConfig pane_icon_size at runtime for libfm's side pane (pref.c) */
 gint fm_location_text_offset = 0; /* key location_text_offset: pixels the location bar text is pushed down, -10..10; negative up (main-win.c) */
 gint fm_zoom_text_offset = 0; /* key zoom_text_offset: same, for the S/M/L/H button text */
 char* fm_tabs_font = NULL; /* font of the tab labels; NULL = the theme's */
@@ -106,6 +107,18 @@ gint fm_tab_height = 0; /* height of the tabs in pixels; 0 = the theme's */
 char* fm_ctxmenu_font = NULL; /* font of the right click menu of the file view; NULL = the theme's font, at fm_ctxmenu_default_pt */
 const int fm_ctxmenu_default_pt = 8; /* the size of that menu while no font is chosen */
 char* fm_menubar_font = NULL; /* font of the menu titles (File, Edit, ...); NULL = the theme's */
+
+/* The shipped fonts, as set in the default pcmanfm.conf. These are the
+ * built-in defaults of the seven font settings and what their Default
+ * buttons in Preferences reset to (pref.c), not the system font. */
+const char* const fm_default_view_font = "FiraCode Nerd Font Propo Bold 11";
+const char* const fm_default_side_pane_font = "FiraCode Nerd Font Propo Bold 8";
+const char* const fm_default_statusbar_font = "SauceCodePro Nerd Font 8";
+const char* const fm_default_tab_font = "FiraCode Nerd Font Propo Bold 10";
+const char* const fm_default_location_font = "FiraCode Nerd Font Bold 8";
+const char* const fm_default_menubar_font = "SauceCodePro Nerd Font Bold 8";
+const char* const fm_default_ctxmenu_font = "SauceCodePro Nerd Font Bold 8";
+
 guint fm_cut_label_rgb = 0x000000; /* label color of files that are cut (waiting to be pasted), 0xRRGGBB */
 
 #include <libfm/fm-gtk.h>
@@ -635,24 +648,29 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_icon_label_bg_ext_bottom = 1;
     fm_zoom_sizes[0] = 24; fm_zoom_sizes[1] = 64; fm_zoom_sizes[2] = 128; fm_zoom_sizes[3] = 192;
     g_free(fm_statusbar_font);
-    fm_statusbar_font = NULL;
+    fm_statusbar_font = g_strdup(fm_default_statusbar_font);
     fm_statusbar_height = 0;
     g_free(fm_menubar_font);
-    fm_menubar_font = NULL;
+    fm_menubar_font = g_strdup(fm_default_menubar_font);
     g_free(fm_ctxmenu_font);
-    fm_ctxmenu_font = NULL;
+    fm_ctxmenu_font = g_strdup(fm_default_ctxmenu_font);
     g_free(fm_location_font);
-    fm_location_font = NULL;
+    fm_location_font = g_strdup(fm_default_location_font);
     fm_toolbar_icon_size = 0;
+    fm_side_pane_icon_size = 18;
     fm_location_text_offset = fm_zoom_text_offset = 0;
     g_free(fm_tabs_font);
-    fm_tabs_font = NULL;
+    fm_tabs_font = g_strdup(fm_default_tab_font);
     fm_tab_height = 0;
     fm_menu_item_gap = 2;
     fm_mark_strip_width = 132;
     fm_cut_label_rgb = 0x000000;
     cfg->splitter_pos = 123; /* width of the side pane, Preferences > Display */
     cfg->max_tab_chars = 32;
+    g_free(cfg->view_font);
+    cfg->view_font = g_strdup(fm_default_view_font);
+    g_free(cfg->side_pane_font);
+    cfg->side_pane_font = g_strdup(fm_default_side_pane_font);
     cfg->media_in_new_tab = FALSE;
     cfg->desktop_folder_new_win = FALSE;
 
@@ -995,6 +1013,8 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
         }
         fm_key_file_get_int(kf, "ui", "toolbar_icon_size", &fm_toolbar_icon_size);
         fm_toolbar_icon_size = CLAMP(fm_toolbar_icon_size, 0, 64);
+        fm_key_file_get_int(kf, "ui", "side_pane_icon_size", &fm_side_pane_icon_size);
+        fm_side_pane_icon_size = CLAMP(fm_side_pane_icon_size, 8, 64);
         fm_key_file_get_int(kf, "ui", "location_text_offset", &fm_location_text_offset);
         fm_location_text_offset = CLAMP(fm_location_text_offset, -10, 10);
         fm_key_file_get_int(kf, "ui", "zoom_text_offset", &fm_zoom_text_offset);
@@ -1261,6 +1281,9 @@ void fm_app_config_load_from_profile(FmAppConfig* cfg, const char* name)
     ((FmConfig*)cfg)->big_icon_size = fm_zoom_sizes[1];
     ((FmConfig*)cfg)->small_icon_size = fm_zoom_sizes[1];
     ((FmConfig*)cfg)->thumbnail_size = fm_zoom_sizes[1];
+    /* the side pane icon size is ours too (side_pane_icon_size above),
+     * libfm only gets the runtime value its side pane reads */
+    ((FmConfig*)cfg)->pane_icon_size = fm_side_pane_icon_size;
 
 #if !FM_CHECK_VERSION(1, 2, 0)
     fc_cache = g_key_file_new();
@@ -1622,6 +1645,7 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         if (fm_location_font && fm_location_font[0])
             g_string_append_printf(buf, "location_font=%s\n", fm_location_font);
         g_string_append_printf(buf, "toolbar_icon_size=%d\n", fm_toolbar_icon_size);
+        g_string_append_printf(buf, "side_pane_icon_size=%d\n", fm_side_pane_icon_size);
         g_string_append_printf(buf, "location_text_offset=%d\nzoom_text_offset=%d\n",
                                fm_location_text_offset, fm_zoom_text_offset);
         g_string_append_printf(buf, "cut_label_color=#%06X\n", fm_cut_label_rgb & 0xffffff);

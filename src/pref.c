@@ -41,7 +41,6 @@
 #define INIT_BOOL(b, st, name, changed_notify)  init_bool(b, #name, G_STRUCT_OFFSET(st, name), changed_notify, FALSE)
 #define INIT_BOOL_SHOW(b, st, name, changed_notify)  init_bool(b, #name, G_STRUCT_OFFSET(st, name), changed_notify, TRUE)
 #define INIT_COMBO(b, st, name, changed_notify) init_combo(b, #name, G_STRUCT_OFFSET(st, name), changed_notify)
-#define INIT_ICON_SIZES(b, name) init_icon_sizes(b, #name, G_STRUCT_OFFSET(FmConfig, name))
 #define INIT_SPIN(b, st, name, changed_notify)  init_spin(b, #name, G_STRUCT_OFFSET(st, name), changed_notify)
 #define INIT_ENTRY(b, st, name, changed_notify)  init_entry(b, #name, G_STRUCT_OFFSET(st, name), changed_notify)
 
@@ -61,37 +60,38 @@ static void on_response(GtkDialog* dlg, int res, GtkWindow** pdlg)
     gtk_widget_destroy(GTK_WIDGET(dlg));
 }
 
-static void on_icon_size_changed(GtkComboBox* combo, gpointer _off)
+/* Side pane icon size: stored in pcmanfm.conf (side_pane_icon_size),
+ * not libfm.conf. libfm's side pane reads fm_config->pane_icon_size,
+ * so the value is mirrored there and the change emitted as before. */
+extern gint fm_side_pane_icon_size; /* app-config.c */
+
+static void on_side_pane_icon_size_changed(GtkComboBox* combo, gpointer unused)
 {
     GtkTreeIter it;
     if(gtk_combo_box_get_active_iter(combo, &it))
     {
-        gsize off = GPOINTER_TO_SIZE(_off);
-        int* val = (int*)G_STRUCT_MEMBER_P(fm_config, off);
         int size;
         GtkTreeModel* model = gtk_combo_box_get_model(combo);
         gtk_tree_model_get(model, &it, 1, &size, -1);
-        if(size != *val)
+        if(size != fm_side_pane_icon_size)
         {
-            const char* name = gtk_buildable_get_name((GtkBuildable*)combo);
-            *val = size;
-            fm_config_emit_changed(fm_config, name);
+            fm_side_pane_icon_size = size;
+            fm_config->pane_icon_size = size;
+            fm_config_emit_changed(fm_config, "pane_icon_size");
         }
     }
 }
 
-static void init_icon_sizes(GtkBuilder* builder, const char* name, gsize off)
+static void init_side_pane_icon_size(GtkBuilder* builder)
 {
-    GtkComboBox* combo = (GtkComboBox*)gtk_builder_get_object(builder, name);
+    GtkComboBox* combo = (GtkComboBox*)gtk_builder_get_object(builder, "pane_icon_size");
     GtkTreeModel* model = gtk_combo_box_get_model(combo);
     GtkTreeIter it;
-    int* val = (int*)G_STRUCT_MEMBER_P(fm_config, off);
 
     /* the model in pref.glade offers 16x16, 20x20 and 24x24;
      * the side pane also gets 18x18, inserted in size order,
      * in whichever direction the model runs */
-    if (g_strcmp0(name, "pane_icon_size") == 0
-        && GTK_IS_LIST_STORE(model)
+    if (GTK_IS_LIST_STORE(model)
         && gtk_tree_model_get_iter_first(model, &it))
     {
         gboolean have = FALSE, descending = FALSE;
@@ -126,13 +126,13 @@ static void init_icon_sizes(GtkBuilder* builder, const char* name, gsize off)
     do{
         int size;
         gtk_tree_model_get(model, &it, 1, &size, -1);
-        if(size == *val)
+        if(size == fm_side_pane_icon_size)
         {
             gtk_combo_box_set_active_iter(combo, &it);
             break;
         }
     }while(gtk_tree_model_iter_next(model, &it));
-    g_signal_connect(combo, "changed", G_CALLBACK(on_icon_size_changed), GSIZE_TO_POINTER(off));
+    g_signal_connect(combo, "changed", G_CALLBACK(on_side_pane_icon_size_changed), NULL);
 }
 
 /* hide the label that belongs to a widget of the preferences dialog */
@@ -762,6 +762,15 @@ static void on_whitelist_sel_changed(GtkTreeSelection *selection, GtkWidget *btn
 #endif
 
 #if GTK_CHECK_VERSION(3, 2, 0)
+/* the shipped fonts the Default buttons reset to (app-config.c) */
+extern const char* const fm_default_view_font;
+extern const char* const fm_default_side_pane_font;
+extern const char* const fm_default_statusbar_font;
+extern const char* const fm_default_tab_font;
+extern const char* const fm_default_location_font;
+extern const char* const fm_default_menubar_font;
+extern const char* const fm_default_ctxmenu_font;
+
 /* Font of the file view labels (Display tab). The row is built here and put
  * into the vertical box that holds the other Display options, so pref.ui does
  * not have to change. GtkFontButton lists the fonts installed on the system. */
@@ -772,25 +781,18 @@ static void on_view_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
     g_free(app_config->view_font);
     app_config->view_font = (font && *font) ? g_strdup(font) : NULL;
     g_free(font);
-    gtk_widget_set_sensitive(reset_btn, app_config->view_font != NULL);
+    gtk_widget_set_sensitive(reset_btn, g_strcmp0(app_config->view_font, fm_default_view_font) != 0);
     fm_config_emit_changed(fm_config, "view_font");
 }
 
 static void on_view_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
 {
-    char* def = NULL;
-
     g_free(app_config->view_font);
-    app_config->view_font = NULL;
-    /* show the system font in the button, without triggering "font-set" */
-    g_object_get(gtk_settings_get_default(), "gtk-font-name", &def, NULL);
-    if (def)
-    {
-        g_signal_handlers_block_by_func(btn, on_view_font_set, reset_btn);
-        gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
-        g_signal_handlers_unblock_by_func(btn, on_view_font_set, reset_btn);
-        g_free(def);
-    }
+    app_config->view_font = g_strdup(fm_default_view_font);
+    /* show the shipped font in the button, without triggering "font-set" */
+    g_signal_handlers_block_by_func(btn, on_view_font_set, reset_btn);
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_default_view_font);
+    g_signal_handlers_unblock_by_func(btn, on_view_font_set, reset_btn);
     gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
     fm_config_emit_changed(fm_config, "view_font");
 }
@@ -825,7 +827,7 @@ static void init_view_font_row(GtkBuilder* builder)
     font_label_group = gtk_size_group_new(GTK_SIZE_GROUP_HORIZONTAL);
     gtk_size_group_add_widget(font_label_group, label);
     reset = gtk_button_new_with_label(_("Default"));
-    gtk_widget_set_tooltip_text(reset, _("Use the system font"));
+    gtk_widget_set_tooltip_text(reset, _("Use the shipped default font"));
 
     if (app_config->view_font && app_config->view_font[0])
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), app_config->view_font);
@@ -836,7 +838,7 @@ static void init_view_font_row(GtkBuilder* builder)
             gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
         g_free(def);
     }
-    gtk_widget_set_sensitive(reset, app_config->view_font && app_config->view_font[0]);
+    gtk_widget_set_sensitive(reset, g_strcmp0(app_config->view_font, fm_default_view_font) != 0);
     g_signal_connect(btn, "font-set", G_CALLBACK(on_view_font_set), reset);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_view_font_reset), btn);
 
@@ -874,24 +876,17 @@ static void on_side_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
     g_free(app_config->side_pane_font);
     app_config->side_pane_font = (font && *font) ? g_strdup(font) : NULL;
     g_free(font);
-    gtk_widget_set_sensitive(reset_btn, app_config->side_pane_font != NULL);
+    gtk_widget_set_sensitive(reset_btn, g_strcmp0(app_config->side_pane_font, fm_default_side_pane_font) != 0);
     fm_config_emit_changed(fm_config, "side_pane_font");
 }
 
 static void on_side_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
 {
-    char* def = NULL;
-
     g_free(app_config->side_pane_font);
-    app_config->side_pane_font = NULL;
-    def = side_font_default_name();
-    if (def)
-    {
-        g_signal_handlers_block_by_func(btn, on_side_font_set, reset_btn);
-        gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
-        g_signal_handlers_unblock_by_func(btn, on_side_font_set, reset_btn);
-        g_free(def);
-    }
+    app_config->side_pane_font = g_strdup(fm_default_side_pane_font);
+    g_signal_handlers_block_by_func(btn, on_side_font_set, reset_btn);
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_default_side_pane_font);
+    g_signal_handlers_unblock_by_func(btn, on_side_font_set, reset_btn);
     gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
     fm_config_emit_changed(fm_config, "side_pane_font");
 }
@@ -1674,23 +1669,17 @@ static void on_status_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
     g_free(fm_statusbar_font);
     fm_statusbar_font = (font && *font) ? g_strdup(font) : NULL;
     g_free(font);
-    gtk_widget_set_sensitive(reset_btn, fm_statusbar_font != NULL);
+    gtk_widget_set_sensitive(reset_btn, g_strcmp0(fm_statusbar_font, fm_default_statusbar_font) != 0);
     fm_config_emit_changed(fm_config, "statusbar_style");
 }
 
 static void on_status_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
 {
-    char* def = status_font_default_name();
-
     g_free(fm_statusbar_font);
-    fm_statusbar_font = NULL;
-    if (def)
-    {
-        g_signal_handlers_block_by_func(btn, on_status_font_set, reset_btn);
-        gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
-        g_signal_handlers_unblock_by_func(btn, on_status_font_set, reset_btn);
-        g_free(def);
-    }
+    fm_statusbar_font = g_strdup(fm_default_statusbar_font);
+    g_signal_handlers_block_by_func(btn, on_status_font_set, reset_btn);
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_default_statusbar_font);
+    g_signal_handlers_unblock_by_func(btn, on_status_font_set, reset_btn);
     gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
     fm_config_emit_changed(fm_config, "statusbar_style");
 }
@@ -1717,23 +1706,17 @@ static void on_menu_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
     g_free(fm_menubar_font);
     fm_menubar_font = (font && *font) ? g_strdup(font) : NULL;
     g_free(font);
-    gtk_widget_set_sensitive(reset_btn, fm_menubar_font != NULL);
+    gtk_widget_set_sensitive(reset_btn, g_strcmp0(fm_menubar_font, fm_default_menubar_font) != 0);
     fm_config_emit_changed(fm_config, "menubar_style");
 }
 
 static void on_menu_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
 {
-    char* def = menu_font_default_name();
-
     g_free(fm_menubar_font);
-    fm_menubar_font = NULL;
-    if (def)
-    {
-        g_signal_handlers_block_by_func(btn, on_menu_font_set, reset_btn);
-        gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
-        g_signal_handlers_unblock_by_func(btn, on_menu_font_set, reset_btn);
-        g_free(def);
-    }
+    fm_menubar_font = g_strdup(fm_default_menubar_font);
+    g_signal_handlers_block_by_func(btn, on_menu_font_set, reset_btn);
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_default_menubar_font);
+    g_signal_handlers_unblock_by_func(btn, on_menu_font_set, reset_btn);
     gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
     fm_config_emit_changed(fm_config, "menubar_style");
 }
@@ -1746,23 +1729,17 @@ static void on_location_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
     g_free(fm_location_font);
     fm_location_font = (font && *font) ? g_strdup(font) : NULL;
     g_free(font);
-    gtk_widget_set_sensitive(reset_btn, fm_location_font != NULL);
+    gtk_widget_set_sensitive(reset_btn, g_strcmp0(fm_location_font, fm_default_location_font) != 0);
     fm_config_emit_changed(fm_config, "toolbar_style");
 }
 
 static void on_location_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
 {
-    char* def = menu_font_default_name();
-
     g_free(fm_location_font);
-    fm_location_font = NULL;
-    if (def)
-    {
-        g_signal_handlers_block_by_func(btn, on_location_font_set, reset_btn);
-        gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
-        g_signal_handlers_unblock_by_func(btn, on_location_font_set, reset_btn);
-        g_free(def);
-    }
+    fm_location_font = g_strdup(fm_default_location_font);
+    g_signal_handlers_block_by_func(btn, on_location_font_set, reset_btn);
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_default_location_font);
+    g_signal_handlers_unblock_by_func(btn, on_location_font_set, reset_btn);
     gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
     fm_config_emit_changed(fm_config, "toolbar_style");
 }
@@ -1775,23 +1752,17 @@ static void on_tabs_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
     g_free(fm_tabs_font);
     fm_tabs_font = (font && *font) ? g_strdup(font) : NULL;
     g_free(font);
-    gtk_widget_set_sensitive(reset_btn, fm_tabs_font != NULL);
+    gtk_widget_set_sensitive(reset_btn, g_strcmp0(fm_tabs_font, fm_default_tab_font) != 0);
     fm_config_emit_changed(fm_config, "tabs_style");
 }
 
 static void on_tabs_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
 {
-    char* def = menu_font_default_name();
-
     g_free(fm_tabs_font);
-    fm_tabs_font = NULL;
-    if (def)
-    {
-        g_signal_handlers_block_by_func(btn, on_tabs_font_set, reset_btn);
-        gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
-        g_signal_handlers_unblock_by_func(btn, on_tabs_font_set, reset_btn);
-        g_free(def);
-    }
+    fm_tabs_font = g_strdup(fm_default_tab_font);
+    g_signal_handlers_block_by_func(btn, on_tabs_font_set, reset_btn);
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_default_tab_font);
+    g_signal_handlers_unblock_by_func(btn, on_tabs_font_set, reset_btn);
     gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
     fm_config_emit_changed(fm_config, "tabs_style");
 }
@@ -1821,23 +1792,17 @@ static void on_ctxmenu_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
     g_free(fm_ctxmenu_font);
     fm_ctxmenu_font = (font && *font) ? g_strdup(font) : NULL;
     g_free(font);
-    gtk_widget_set_sensitive(reset_btn, fm_ctxmenu_font != NULL);
+    gtk_widget_set_sensitive(reset_btn, g_strcmp0(fm_ctxmenu_font, fm_default_ctxmenu_font) != 0);
     fm_config_emit_changed(fm_config, "ctxmenu_style");
 }
 
 static void on_ctxmenu_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
 {
-    char* def = ctxmenu_default_font_name();
-
     g_free(fm_ctxmenu_font);
-    fm_ctxmenu_font = NULL;
-    if (def)
-    {
-        g_signal_handlers_block_by_func(btn, on_ctxmenu_font_set, reset_btn);
-        gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
-        g_signal_handlers_unblock_by_func(btn, on_ctxmenu_font_set, reset_btn);
-        g_free(def);
-    }
+    fm_ctxmenu_font = g_strdup(fm_default_ctxmenu_font);
+    g_signal_handlers_block_by_func(btn, on_ctxmenu_font_set, reset_btn);
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_default_ctxmenu_font);
+    g_signal_handlers_unblock_by_func(btn, on_ctxmenu_font_set, reset_btn);
     gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
     fm_config_emit_changed(fm_config, "ctxmenu_style");
 }
@@ -2118,7 +2083,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_font_button_set_use_font(GTK_FONT_BUTTON(btn), TRUE);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
     reset = gtk_button_new_with_label(_("Default"));
-    gtk_widget_set_tooltip_text(reset, _("Use the system font"));
+    gtk_widget_set_tooltip_text(reset, _("Use the shipped default font"));
     if (fm_menubar_font && fm_menubar_font[0])
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_menubar_font);
     else if ((def = menu_font_default_name()))
@@ -2126,7 +2091,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
         g_free(def);
     }
-    gtk_widget_set_sensitive(reset, fm_menubar_font && fm_menubar_font[0]);
+    gtk_widget_set_sensitive(reset, g_strcmp0(fm_menubar_font, fm_default_menubar_font) != 0);
     g_signal_connect(btn, "font-set", G_CALLBACK(on_menu_font_set), reset);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_menu_font_reset), btn);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
@@ -2145,7 +2110,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_font_button_set_use_font(GTK_FONT_BUTTON(btn), TRUE);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
     reset = gtk_button_new_with_label(_("Default"));
-    gtk_widget_set_tooltip_text(reset, _("Use the system font at 9 pt"));
+    gtk_widget_set_tooltip_text(reset, _("Use the shipped default font"));
     if (fm_statusbar_font && fm_statusbar_font[0])
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_statusbar_font);
     else if ((def = status_font_default_name()))
@@ -2153,7 +2118,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
         g_free(def);
     }
-    gtk_widget_set_sensitive(reset, fm_statusbar_font && fm_statusbar_font[0]);
+    gtk_widget_set_sensitive(reset, g_strcmp0(fm_statusbar_font, fm_default_statusbar_font) != 0);
     g_signal_connect(btn, "font-set", G_CALLBACK(on_status_font_set), reset);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_status_font_reset), btn);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
@@ -2187,7 +2152,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_font_button_set_use_font(GTK_FONT_BUTTON(btn), TRUE);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
     reset = gtk_button_new_with_label(_("Default"));
-    gtk_widget_set_tooltip_text(reset, _("Use the system font"));
+    gtk_widget_set_tooltip_text(reset, _("Use the shipped default font"));
     if (fm_location_font && fm_location_font[0])
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_location_font);
     else if ((def = menu_font_default_name()))
@@ -2195,7 +2160,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
         g_free(def);
     }
-    gtk_widget_set_sensitive(reset, fm_location_font && fm_location_font[0]);
+    gtk_widget_set_sensitive(reset, g_strcmp0(fm_location_font, fm_default_location_font) != 0);
     g_signal_connect(btn, "font-set", G_CALLBACK(on_location_font_set), reset);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_location_font_reset), btn);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
@@ -2250,7 +2215,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_font_button_set_use_font(GTK_FONT_BUTTON(btn), TRUE);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
     reset = gtk_button_new_with_label(_("Default"));
-    gtk_widget_set_tooltip_text(reset, _("Use the system font"));
+    gtk_widget_set_tooltip_text(reset, _("Use the shipped default font"));
     if (fm_tabs_font && fm_tabs_font[0])
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_tabs_font);
     else if ((def = menu_font_default_name()))
@@ -2258,7 +2223,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
         g_free(def);
     }
-    gtk_widget_set_sensitive(reset, fm_tabs_font && fm_tabs_font[0]);
+    gtk_widget_set_sensitive(reset, g_strcmp0(fm_tabs_font, fm_default_tab_font) != 0);
     g_signal_connect(btn, "font-set", G_CALLBACK(on_tabs_font_set), reset);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_tabs_font_reset), btn);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
@@ -2277,7 +2242,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_font_button_set_use_font(GTK_FONT_BUTTON(btn), TRUE);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
     reset = gtk_button_new_with_label(_("Default"));
-    gtk_widget_set_tooltip_text(reset, _("Use the default: the system font at a small size"));
+    gtk_widget_set_tooltip_text(reset, _("Use the shipped default font"));
     if (fm_ctxmenu_font && fm_ctxmenu_font[0])
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_ctxmenu_font);
     else if ((def = ctxmenu_default_font_name()))
@@ -2285,7 +2250,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
         g_free(def);
     }
-    gtk_widget_set_sensitive(reset, fm_ctxmenu_font && fm_ctxmenu_font[0]);
+    gtk_widget_set_sensitive(reset, g_strcmp0(fm_ctxmenu_font, fm_default_ctxmenu_font) != 0);
     g_signal_connect(btn, "font-set", G_CALLBACK(on_ctxmenu_font_set), reset);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_ctxmenu_font_reset), btn);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
@@ -2509,7 +2474,7 @@ static void init_side_font_row(GtkBuilder* builder)
         font_label_group = NULL;
     }
     reset = gtk_button_new_with_label(_("Default"));
-    gtk_widget_set_tooltip_text(reset, _("Use the system font"));
+    gtk_widget_set_tooltip_text(reset, _("Use the shipped default font"));
 
     if (app_config->side_pane_font && app_config->side_pane_font[0])
         gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), app_config->side_pane_font);
@@ -2520,7 +2485,7 @@ static void init_side_font_row(GtkBuilder* builder)
             gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), def);
         g_free(def);
     }
-    gtk_widget_set_sensitive(reset, app_config->side_pane_font && app_config->side_pane_font[0]);
+    gtk_widget_set_sensitive(reset, g_strcmp0(app_config->side_pane_font, fm_default_side_pane_font) != 0);
     g_signal_connect(btn, "font-set", G_CALLBACK(on_side_font_set), reset);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_side_font_reset), btn);
 
@@ -3908,8 +3873,9 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
 
         /* 'Display' tab */
         /* the sizes of the file views are the zoom levels (icon_size_s/m/xl/xxl in
-         * pcmanfm.conf, see tab-page.c); these three settings were not used for that */
-        INIT_ICON_SIZES(builder, pane_icon_size);
+         * pcmanfm.conf, see tab-page.c); the side pane icon size is in
+         * pcmanfm.conf too (side_pane_icon_size, see app-config.c) */
+        init_side_pane_icon_size(builder);
 
         INIT_BOOL(builder, FmConfig, show_thumbnail, NULL);
         INIT_BOOL(builder, FmConfig, thumbnail_local, NULL);
