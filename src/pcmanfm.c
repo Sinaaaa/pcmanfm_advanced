@@ -666,7 +666,11 @@ void pcmanfm_apply_fg_color(void)
         ".fm-zoom-button button:checked * { color: %s; }"
         /* tool bar buttons that cannot be used now: the theme's gray */
         "toolbar button:disabled, toolbar button:disabled *"
-        " { color: @insensitive_fg_color; }", color, color);
+        " { color: @insensitive_fg_color; }"
+        /* the line between the groups of Places: the color of the side pane's
+         * divider (paned_style_divider() in tab-page.c) */
+        ".fm-side-split treeview.view.separator:not(:selected)"
+        " { color: @theme_bg_color; }", color, color);
     if (!gtk_css_provider_load_from_data(provider, css, -1, &err))
         g_warning("foreground color CSS: %s", err ? err->message : "?");
     g_clear_error(&err);
