@@ -1562,8 +1562,7 @@ static void init_fixed_new_tab_row(GtkBuilder* builder)
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     check = gtk_check_button_new_with_mnemonic(_("Enable _fixed new tab locations"));
     gtk_widget_set_tooltip_text(check, _("On: New Tab (Ctrl+T, the menu and the toolbar button) "
-                                         "opens the folder below instead of the current folder. "
-                                         "Opening a specific folder in a new tab is not affected."));
+                                         "opens the folder below instead of the current folder."));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_fixed_new_tab);
     gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
 
