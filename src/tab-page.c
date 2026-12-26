@@ -6571,20 +6571,235 @@ static GdkPixbuf* icon_squared(GdkPixbuf* pix, int side, guint rgb, gboolean sel
     return sq;
 }
 
+/* Wide video thumbnails leave a band empty above and below the picture. The
+ * size goes in the lower one and, for a name like "Show.S01E04", the episode
+ * number in the upper one. Neither is shown in a folder with more than
+ * VIDEO_OVERLAY_MAX_ITEMS items; names are read at idle time. */
+#define VIDEO_OVERLAY_MAX_ITEMS 100
+#define VIDEO_EPISODE_MAX_NAMES 4096
+
+static GHashTable* video_episodes; /* name -> episode + 1, or -1 for none */
+static GHashTable* video_pending;  /* name -> the view that asked */
+static guint video_parse_id;
+
+static gboolean video_parse_idle(gpointer unused)
+{
+    static GRegex* re;
+    GHashTableIter it;
+    gpointer name, view;
+    GMatchInfo* m = NULL;
+    int value = -1;
+
+    g_hash_table_iter_init(&it, video_pending);
+    if (!g_hash_table_iter_next(&it, &name, &view)) /* one name a turn */
+    {
+        video_parse_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+    if (!re)
+        re = g_regex_new("(?<![a-z0-9])s[0-9]{1,2}[ ._-]?e([0-9]{1,3})(?![0-9])",
+                         G_REGEX_CASELESS, 0, NULL);
+    if (g_regex_match(re, name, 0, &m))
+    {
+        char* digits = g_match_info_fetch(m, 1);
+
+        value = atoi(digits) + 1;
+        g_free(digits);
+    }
+    g_match_info_free(m);
+    if (g_hash_table_size(video_episodes) >= VIDEO_EPISODE_MAX_NAMES)
+        g_hash_table_remove_all(video_episodes);
+    g_hash_table_insert(video_episodes, g_strdup(name), GINT_TO_POINTER(value));
+    if (value > 0)
+    {
+        if (cell_images) /* cells painted without the number */
+            g_hash_table_remove_all(cell_images);
+        gtk_widget_queue_draw(view);
+    }
+    g_hash_table_iter_remove(&it);
+    return G_SOURCE_CONTINUE;
+}
+
+/* the episode number, or -1 if there is none or it is not known yet */
+static int video_episode(GtkWidget* view, const char* name)
+{
+    int value;
+
+    if (!video_episodes)
+    {
+        video_episodes = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+        video_pending = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_object_unref);
+    }
+    value = GPOINTER_TO_INT(g_hash_table_lookup(video_episodes, name));
+    if (value)
+        return value > 0 ? value - 1 : -1;
+    if (!g_hash_table_contains(video_pending, name))
+        g_hash_table_insert(video_pending, g_strdup(name), g_object_ref(view));
+    if (!video_parse_id)
+        video_parse_id = g_idle_add_full(G_PRIORITY_LOW, video_parse_idle, NULL, NULL);
+    return -1;
+}
+
+/* The rows and columns @layout really paints, relative to its origin. Pango's
+ * ink extents can be a pixel out at small sizes, which shows. */
+static gboolean video_painted_bounds(PangoLayout* layout, GdkRectangle* r)
+{
+    int w, h, x, y, x0, y0, x1 = -1, y1 = -1, stride;
+    cairo_surface_t* mask;
+    cairo_t* cr;
+    const guchar* data;
+
+    pango_layout_get_pixel_size(layout, &w, &h);
+    w += 4;
+    h += 4;
+    mask = cairo_image_surface_create(CAIRO_FORMAT_A8, w, h);
+    cr = cairo_create(mask);
+    cairo_move_to(cr, 2, 2);
+    pango_cairo_show_layout(cr, layout);
+    cairo_destroy(cr);
+    cairo_surface_flush(mask);
+    data = cairo_image_surface_get_data(mask);
+    stride = cairo_image_surface_get_stride(mask);
+    x0 = w;
+    y0 = h;
+    for (y = 0; data && y < h; y++)
+        for (x = 0; x < w; x++)
+            if (data[y * stride + x] >= 64) /* ignore the faintest edges */
+            {
+                x0 = MIN(x0, x);
+                x1 = MAX(x1, x);
+                y0 = MIN(y0, y);
+                y1 = MAX(y1, y);
+            }
+    cairo_surface_destroy(mask);
+    if (x1 < 0)
+        return FALSE;
+    r->x = x0 - 2;
+    r->y = y0 - 2;
+    r->width = x1 - x0 + 1;
+    r->height = y1 - y0 + 1;
+    return TRUE;
+}
+
+/* @text centred in the box, in the labels' font, as large as fits up to @max.
+ * The visible glyphs are centred: the font's line also has room for
+ * descenders, which digits and "MB" lack. */
+static void video_band_text(GtkWidget* widget, cairo_t* cr, const char* text,
+                            int x, int y, int width, int height, int max)
+{
+    GdkRectangle ink = { 0, 0, 0, 0 };
+    PangoLayout* layout = gtk_widget_create_pango_layout(widget, text);
+    PangoFontDescription* font = pango_font_description_copy(
+        pango_context_get_font_description(gtk_widget_get_pango_context(widget)));
+    int size = MIN(height * 6 / 10, max);
+    GtkStyleContext* style = gtk_widget_get_style_context(widget);
+    GdkRGBA color;
+
+    for (; size >= 7; size--)
+    {
+        pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+        pango_layout_set_font_description(layout, font);
+        if (video_painted_bounds(layout, &ink) && ink.width <= width && ink.height <= height - 2)
+            break;
+    }
+    if (size >= 7) /* else too small to read: draw nothing */
+    {
+        gtk_style_context_get_color(style, gtk_style_context_get_state(style), &color);
+        cairo_save(cr);
+        gdk_cairo_set_source_rgba(cr, &color);
+        cairo_move_to(cr, x + (width - ink.width) / 2 - ink.x,
+                      y + (height - ink.height) / 2 - ink.y);
+        pango_cairo_show_layout(cr, layout);
+        cairo_restore(cr);
+    }
+    pango_font_description_free(font);
+    g_object_unref(layout);
+}
+
+static gboolean video_folder_is_small(GtkWidget* view)
+{
+    GtkTreeModel* model = NULL;
+    int count;
+
+    g_object_get(view, "model", &model, NULL);
+    if (!model)
+        return FALSE;
+    count = gtk_tree_model_iter_n_children(model, NULL);
+    g_object_unref(model);
+    return count <= VIDEO_OVERLAY_MAX_ITEMS;
+}
+
+/* @w x @h is the thumbnail, @side the size of its square slot */
+static void video_overlay(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
+                          const GdkRectangle* area, int w, int h, int side)
+{
+    FmFileInfo* info = NULL;
+    FmMimeType* mime;
+    int band = (side - h) / 2, xpad, ypad, slot_x, slot_y, pic_y, below;
+    gfloat xalign, yalign;
+
+    /* 16:9 or wider (a pixel of rounding allowed); this also rules out the
+     * square file type icon shown when there is no thumbnail */
+    if (band <= 0 || (h - 1) * 16 > w * 9)
+        return;
+    g_object_get(cell, "info", &info, NULL);
+    if (!info)
+        return;
+    mime = fm_file_info_get_mime_type(info);
+    if (mime && g_str_has_prefix(fm_mime_type_get_type(mime), "video/"))
+    {
+        double mb = fm_file_info_get_size(info) / (fm_config->si_unit ? 1e6 : 1048576.0);
+        char text[32];
+        int episode = video_episode(widget, fm_file_info_get_disp_name(info));
+
+        /* place the slot and the picture as the renderer does */
+        gtk_cell_renderer_get_alignment(cell, &xalign, &yalign);
+        gtk_cell_renderer_get_padding(cell, &xpad, &ypad);
+        slot_x = area->x + xpad + (int)(xalign * (area->width - side - 2 * xpad));
+        slot_y = area->y + ypad + (int)(yalign * (area->height - side - 2 * ypad));
+        pic_y = fm_square_icons /* padded to the slot by icon_squared() */
+            ? slot_y + (side - h) / 2
+            : area->y + ypad + (int)(yalign * (area->height - h - 2 * ypad));
+        below = slot_y + side - (pic_y + h);
+
+        /* kept small: at most 12px up to 100px icons, 14px at 210. It sits a
+         * little under the middle, where it looks centred. */
+        g_snprintf(text, sizeof(text), "%.0f MB", mb);
+        video_band_text(widget, cr, text, slot_x,
+                        pic_y + h + (below + 10) / 24, side, below,
+                        12 + MAX(side - 100, 0) / 40);
+        if (episode >= 0)
+        {
+            g_snprintf(text, sizeof(text), "%02d", episode);
+            video_band_text(widget, cr, text, slot_x, slot_y, side,
+                            pic_y - slot_y, 48);
+        }
+    }
+    fm_file_info_unref(info);
+}
+
 static void icon_square_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
                                const GdkRectangle* bg, const GdkRectangle* area,
                                GtkCellRendererState flags)
 {
     GdkPixbuf *pix = NULL, *sq = NULL;
-    int side = 0;
+    int side = 0, pw = 0, ph = 0;
+    gboolean icons = strcmp(G_OBJECT_TYPE_NAME(widget), "ExoIconView") == 0;
+    /* asked first, so that a large folder costs the overlay nothing more */
+    gboolean overlay = icons && video_folder_is_small(widget);
 
-    if (fm_square_icons && strcmp(G_OBJECT_TYPE_NAME(widget), "ExoIconView") == 0)
+    if (overlay || (icons && fm_square_icons))
     {
         /* libfm keeps the slot size to itself; its get_size reports it */
         int x, y, h;
         GTK_CELL_RENDERER_GET_CLASS(cell)->get_size(cell, widget, NULL, &x, &y, &side, &h);
         g_object_get(cell, "pixbuf", &pix, NULL);
-        if (pix && side > 0)
+        if (pix)
+        {
+            pw = gdk_pixbuf_get_width(pix);
+            ph = gdk_pixbuf_get_height(pix);
+        }
+        if (pix && side > 0 && fm_square_icons)
         {
             gboolean selected = (flags & GTK_CELL_RENDERER_SELECTED) != 0;
             guint rgb = fm_square_bg_auto ? icon_auto_rgb(widget, FALSE)
@@ -6645,6 +6860,8 @@ static void icon_square_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wi
     if (sq)
         g_object_set(cell, "pixbuf", sq, NULL);
     icon_square_render_orig(cell, cr, widget, bg, area, flags);
+    if (overlay && pw > 0 && side > 0)
+        video_overlay(cell, cr, widget, area, pw, ph, side);
     if (sq)
         g_object_set(cell, "pixbuf", pix, NULL);
     if (pix)
