@@ -922,6 +922,8 @@ extern gint fm_folder_veil_settle_ms;
 extern gint fm_zoom_sizes[4];
 extern gint fm_view_column_gap, fm_view_row_gap;
 extern gboolean fm_square_icons;
+extern gboolean fm_video_labels;
+extern gint fm_video_labels_max;
 extern gboolean fm_icon_label_bg;
 extern gboolean fm_square_bg_auto, fm_icon_label_bg_auto;
 extern gint fm_square_bg_auto_delta; /* app-config.c, -50..50, 6 by default */
@@ -1854,6 +1856,19 @@ static void on_view_gap_set(GtkSpinButton* btn, gint* gap)
     fm_config_emit_changed(fm_config, "view_gap"); /* tab pages re-space their views */
 }
 
+static void on_video_labels_toggled(GtkToggleButton* btn, GtkWidget* max_row)
+{
+    fm_video_labels = gtk_toggle_button_get_active(btn);
+    gtk_widget_set_sensitive(max_row, fm_video_labels);
+    fm_config_emit_changed(fm_config, "view_gap"); /* tab pages redraw their views */
+}
+
+static void on_video_labels_max_set(GtkSpinButton* btn, gpointer unused)
+{
+    fm_video_labels_max = gtk_spin_button_get_value_as_int(btn);
+    fm_config_emit_changed(fm_config, "view_gap");
+}
+
 static void on_square_icons_toggled(GtkToggleButton* btn, GtkWidget* color_row)
 {
     fm_square_icons = gtk_toggle_button_get_active(btn);
@@ -2341,6 +2356,35 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
 
     add_view_gap_row(box, _("Extra space between _columns (px):"), &fm_view_column_gap);
     add_view_gap_row(box, _("Extra space between ro_ws (px):"), &fm_view_row_gap);
+
+    check = gtk_check_button_new_with_mnemonic(_("Extra _video information labels"));
+    gtk_widget_set_tooltip_text(check, _("Show the episode number above and the file size "
+                                          "below wide video thumbnails"));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_video_labels);
+    gtk_widget_set_margin_top(check, 6);
+    gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
+    gtk_widget_show(check);
+
+    /* the folder size limit, below its checkbox */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Don't show abo_ve"));
+    btn = gtk_spin_button_new_with_range(1, 100000, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_video_labels_max);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), gtk_label_new(_("files.")), FALSE, FALSE, 0);
+    gtk_widget_set_tooltip_text(row, _("Warning: a high limit can cost noticeable "
+                                        "performance, such as slower scrolling in large "
+                                        "folders. Subfolders count towards the limit. "
+                                        "Default: 100"));
+    gtk_widget_set_margin_start(row, 24);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_widget_set_sensitive(row, fm_video_labels);
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_video_labels_max_set), NULL);
+    g_signal_connect(check, "toggled", G_CALLBACK(on_video_labels_toggled), row);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
 
     check = gtk_check_button_new_with_mnemonic(_("Make icons s_quare"));
     gtk_widget_set_tooltip_text(check, _("Every icon and thumbnail is drawn on a square "

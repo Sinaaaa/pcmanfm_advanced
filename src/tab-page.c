@@ -6474,6 +6474,8 @@ static void view_spacing_apply(FmTabPage* page)
 static void on_view_gap_changed(FmAppConfig* cfg, FmTabPage* page)
 {
     view_spacing_apply(page);
+    if (cell_images) /* painted under the old settings */
+        g_hash_table_remove_all(cell_images);
     if (page->folder_view)
         gtk_widget_queue_draw(GTK_WIDGET(page->folder_view)); /* square_icons */
 }
@@ -6573,9 +6575,10 @@ static GdkPixbuf* icon_squared(GdkPixbuf* pix, int side, guint rgb, gboolean sel
 
 /* Wide video thumbnails leave a band empty above and below the picture. The
  * size goes in the lower one and, for a name like "Show.S01E04", the episode
- * number in the upper one. Neither is shown in a folder with more than
- * VIDEO_OVERLAY_MAX_ITEMS items; names are read at idle time. */
-#define VIDEO_OVERLAY_MAX_ITEMS 100
+ * number in the upper one. Neither is shown in a folder with more items than
+ * the preference allows; names are read at idle time. */
+extern gboolean fm_video_labels; /* app-config.c */
+extern gint fm_video_labels_max;
 #define VIDEO_EPISODE_MAX_NAMES 4096
 
 static GHashTable* video_episodes; /* name -> episode + 1, or -1 for none */
@@ -6726,7 +6729,7 @@ static gboolean video_folder_is_small(GtkWidget* view)
         return FALSE;
     count = gtk_tree_model_iter_n_children(model, NULL);
     g_object_unref(model);
-    return count <= VIDEO_OVERLAY_MAX_ITEMS;
+    return count <= fm_video_labels_max;
 }
 
 /* @w x @h is the thumbnail, @side the size of its square slot */
@@ -6786,7 +6789,7 @@ static void icon_square_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wi
     int side = 0, pw = 0, ph = 0;
     gboolean icons = strcmp(G_OBJECT_TYPE_NAME(widget), "ExoIconView") == 0;
     /* asked first, so that a large folder costs the overlay nothing more */
-    gboolean overlay = icons && video_folder_is_small(widget);
+    gboolean overlay = icons && fm_video_labels && video_folder_is_small(widget);
 
     if (overlay || (icons && fm_square_icons))
     {

@@ -60,6 +60,8 @@ char* fm_new_tab_location = NULL; /* key new_tab_location: that folder; NULL or 
 gint fm_zoom_sizes[4] = { 24, 64, 128, 192 };
 gint fm_view_column_gap = 0; /* keys view_column_gap, view_row_gap: extra pixels between the */
 gint fm_view_row_gap = 0;    /* columns and rows of the icon views (tab-page.c) */
+gboolean fm_video_labels = TRUE; /* key video_labels: episode and size on video thumbnails */
+gint fm_video_labels_max = 100;  /* key video_labels_max: none in folders with more items */
 gboolean fm_square_icons = FALSE; /* key square_icons (was thumbnail_bars): every icon and */
 guint fm_square_bg_rgb = 0x333a47; /* thumbnail is drawn on a square of this color, 0xRRGGBB,
                                     * key square_bg_color; #333A47 by default (tab-page.c) */
@@ -638,6 +640,8 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_view_column_gap = fm_view_row_gap = 0;
     fm_side_pane_padding = 0;
     fm_square_icons = FALSE;
+    fm_video_labels = TRUE;
+    fm_video_labels_max = 100;
     fm_icon_label_bg = FALSE;
     fm_square_bg_auto = fm_icon_label_bg_auto = TRUE;
     fm_square_bg_rgb = fm_square_bg_default_rgb;
@@ -912,6 +916,9 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_int(kf, "ui", "view_row_gap", &fm_view_row_gap);
     fm_key_file_get_bool(kf, "ui", "thumbnail_bars", &fm_square_icons); /* the old name */
     fm_key_file_get_bool(kf, "ui", "square_icons", &fm_square_icons);
+    fm_key_file_get_bool(kf, "ui", "video_labels", &fm_video_labels);
+    fm_key_file_get_int(kf, "ui", "video_labels_max", &fm_video_labels_max);
+    fm_video_labels_max = CLAMP(fm_video_labels_max, 1, 100000);
     fm_key_file_get_bool(kf, "ui", "icon_label_background", &fm_icon_label_bg);
     fm_key_file_get_bool(kf, "ui", "square_bg_auto", &fm_square_bg_auto);
     fm_key_file_get_bool(kf, "ui", "icon_label_background_auto", &fm_icon_label_bg_auto);
@@ -1610,6 +1617,8 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         g_string_append_printf(buf, "edit_desktop_files=%d\n", fm_edit_desktop_files);
         g_string_append_printf(buf, "rubber_ramp=%d\nrubber_ramp_factor=%d\nrubber_ramp_seconds=%d\n",
                                fm_rubber_ramp, fm_rubber_ramp_factor, fm_rubber_ramp_secs);
+        g_string_append_printf(buf, "video_labels=%d\nvideo_labels_max=%d\n",
+                               fm_video_labels, fm_video_labels_max);
         g_string_append_printf(buf, "square_icons=%d\nicon_label_background=%d\n"
                                     "square_bg_color=#%06X\n"
                                     "icon_label_background_color=#%06X\n"
