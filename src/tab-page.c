@@ -6684,20 +6684,46 @@ static gboolean video_painted_bounds(PangoLayout* layout, GdkRectangle* r)
     return TRUE;
 }
 
-/* @text centred in the box, in the labels' font, as large as fits up to @max.
- * The visible glyphs are centred: the font's line also has room for
- * descenders, which digits and "MB" lack. */
-static void video_band_text(GtkWidget* widget, cairo_t* cr, const char* text,
-                            int x, int y, int width, int height, int max)
+/* A label once fitted and centred: finding the size and the painted pixels is
+ * far too slow to redo on every repaint of every icon. */
+typedef struct
 {
-    GdkRectangle ink = { 0, 0, 0, 0 };
-    PangoLayout* layout = gtk_widget_create_pango_layout(widget, text);
-    PangoFontDescription* font = pango_font_description_copy(
-        pango_context_get_font_description(gtk_widget_get_pango_context(widget)));
-    int size = MIN(height * 6 / 10, max);
-    GtkStyleContext* style = gtk_widget_get_style_context(widget);
-    GdkRGBA color;
+    PangoLayout* layout; /* NULL: too small to read */
+    int x, y;            /* from the box's corner to the layout's origin */
+} VideoLabel;
 
+#define VIDEO_LABELS_CACHED 1024
+
+static void video_label_free(gpointer data)
+{
+    VideoLabel* label = data;
+
+    g_clear_object(&label->layout);
+    g_free(label);
+}
+
+static VideoLabel* video_label(GtkWidget* widget, const char* text,
+                               int width, int height, int max)
+{
+    static GHashTable* labels;
+    PangoContext* context = gtk_widget_get_pango_context(widget);
+    char key[128];
+    VideoLabel* label;
+    PangoLayout* layout;
+    PangoFontDescription* font;
+    GdkRectangle ink = { 0, 0, 0, 0 };
+    int size = MIN(height * 6 / 10, max);
+
+    /* the serial changes with the font and the screen's text settings */
+    g_snprintf(key, sizeof(key), "%p %u %d %d %d %s", (void*)context,
+               pango_context_get_serial(context), width, height, max, text);
+    if (!labels)
+        labels = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, video_label_free);
+    label = g_hash_table_lookup(labels, key);
+    if (label)
+        return label;
+    layout = gtk_widget_create_pango_layout(widget, text);
+    font = pango_font_description_copy(pango_context_get_font_description(context));
     for (; size >= 7; size--)
     {
         pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
@@ -6705,18 +6731,40 @@ static void video_band_text(GtkWidget* widget, cairo_t* cr, const char* text,
         if (video_painted_bounds(layout, &ink) && ink.width <= width && ink.height <= height - 2)
             break;
     }
-    if (size >= 7) /* else too small to read: draw nothing */
-    {
-        gtk_style_context_get_color(style, gtk_style_context_get_state(style), &color);
-        cairo_save(cr);
-        gdk_cairo_set_source_rgba(cr, &color);
-        cairo_move_to(cr, x + (width - ink.width) / 2 - ink.x,
-                      y + (height - ink.height) / 2 - ink.y);
-        pango_cairo_show_layout(cr, layout);
-        cairo_restore(cr);
-    }
     pango_font_description_free(font);
-    g_object_unref(layout);
+    label = g_new0(VideoLabel, 1);
+    if (size >= 7)
+    {
+        label->layout = layout;
+        label->x = (width - ink.width) / 2 - ink.x;
+        label->y = (height - ink.height) / 2 - ink.y;
+    }
+    else
+        g_object_unref(layout);
+    if (g_hash_table_size(labels) >= VIDEO_LABELS_CACHED)
+        g_hash_table_remove_all(labels);
+    g_hash_table_insert(labels, g_strdup(key), label);
+    return label;
+}
+
+/* @text centred in the box, in the labels' font, as large as fits up to @max.
+ * The visible glyphs are centred: the font's line also has room for
+ * descenders, which digits and "MB" lack. */
+static void video_band_text(GtkWidget* widget, cairo_t* cr, const char* text,
+                            int x, int y, int width, int height, int max)
+{
+    VideoLabel* label = video_label(widget, text, width, height, max);
+    GtkStyleContext* style = gtk_widget_get_style_context(widget);
+    GdkRGBA color;
+
+    if (!label->layout)
+        return;
+    gtk_style_context_get_color(style, gtk_style_context_get_state(style), &color);
+    cairo_save(cr);
+    gdk_cairo_set_source_rgba(cr, &color);
+    cairo_move_to(cr, x + label->x, y + label->y);
+    pango_cairo_show_layout(cr, label->layout);
+    cairo_restore(cr);
 }
 
 static gboolean video_folder_is_small(GtkWidget* view)
