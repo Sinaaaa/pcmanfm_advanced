@@ -59,7 +59,7 @@ void pcmanfm_apply_fg_color(void);
  * call only when the Themes tab is shown. Caller unrefs. */
 GPtrArray* pcmanfm_list_system_themes(void);
 /* Preferences > Themes > Icon theme: apply fm_icon_theme_name
- * (app-config.c). FALSE only when the bundled icon theme was
+ * (app-config.c). FALSE only when a bundled icon theme was
  * asked for but not found. */
 gboolean pcmanfm_apply_icon_theme(void);
 const char* pcmanfm_icon_theme_dir(void); /* bundled dir in use, or NULL */

@@ -679,24 +679,37 @@ void pcmanfm_apply_fg_color(void)
 
 /* ---- icon theme (Preferences > Themes > Icon theme) ----
  *
- * "pcmanfm_a_dark_theme" (the default) is the bundled icon
- * theme in PACKAGE_DATA_DIR/icons/pcmanfm_a_dark_theme: its
- * parent folder goes on the icon theme search path and
- * gtk-icon-theme-name is set to it in this process only.
- * Icons it does not have inherit Adwaita, per its index.theme.
- * "system" puts back the desktop's icon theme name, which is
- * captured before the bundled theme overrides it and tracked
- * while System is selected, so later desktop changes show
- * through. Nothing is copied into the user's folders. */
-#define BUNDLED_ICON_THEME_NAME "pcmanfm_a_dark_theme"
+ * "pcmanfm_a_dark_theme" (the default) and
+ * "pcmanfm_a_somewhat_lighter_theme" are the bundled icon
+ * themes in PACKAGE_DATA_DIR/icons/<name>: their parent
+ * folder goes on the icon theme search path and
+ * gtk-icon-theme-name is set to the chosen one in this
+ * process only. Icons they do not have inherit Adwaita,
+ * per their index.theme. "system" puts back the desktop's
+ * icon theme name, which is captured before a bundled theme
+ * overrides it and tracked while System is selected, so
+ * later desktop changes show through. Nothing is copied
+ * into the user's folders. */
+#define BUNDLED_ICON_THEME_DARK "pcmanfm_a_dark_theme"
+#define BUNDLED_ICON_THEME_LIGHTER "pcmanfm_a_somewhat_lighter_theme"
 static char* system_icon_theme_name = NULL; /* the desktop's, captured */
 static char* bundled_icon_theme_dir = NULL; /* non-NULL when in use */
 static gboolean icon_theme_applying = FALSE;
 
-static gboolean icon_theme_wants_bundled(void)
+static gboolean icon_theme_is_bundled_name(const char* name)
 {
-    return !fm_icon_theme_name
-           || g_strcmp0(fm_icon_theme_name, BUNDLED_ICON_THEME_NAME) == 0;
+    return g_strcmp0(name, BUNDLED_ICON_THEME_DARK) == 0
+           || g_strcmp0(name, BUNDLED_ICON_THEME_LIGHTER) == 0;
+}
+
+/* The bundled theme chosen, or NULL for System / an unknown
+ * value. No value configured means the dark theme. */
+static const char* icon_theme_bundled_name(void)
+{
+    if (!fm_icon_theme_name)
+        return BUNDLED_ICON_THEME_DARK;
+    return icon_theme_is_bundled_name(fm_icon_theme_name)
+           ? fm_icon_theme_name : NULL;
 }
 
 static void icon_theme_capture_system_name(GtkSettings* settings)
@@ -704,7 +717,7 @@ static void icon_theme_capture_system_name(GtkSettings* settings)
     char* name = NULL;
 
     g_object_get(settings, "gtk-icon-theme-name", &name, NULL);
-    if (name && g_strcmp0(name, BUNDLED_ICON_THEME_NAME) != 0)
+    if (name && !icon_theme_is_bundled_name(name))
     {
         g_free(system_icon_theme_name);
         system_icon_theme_name = name;
@@ -726,18 +739,19 @@ static void on_icon_theme_name_changed(GtkSettings* settings,
                                        GParamSpec* pspec, gpointer unused)
 {
     char* name = NULL;
+    const char* bundled = icon_theme_bundled_name();
 
     if (icon_theme_applying)
         return;
     g_object_get(settings, "gtk-icon-theme-name", &name, NULL);
-    if (name && g_strcmp0(name, BUNDLED_ICON_THEME_NAME) != 0)
+    if (name && !icon_theme_is_bundled_name(name))
     {
         g_free(system_icon_theme_name);
         system_icon_theme_name = g_strdup(name);
     }
-    if (icon_theme_wants_bundled() && bundled_icon_theme_dir
-        && g_strcmp0(name, BUNDLED_ICON_THEME_NAME) != 0)
-        icon_theme_set_name(settings, BUNDLED_ICON_THEME_NAME);
+    if (bundled && bundled_icon_theme_dir
+        && g_strcmp0(name, bundled) != 0)
+        icon_theme_set_name(settings, bundled);
     g_free(name);
 }
 
@@ -748,6 +762,7 @@ gboolean pcmanfm_apply_icon_theme(void)
     char* dir;
     char* index;
     char* parent;
+    const char* bundled;
     GtkIconTheme* icon_theme;
     gchar** search_path = NULL;
     gint n = 0, i;
@@ -769,7 +784,8 @@ gboolean pcmanfm_apply_icon_theme(void)
         icon_theme_set_name(settings, system_icon_theme_name);
         return TRUE;
     }
-    if (!icon_theme_wants_bundled())
+    bundled = icon_theme_bundled_name();
+    if (!bundled)
     {
         g_warning("icon theme: unknown icon theme \"%s\", "
                   "using the system icon theme", fm_icon_theme_name);
@@ -779,7 +795,7 @@ gboolean pcmanfm_apply_icon_theme(void)
     }
 
     dir = g_build_filename(PACKAGE_DATA_DIR, "icons",
-                           BUNDLED_ICON_THEME_NAME, NULL);
+                           bundled, NULL);
     index = g_build_filename(dir, "index.theme", NULL);
     if (!g_file_test(index, G_FILE_TEST_IS_REGULAR))
     {
@@ -806,7 +822,7 @@ gboolean pcmanfm_apply_icon_theme(void)
 
     g_free(bundled_icon_theme_dir);
     bundled_icon_theme_dir = dir;
-    icon_theme_set_name(settings, BUNDLED_ICON_THEME_NAME);
+    icon_theme_set_name(settings, bundled);
     return TRUE;
 }
 

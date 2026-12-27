@@ -78,10 +78,11 @@ char* fm_theme_name = NULL; /* key theme in [ui]: "nordic-darker" (bundled,
                              * Bluish), "system", or "gtk:<name>" for an
                              * installed GTK3 theme (pcmanfm.c, pref.c) */
 char* fm_icon_theme_name = NULL; /* key icon_theme in [ui]:
-                                  * "pcmanfm_a_dark_theme" (bundled in
-                                  * icons/pcmanfm_a_dark_theme, the
-                                  * default when NULL) or "system"
-                                  * (pcmanfm.c, pref.c) */
+                                  * "pcmanfm_a_dark_theme" (the
+                                  * default when NULL),
+                                  * "pcmanfm_a_somewhat_lighter_theme"
+                                  * (both bundled in icons/<name>),
+                                  * or "system" (pcmanfm.c, pref.c) */
 gint fm_side_pane_padding = 0; /* key side_pane_padding in [ui]: extra
                                 * vertical padding above and below
                                 * each Places / Directory Tree row,

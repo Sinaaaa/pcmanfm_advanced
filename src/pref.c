@@ -2676,9 +2676,11 @@ static void init_cut_color_row(GtkBuilder* builder)
  * "gtk:<name>" is an installed theme from the usual theme folders;
  * System removes the provider again (pcmanfm_apply_theme() in
  * pcmanfm.c). The choice is the key theme in [ui]. Below it, the
- * Icon theme selector chooses the bundled pcmanfm_a_dark_theme
- * (the default) or the system icon theme, key icon_theme in
- * [ui] (pcmanfm_apply_icon_theme() in pcmanfm.c).
+ * Icon theme selector chooses a bundled icon theme,
+ * pcmanfm_a_dark_theme (the default) or
+ * pcmanfm_a_somewhat_lighter_theme, or the system icon
+ * theme, key icon_theme in [ui]
+ * (pcmanfm_apply_icon_theme() in pcmanfm.c).
  *
  * The installed themes are scanned lazily: the combo starts with
  * the fixed entries and, when one is configured, that one theme,
@@ -2688,7 +2690,8 @@ static void init_cut_color_row(GtkBuilder* builder)
 extern char* fm_theme_name; /* app-config.c: "nordic-darker" (default),
                              * "nordic", "system" or "gtk:<name>" */
 extern char* fm_icon_theme_name; /* app-config.c:
-                                  * "pcmanfm_a_dark_theme" (default)
+                                  * "pcmanfm_a_dark_theme" (default),
+                                  * "pcmanfm_a_somewhat_lighter_theme"
                                   * or "system" */
 
 static void themes_tab_append_fixed(GtkWidget* combo)
@@ -2802,18 +2805,22 @@ static void themes_tab_show_icon_status(GtkWidget* status,
 {
     const char* dir = pcmanfm_icon_theme_dir();
     const char* system = pcmanfm_system_icon_theme_name();
+    const char* name = missing_value ? missing_value
+                       : fm_icon_theme_name ? fm_icon_theme_name
+                                            : "pcmanfm_a_dark_theme";
     char* text;
 
     if (dir && !missing_value)
-        text = g_strdup_printf(_("pcmanfm_a_dark_theme icons: %s "
+        text = g_strdup_printf(_("%s icons: %s "
                                  "(icons it does not have inherit "
-                                 "Adwaita)"), dir);
-    else if (missing_value || !fm_icon_theme_name
-             || g_strcmp0(fm_icon_theme_name,
-                          "pcmanfm_a_dark_theme") == 0)
-        text = g_strdup(_("pcmanfm_a_dark_theme icons not found in "
-                          "the installed data folder. The system "
-                          "icon theme is shown instead."));
+                                 "Adwaita)"), name, dir);
+    else if (g_strcmp0(name, "pcmanfm_a_dark_theme") == 0
+             || g_strcmp0(name,
+                          "pcmanfm_a_somewhat_lighter_theme") == 0)
+        text = g_strdup_printf(_("%s icons not found in "
+                                 "the installed data folder. The "
+                                 "system icon theme is shown "
+                                 "instead."), name);
     else if (system)
         text = g_strdup_printf(_("System icon theme: %s"), system);
     else
@@ -3071,21 +3078,29 @@ static void init_themes_tab(GtkBuilder* builder)
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(icon_combo),
                               "pcmanfm_a_dark_theme",
                               "pcmanfm_a_dark_theme");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(icon_combo),
+                              "pcmanfm_a_somewhat_lighter_theme",
+                              "pcmanfm_a_somewhat_lighter_theme");
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(icon_combo), "system",
                               _("Icons from the default system "
                                 "GTK theme"));
     icon_current = fm_icon_theme_name ? fm_icon_theme_name
                                       : "pcmanfm_a_dark_theme";
     if (g_strcmp0(icon_current, "pcmanfm_a_dark_theme") != 0
+        && g_strcmp0(icon_current,
+                      "pcmanfm_a_somewhat_lighter_theme") != 0
         && g_strcmp0(icon_current, "system") != 0)
         icon_current = "system"; /* unknown value: shown as System */
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(icon_combo), icon_current);
     gtk_label_set_mnemonic_widget(GTK_LABEL(icon_label), icon_combo);
     gtk_widget_set_tooltip_text(icon_combo,
-            _("pcmanfm_a_dark_theme is installed with the program: "
-              "dark folder, file type and drive icons, with "
-              "Adwaita for the icons it does not have. The other "
-              "entry follows the desktop icon theme."));
+            _("pcmanfm_a_dark_theme and "
+              "pcmanfm_a_somewhat_lighter_theme are installed "
+              "with the program: folder, file type and drive "
+              "icons in dark and somewhat lighter colors, "
+              "with Adwaita for the icons they do not have. "
+              "The other entry follows the desktop icon "
+              "theme."));
     note = gtk_label_new(_("Only the widget styling comes from the "
                             "selected theme, and only the icons "
                             "from the selected icon theme. The font "
