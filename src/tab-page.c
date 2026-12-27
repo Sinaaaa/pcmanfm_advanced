@@ -7904,6 +7904,29 @@ static void paned_style_divider(GtkWidget* paned)
     }
 }
 
+/* The release that ends a drag may never arrive: give the drag up, leaving the
+ * divider where it was, and take the guide line down. */
+static void paned_drag_cancel(GtkWidget *w, PanedDrag *pd)
+{
+    if (!pd->dragging)
+        return;
+    pd->dragging = FALSE;
+    _paned_queue_guide(w, pd->pending_pos);
+}
+
+static gboolean on_paned_grab_broken(GtkWidget *w, GdkEvent *evt, PanedDrag *pd)
+{
+    paned_drag_cancel(w, pd);
+    return FALSE;
+}
+
+/* a gtk_grab_add() elsewhere (dialog, menu, rubber band) took the input away */
+static void on_paned_grab_notify(GtkWidget *w, gboolean was_grabbed, PanedDrag *pd)
+{
+    if (!was_grabbed)
+        paned_drag_cancel(w, pd);
+}
+
 /* runs after GtkPaned has drawn itself and its children */
 static gboolean on_paned_draw(GtkWidget *w, cairo_t *cr, PanedDrag *pd)
 {
@@ -8054,6 +8077,9 @@ static void fm_tab_page_init(FmTabPage *page)
         g_signal_connect(page, "button-press-event", G_CALLBACK(on_paned_button_press), pd);
         g_signal_connect(page, "motion-notify-event", G_CALLBACK(on_paned_motion), pd);
         g_signal_connect(page, "button-release-event", G_CALLBACK(on_paned_button_release), pd);
+        g_signal_connect(page, "grab-broken-event", G_CALLBACK(on_paned_grab_broken), pd);
+        g_signal_connect(page, "grab-notify", G_CALLBACK(on_paned_grab_notify), pd);
+        g_signal_connect(page, "unmap", G_CALLBACK(paned_drag_cancel), pd);
         g_signal_connect_after(page, "draw", G_CALLBACK(on_paned_draw), pd);
     }
 #endif
