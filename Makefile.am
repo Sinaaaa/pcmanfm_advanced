@@ -824,6 +824,12 @@ nobase_dist_pkgdata_DATA += \
 	icons/pcmanfm_a_dark_theme/scalable/places/user-bookmarks.svg \
 	icons/pcmanfm_a_dark_theme/scalable/places/user-desktop.svg \
 	icons/pcmanfm_a_dark_theme/scalable/places/user-home.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/devices/drive-harddisk-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/devices/drive-harddisk-system-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/devices/drive-harddisk-usb-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/devices/drive-removable-media-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/devices/media-flash-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/devices/media-removable-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/places/folder-development-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/places/folder-documents-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/places/folder-download-symbolic.svg \

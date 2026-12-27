@@ -6299,27 +6299,39 @@ static void side_title_font_attach(FmTabPage* page)
                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
-/* Symbolic folder icons in the side pane: while the bundled icon theme is
- * the one chosen in Preferences > Themes, a row whose icon has a file in the
- * theme's symbolic/places shows that one instead of libfm's colored pixbuf.
- * Being symbolic, it is painted in the color of the label, on the selected row
- * too. Other rows (drives, trash, ...) keep their icon. */
-static gboolean side_has_symbolic(const char* dir, const char* name)
+/* Symbolic icons in the side pane: while the bundled icon theme is
+ * the one chosen in Preferences > Themes, a row whose icon has a file in
+ * the theme's symbolic/places or symbolic/devices shows that one instead of
+ * libfm's colored pixbuf. Places icons are painted in the color of the
+ * label, on the selected row too. Devices icons keep their own colors:
+ * the blue outline is the icon, and only the label text takes the theme
+ * color. Other rows (trash, ...) keep their icon.
+ * Returns the category the icon was found in, or NULL. */
+static const char* side_symbolic_category(const char* dir, const char* name)
 {
+    static const char* const categories[] = { "places", "devices" };
     static GHashTable* cache = NULL; /* file -> found; asked on every draw */
-    char* file = g_strdup_printf("%s/symbolic/places/%s-symbolic.svg", dir, name);
-    gpointer found;
+    guint i;
 
     if (!cache)
         cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
-    if (g_hash_table_lookup_extended(cache, file, NULL, &found))
-        g_free(file);
-    else
+    for (i = 0; i < G_N_ELEMENTS(categories); i++)
     {
-        found = GINT_TO_POINTER(g_file_test(file, G_FILE_TEST_IS_REGULAR));
-        g_hash_table_insert(cache, file, found);
+        char* file = g_strdup_printf("%s/symbolic/%s/%s-symbolic.svg",
+                                     dir, categories[i], name);
+        gpointer found;
+
+        if (g_hash_table_lookup_extended(cache, file, NULL, &found))
+            g_free(file);
+        else
+        {
+            found = GINT_TO_POINTER(g_file_test(file, G_FILE_TEST_IS_REGULAR));
+            g_hash_table_insert(cache, file, found);
+        }
+        if (GPOINTER_TO_INT(found))
+            return categories[i];
     }
-    return GPOINTER_TO_INT(found);
+    return NULL;
 }
 
 /* libfm gives bookmarks the plain folder icon, also for Downloads etc. */
@@ -6358,6 +6370,7 @@ static void side_icon_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
     const char* dir = pcmanfm_icon_theme_dir(); /* NULL: another theme */
     const char* const* names;
     const char* name = NULL;
+    const char* category = NULL;
     FmIcon* icon = NULL;
     FmPath* path = NULL;
     char* symbolic;
@@ -6402,11 +6415,11 @@ static void side_icon_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
     {
         const char* special = side_special_dir_icon(path);
 
-        if (special && side_has_symbolic(dir, special))
+        if (special && (category = side_symbolic_category(dir, special)))
             name = special;
     }
     for (i = 0; !name && names[i]; i++)
-        if (side_has_symbolic(dir, names[i]))
+        if ((category = side_symbolic_category(dir, names[i])))
             name = names[i];
     if (!name)
         return;
@@ -6417,15 +6430,21 @@ static void side_icon_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
     g_free(symbolic);
     if (!info)
         return;
-    style = gtk_widget_get_style_context(GTK_WIDGET(data));
-    state = gtk_widget_get_state_flags(GTK_WIDGET(data)) & ~GTK_STATE_FLAG_SELECTED;
-    if (gtk_tree_selection_iter_is_selected(
-            gtk_tree_view_get_selection(GTK_TREE_VIEW(data)), it))
-        state |= GTK_STATE_FLAG_SELECTED;
-    gtk_style_context_save(style);
-    gtk_style_context_set_state(style, state);
-    pix = gtk_icon_info_load_symbolic_for_context(info, style, NULL, NULL);
-    gtk_style_context_restore(style);
+    if (g_strcmp0(category, "devices") == 0)
+        /* as drawn, blue outline and all; no symbolic recoloring */
+        pix = gtk_icon_info_load_icon(info, NULL);
+    else
+    {
+        style = gtk_widget_get_style_context(GTK_WIDGET(data));
+        state = gtk_widget_get_state_flags(GTK_WIDGET(data)) & ~GTK_STATE_FLAG_SELECTED;
+        if (gtk_tree_selection_iter_is_selected(
+                gtk_tree_view_get_selection(GTK_TREE_VIEW(data)), it))
+            state |= GTK_STATE_FLAG_SELECTED;
+        gtk_style_context_save(style);
+        gtk_style_context_set_state(style, state);
+        pix = gtk_icon_info_load_symbolic_for_context(info, style, NULL, NULL);
+        gtk_style_context_restore(style);
+    }
     g_object_unref(info);
     if (pix)
     {
