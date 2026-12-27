@@ -4744,3 +4744,19 @@ radio:not(.content-view):indeterminate:backdrop {
     background-color: alpha(@theme_selected_bg_color, 0.7);
     border-color: alpha(@theme_selected_bg_color, 0.7);
 }
+
+/* Inactive-tab foreground appended by Add-Breeze-Color-Themes.py
+   (light variant only): upstream's pale inactive tab text is
+   barely legible at this program's small font sizes. */
+notebook > header > tabs > tab:not(:checked) label,
+notebook > header > tabs > tab:not(:checked) box {
+    color: alpha(@theme_fg_color, 0.78);
+}
+notebook > header > tabs > tab:not(:checked):hover label,
+notebook > header > tabs > tab:not(:checked):hover box {
+    color: @theme_fg_color;
+}
+notebook:backdrop > header > tabs > tab:not(:checked) label,
+notebook:backdrop > header > tabs > tab:not(:checked) box {
+    color: alpha(@theme_fg_color, 0.62);
+}

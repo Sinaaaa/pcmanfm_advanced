@@ -14,7 +14,7 @@ color is used instead) and check/radio indicators appended
 (upstream's pale outline and foreground tick replaced by a
 square check and a round radio, filled with the selection
 color when on, which survives this program's compact menus
-and Preferences shrinking them).
+and Preferences shrinking them) and an inactive-tab foreground appended (upstream's pale inactive tab text is barely legible at this program's small font sizes; a stronger alpha of the theme foreground is used, light variant only).
 Only gtk-3.0/gtk.css and the assets it references are
 kept. Rerun
 Add-Breeze-Color-Themes.py in the repository root to update;
