@@ -2451,6 +2451,28 @@ static void rubber_state_free(gpointer data)
     g_free(data);
 }
 
+/* The release that ends libfm's rubber band may never come (grab broken, view
+ * hidden), and libfm would keep its GTK grab: end the band ourselves. */
+static void rubber_abandon(GtkWidget* w)
+{
+    GdkSeat* seat = gdk_display_get_default_seat(gtk_widget_get_display(w));
+    GdkDevice* ptr = seat ? gdk_seat_get_pointer(seat) : NULL;
+    GdkWindow* bin;
+
+    if (GTK_IS_TREE_VIEW(w) || !gtk_widget_has_grab(w) || !ptr)
+        return;
+    bin = drop_view_bin_window(w);
+    if (bin)
+        drop_release_buttons(w, bin, ptr);
+}
+
+static gboolean on_rubber_grab_broken(GtkWidget* w, GdkEvent* ev, gpointer unused)
+{
+    if (!ev->grab_broken.keyboard)
+        rubber_abandon(w);
+    return FALSE;
+}
+
 static void rubber_attach(GtkWidget* w)
 {
     RubberState* st;
@@ -2466,6 +2488,8 @@ static void rubber_attach(GtkWidget* w)
     g_object_set_data_full(G_OBJECT(w), RUBBER_KEY, st, rubber_state_free);
     g_signal_connect(w, "motion-notify-event", G_CALLBACK(on_rubber_motion), st);
     g_signal_connect(w, "draw", G_CALLBACK(on_rubber_draw), st);
+    g_signal_connect(w, "grab-broken-event", G_CALLBACK(on_rubber_grab_broken), NULL);
+    g_signal_connect(w, "unmap", G_CALLBACK(rubber_abandon), NULL);
     if (GTK_IS_TREE_VIEW(w))
         rubber_watch_vadj(st, gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(w)));
 }
@@ -2480,6 +2504,8 @@ static void rubber_detach(GtkWidget* w)
     rubber_stop(st);
     g_signal_handlers_disconnect_by_func(w, on_rubber_motion, st);
     g_signal_handlers_disconnect_by_func(w, on_rubber_draw, st);
+    g_signal_handlers_disconnect_by_func(w, on_rubber_grab_broken, NULL);
+    g_signal_handlers_disconnect_by_func(w, rubber_abandon, NULL);
     if (st->vadj)
     {
         g_signal_handlers_disconnect_by_func(st->vadj, on_rubber_vadj_changed, st);
