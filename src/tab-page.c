@@ -6667,14 +6667,20 @@ extern guint fm_icon_label_bg_rgb; /* app-config.c, 0xRRGGBB */
 static void (*icon_square_render_orig)(GtkCellRenderer*, cairo_t*, GtkWidget*, const GdkRectangle*,
                                        const GdkRectangle*, GtkCellRendererState);
 
-/* The theme selection color, as a selected label gets it: the
- * background color of the view's style context in the state the
- * cell renderer reports for this cell, which is what the label
- * renderer paints with. A theme that paints the selection with
- * an image instead of a color reports no background color; fall
- * back to its named selected background color, and failing that
- * to the square color. A translucent color is blended over the
- * square color. */
+/* The theme selection color, as a selected label gets it.
+ * libfm's label renderer adds the "view" style class to the
+ * view's style context before asking for the background color
+ * in the selected state (the insensitive state for an
+ * insensitive cell), so it paints .view:selected. Asking the
+ * bare icon view node instead gives whatever the theme puts on
+ * iconview:selected, which in Breeze is a dark slate while the
+ * label strip is the selection blue: the square and the label
+ * of one selected item in two different colors. So ask the
+ * same way the label renderer does. A theme that paints the
+ * selection with an image instead of a color reports no
+ * background color; fall back to its named selected background
+ * color, and failing that to the square color. A translucent
+ * color is blended over the square color. */
 static guint icon_square_selected_rgb(GtkCellRenderer* cell, GtkWidget* widget,
                                       GtkCellRendererState flags, guint square)
 {
@@ -6682,12 +6688,21 @@ static guint icon_square_selected_rgb(GtkCellRenderer* cell, GtkWidget* widget,
     GdkRGBA c;
     guint r, g, b;
 
+    (void)cell; /* the flags carry the state the label renderer uses */
+    gtk_style_context_save(ctx);
+    gtk_style_context_add_class(ctx, GTK_STYLE_CLASS_VIEW);
     gtk_style_context_get_background_color(ctx,
-                                          gtk_cell_renderer_get_state(cell, widget, flags),
+                                          (flags & GTK_CELL_RENDERER_INSENSITIVE)
+                                              ? GTK_STATE_FLAG_INSENSITIVE
+                                              : GTK_STATE_FLAG_SELECTED,
                                           &c);
     if (c.alpha <= 0.0
         && !gtk_style_context_lookup_color(ctx, "theme_selected_bg_color", &c))
+    {
+        gtk_style_context_restore(ctx);
         return square;
+    }
+    gtk_style_context_restore(ctx);
     if (c.alpha > 1.0)
         c.alpha = 1.0;
     r = (guint)((c.red * c.alpha

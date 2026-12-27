@@ -287,8 +287,9 @@ static gboolean fm_module_callback_tab_page_status(const char *name, gpointer in
 
 /* ---- theme (Preferences > Themes) ----
  *
- * "nordic-darker" (the default) and "nordic" (Nordic Bluish) load
- * the bundled themes/<name>/gtk-3.0/gtk.css, and "gtk:<name>"
+ * "nordic-darker" (the default), "nordic" (Nordic Bluish),
+ * "breeze" and "breeze-dark" load the bundled
+ * themes/<name>/gtk-3.0/gtk.css, and "gtk:<name>"
  * loads an installed GTK3 theme of that name from the usual theme
  * folders, all as a screen-wide CSS provider at application
  * priority: above the system GTK theme, below the user's
@@ -335,6 +336,15 @@ static char* theme_try_template(const char* dir, const char* rel_template,
 
     g_free(rel);
     return path;
+}
+
+static gboolean theme_is_bundled_name(const char* name)
+{
+    return name
+        && (strcmp(name, "nordic") == 0
+            || strcmp(name, "nordic-darker") == 0
+            || strcmp(name, "breeze") == 0
+            || strcmp(name, "breeze-dark") == 0);
 }
 
 /* The installed stylesheet for a bundled theme, or NULL when it
@@ -523,11 +533,10 @@ gboolean pcmanfm_apply_theme(void)
     GFile* file;
     GError* err = NULL;
 
-    if (!fm_theme_name
-        || g_strcmp0(fm_theme_name, "nordic-darker") == 0)
+    if (!fm_theme_name)
         bundled_dir = "nordic-darker";
-    else if (g_strcmp0(fm_theme_name, "nordic") == 0)
-        bundled_dir = "nordic";
+    else if (theme_is_bundled_name(fm_theme_name))
+        bundled_dir = fm_theme_name;
     else if (g_str_has_prefix(fm_theme_name, "gtk:"))
         system_name = fm_theme_name + 4;
 

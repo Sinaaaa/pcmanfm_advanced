@@ -2669,10 +2669,11 @@ static void init_cut_color_row(GtkBuilder* builder)
     gtk_widget_show_all(row);
 }
 
-/* ---- Themes tab: bundled Nordics, System, installed GTK3 themes ----
+/* ---- Themes tab: bundled themes, System, installed GTK3 themes ----
  * The tab is appended last, so the page numbers of the other tabs do
  * not change. The bundled themes are in themes/nordic-darker (the
- * default) and themes/nordic (Bluish) in the installed data folder;
+ * default), themes/nordic (Bluish), themes/breeze and
+ * themes/breeze-dark in the installed data folder;
  * "gtk:<name>" is an installed theme from the usual theme folders;
  * System removes the provider again (pcmanfm_apply_theme() in
  * pcmanfm.c). The choice is the key theme in [ui]. Below it, the
@@ -2688,7 +2689,8 @@ static void init_cut_color_row(GtkBuilder* builder)
  * selector opened, if that comes first). Opening Preferences on
  * another tab never scans. */
 extern char* fm_theme_name; /* app-config.c: "nordic-darker" (default),
-                             * "nordic", "system" or "gtk:<name>" */
+                             * "nordic", "breeze", "breeze-dark",
+                             * "system" or "gtk:<name>" */
 extern char* fm_icon_theme_name; /* app-config.c:
                                   * "pcmanfm_a_dark_theme" (default),
                                   * "pcmanfm_a_somewhat_lighter_theme"
@@ -2700,9 +2702,13 @@ static void themes_tab_append_fixed(GtkWidget* combo)
     char* system_label;
 
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "nordic",
-                              _("Nordic Bluish"));
+                              _("Nordic Bluish (built in)"));
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "nordic-darker",
-                              _("Nordic Darker"));
+                              _("Nordic Darker (built in)"));
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "breeze",
+                              _("Breeze (built in)"));
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "breeze-dark",
+                              _("Breeze Dark (built in)"));
     g_object_get(gtk_settings_get_default(), "gtk-theme-name",
                  &system_name, NULL);
     system_label = system_name && *system_name
@@ -2728,53 +2734,16 @@ static gboolean themes_tab_separator(GtkTreeModel* model,
     return separator;
 }
 
-static char* themes_tab_display_name(const char* value)
+static gboolean themes_tab_is_bundled(const char* value)
 {
-    if (!value || g_strcmp0(value, "nordic-darker") == 0)
-        return g_strdup(_("Nordic Darker"));
-    if (g_strcmp0(value, "nordic") == 0)
-        return g_strdup(_("Nordic Bluish"));
-    if (g_strcmp0(value, "system") == 0)
-        return g_strdup(_("System GTK theme"));
-    if (g_str_has_prefix(value, "gtk:"))
-        return g_strdup(value + 4);
-    return g_strdup(value);
+    return value
+        && (strcmp(value, "nordic") == 0
+            || strcmp(value, "nordic-darker") == 0
+            || strcmp(value, "breeze") == 0
+            || strcmp(value, "breeze-dark") == 0);
 }
 
-static void themes_tab_show_status(GtkWidget* status,
-                                   const char* missing_value)
-{
-    const char* path = pcmanfm_theme_css_path();
-    const char* value = missing_value ? missing_value : fm_theme_name;
-    char* display = themes_tab_display_name(value);
-    char* text;
-
-    if (path && !missing_value)
-        text = g_strdup_printf(_("%s stylesheet: %s"), display, path);
-    else if (value && g_strcmp0(value, "system") == 0)
-        text = g_strdup(_("The system GTK theme is used as it is."));
-    else if (value && g_str_has_prefix(value, "gtk:"))
-        text = g_strdup_printf(_("%s stylesheet not found in the "
-                                 "usual theme folders. The system "
-                                 "theme is shown instead."), display);
-    else if (!value || g_strcmp0(value, "nordic") == 0
-             || g_strcmp0(value, "nordic-darker") == 0)
-        text = g_strdup_printf(_("%s stylesheet not found: "
-                                 "themes/%s/gtk-3.0/gtk.css in the "
-                                 "installed data folder. The system "
-                                 "theme is shown instead."),
-                               display,
-                               value && g_strcmp0(value, "nordic") == 0
-                               ? "nordic" : "nordic-darker");
-    else
-        text = g_strdup_printf(_("Unknown theme \"%s\". The system "
-                                 "theme is shown instead."), value);
-    gtk_label_set_text(GTK_LABEL(status), text);
-    g_free(display);
-    g_free(text);
-}
-
-static void on_theme_combo_changed(GtkWidget* combo, GtkWidget* status)
+static void on_theme_combo_changed(GtkWidget* combo, gpointer unused)
 {
     const char* name = gtk_combo_box_get_active_id(GTK_COMBO_BOX(combo));
 
@@ -2782,55 +2751,23 @@ static void on_theme_combo_changed(GtkWidget* combo, GtkWidget* status)
         return; /* the separator, or the list being rebuilt */
     g_free(fm_theme_name);
     fm_theme_name = g_strdup(name);
-    if (pcmanfm_apply_theme())
-        themes_tab_show_status(status, NULL);
-    else
+    if (!pcmanfm_apply_theme())
     {
         /* A theme was asked for but not found: fall back for real,
          * so the dropdown does not claim a theme that is not shown */
         g_free(fm_theme_name);
         fm_theme_name = g_strdup("system");
         g_signal_handlers_block_by_func(combo, on_theme_combo_changed,
-                                        status);
+                                        NULL);
         gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), "system");
         g_signal_handlers_unblock_by_func(combo, on_theme_combo_changed,
-                                          status);
-        themes_tab_show_status(status, name);
+                                          NULL);
     }
     pcmanfm_save_config(FALSE);
 }
 
-static void themes_tab_show_icon_status(GtkWidget* status,
-                                        const char* missing_value)
-{
-    const char* dir = pcmanfm_icon_theme_dir();
-    const char* system = pcmanfm_system_icon_theme_name();
-    const char* name = missing_value ? missing_value
-                       : fm_icon_theme_name ? fm_icon_theme_name
-                                            : "pcmanfm_a_dark_theme";
-    char* text;
-
-    if (dir && !missing_value)
-        text = g_strdup_printf(_("%s icons: %s "
-                                 "(icons it does not have inherit "
-                                 "Adwaita)"), name, dir);
-    else if (g_strcmp0(name, "pcmanfm_a_dark_theme") == 0
-             || g_strcmp0(name,
-                          "pcmanfm_a_somewhat_lighter_theme") == 0)
-        text = g_strdup_printf(_("%s icons not found in "
-                                 "the installed data folder. The "
-                                 "system icon theme is shown "
-                                 "instead."), name);
-    else if (system)
-        text = g_strdup_printf(_("System icon theme: %s"), system);
-    else
-        text = g_strdup(_("The system icon theme is used as it is."));
-    gtk_label_set_text(GTK_LABEL(status), text);
-    g_free(text);
-}
-
 static void on_icon_theme_combo_changed(GtkWidget* combo,
-                                        GtkWidget* status)
+                                        gpointer unused)
 {
     const char* name = gtk_combo_box_get_active_id(GTK_COMBO_BOX(combo));
 
@@ -2838,9 +2775,7 @@ static void on_icon_theme_combo_changed(GtkWidget* combo,
         return;
     g_free(fm_icon_theme_name);
     fm_icon_theme_name = g_strdup(name);
-    if (pcmanfm_apply_icon_theme())
-        themes_tab_show_icon_status(status, NULL);
-    else
+    if (!pcmanfm_apply_icon_theme())
     {
         /* Asked for but not found: fall back for real, like the
          * widget theme above */
@@ -2848,12 +2783,11 @@ static void on_icon_theme_combo_changed(GtkWidget* combo,
         fm_icon_theme_name = g_strdup("system");
         g_signal_handlers_block_by_func(combo,
                                         on_icon_theme_combo_changed,
-                                        status);
+                                        NULL);
         gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), "system");
         g_signal_handlers_unblock_by_func(combo,
                                           on_icon_theme_combo_changed,
-                                          status);
-        themes_tab_show_icon_status(status, name);
+                                          NULL);
     }
     pcmanfm_save_config(FALSE);
 }
@@ -2864,8 +2798,6 @@ static void on_icon_theme_combo_changed(GtkWidget* combo,
  * listed as not found instead of silently changing the config. */
 static void themes_tab_populate(GtkWidget* combo)
 {
-    GtkWidget* status = g_object_get_data(G_OBJECT(combo),
-                                          "themes-status");
     GPtrArray* names;
     char* current;
     gboolean current_found = FALSE;
@@ -2879,7 +2811,7 @@ static void themes_tab_populate(GtkWidget* combo)
     names = pcmanfm_list_system_themes();
 
     g_signal_handlers_block_by_func(combo, on_theme_combo_changed,
-                                    status);
+                                    NULL);
     gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(combo));
     themes_tab_append_fixed(combo);
     if (names->len > 0)
@@ -2908,9 +2840,7 @@ static void themes_tab_populate(GtkWidget* combo)
     if (current)
         gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), current);
     g_signal_handlers_unblock_by_func(combo, on_theme_combo_changed,
-                                      status);
-    if (status)
-        themes_tab_show_status(status, NULL);
+                                      NULL);
     g_free(current);
     g_ptr_array_unref(names);
 }
@@ -3033,8 +2963,8 @@ static void add_fg_color_rows(GtkWidget* page)
 static void init_themes_tab(GtkBuilder* builder)
 {
     GtkNotebook* nb = GTK_NOTEBOOK(gtk_builder_get_object(builder, "notebook"));
-    GtkWidget *page, *row, *label, *combo, *note, *status;
-    GtkWidget *icon_row, *icon_label, *icon_combo, *icon_status;
+    GtkWidget *page, *row, *label, *combo, *note;
+    GtkWidget *icon_row, *icon_label, *icon_combo;
     const char* current;
     const char* icon_current;
 
@@ -3058,8 +2988,7 @@ static void init_themes_tab(GtkBuilder* builder)
         gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), current,
                                   current + 4);
     }
-    else if (g_strcmp0(current, "nordic") != 0
-             && g_strcmp0(current, "nordic-darker") != 0
+    else if (!themes_tab_is_bundled(current)
              && g_strcmp0(current, "system") != 0)
         current = "system"; /* unknown value: shown as System */
     gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), current);
@@ -3068,7 +2997,8 @@ static void init_themes_tab(GtkBuilder* builder)
                                          NULL, NULL);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), combo);
     gtk_widget_set_tooltip_text(combo,
-            _("Nordic Bluish and Nordic Darker are installed with "
+            _("Nordic Bluish, Nordic Darker, Breeze and Breeze "
+              "Dark are installed with "
               "the program. The other entries are GTK3 themes "
               "found in the usual theme folders when this tab is "
               "opened. System follows the desktop theme."));
@@ -3101,35 +3031,23 @@ static void init_themes_tab(GtkBuilder* builder)
               "with Adwaita for the icons they do not have. "
               "The other entry follows the desktop icon "
               "theme."));
-    note = gtk_label_new(_("Only the widget styling comes from the "
-                            "selected theme, and only the icons "
-                            "from the selected icon theme. The font "
-                            "and cursor stay the system's, and your "
-                            "own ~/.config/gtk-3.0/gtk.css still "
-                            "overrides the theme."));
-    status = gtk_label_new(NULL);
-    icon_status = gtk_label_new(NULL);
+    note = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(note),
+        _("<span foreground=\"#F5A65B\">Only the built in "
+          "main/color themes are expected to work seamlessly, "
+          "many themes break at unusually small font sizes or "
+          "just generally look weird in pcmanfm_a.</span>"));
+    gtk_widget_set_margin_start(note, 18); /* inset from the rows */
+    gtk_widget_set_margin_end(note, 18);
     gtk_label_set_line_wrap(GTK_LABEL(note), TRUE);
-    gtk_label_set_line_wrap(GTK_LABEL(status), TRUE);
-    gtk_label_set_line_wrap(GTK_LABEL(icon_status), TRUE);
-    gtk_label_set_selectable(GTK_LABEL(status), TRUE);
-    gtk_label_set_selectable(GTK_LABEL(icon_status), TRUE);
 #if GTK_CHECK_VERSION(3, 16, 0)
     gtk_label_set_xalign(GTK_LABEL(note), 0.0);
-    gtk_label_set_xalign(GTK_LABEL(status), 0.0);
-    gtk_label_set_xalign(GTK_LABEL(icon_status), 0.0);
 #endif
     gtk_widget_set_halign(note, GTK_ALIGN_START);
-    gtk_widget_set_halign(status, GTK_ALIGN_START);
-    gtk_widget_set_halign(icon_status, GTK_ALIGN_START);
-    g_object_set_data(G_OBJECT(combo), "themes-status", status);
-    themes_tab_show_status(status, NULL);
-    themes_tab_show_icon_status(icon_status, NULL);
     g_signal_connect(combo, "changed",
-                     G_CALLBACK(on_theme_combo_changed), status);
+                     G_CALLBACK(on_theme_combo_changed), NULL);
     g_signal_connect(icon_combo, "changed",
-                     G_CALLBACK(on_icon_theme_combo_changed),
-                     icon_status);
+                     G_CALLBACK(on_icon_theme_combo_changed), NULL);
     g_signal_connect(combo, "popup",
                      G_CALLBACK(on_theme_combo_popup), NULL);
     g_signal_connect(page, "map",
@@ -3139,11 +3057,9 @@ static void init_themes_tab(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(icon_row), icon_label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(icon_row), icon_combo, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), row, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), note, FALSE, FALSE, 0);
     add_fg_color_rows(page);
     gtk_box_pack_start(GTK_BOX(page), icon_row, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(page), note, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(page), status, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(page), icon_status, FALSE, FALSE, 0);
     gtk_notebook_append_page(nb, page, gtk_label_new(_("Themes")));
     gtk_widget_show_all(page);
 }
@@ -3760,7 +3676,11 @@ static void pref_compact(GtkWidget* dlg)
             ".fm-pref-compact frame, .fm-pref-compact frame > border { padding: 0; margin: 0; border-width: 0; }"
             ".fm-pref-compact notebook, .fm-pref-compact notebook > stack { padding: 0; margin: 0; border-width: 0; }"
             ".fm-pref-compact notebook > header { padding: 0; margin: 0; border-width: 0; }"
-            ".fm-pref-compact notebook > header > tabs > tab { padding: 2px 6px; margin: 0; min-height: 0; }"
+            ".fm-pref-compact notebook > header > tabs { padding: 0; margin: 0; border-width: 0; }"
+            ".fm-pref-compact notebook > header > tabs > tab { padding: 2px 6px; margin: 0; min-width: 0; min-height: 0; }"
+            ".fm-pref-compact notebook > header > tabs > tab label,"
+            ".fm-pref-compact notebook > header > tabs > tab box { padding: 0; margin: 0; min-width: 0; min-height: 0; }"
+            ".fm-pref-compact notebook > header > button { padding: 0; margin: 0; min-width: 0; min-height: 0; }"
             ".fm-pref-compact .dialog-action-area { padding: 0; margin: 0; border-width: 0; min-height: 0; }"
             ".fm-pref-compact scrolledwindow, .fm-pref-compact viewport { padding: 0; margin: 0; }"
             ".fm-pref-compact treeview.view cell { padding: 1px 4px; min-height: 0; }"

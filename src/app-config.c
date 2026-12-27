@@ -75,8 +75,10 @@ guint fm_fg_rgb = 0xd8dee9; /* key fg_color, 0xRRGGBB, the custom color */
 const guint fm_fg_default_rgb = 0xd8dee9;
 char* fm_theme_name = NULL; /* key theme in [ui]: "nordic-darker" (bundled,
                              * the default when NULL), "nordic" (Nordic
-                             * Bluish), "system", or "gtk:<name>" for an
-                             * installed GTK3 theme (pcmanfm.c, pref.c) */
+                             * Bluish), "breeze", "breeze-dark" (also
+                             * bundled), "system", or "gtk:<name>" for
+                             * an installed GTK3 theme (pcmanfm.c,
+                             * pref.c) */
 char* fm_icon_theme_name = NULL; /* key icon_theme in [ui]:
                                   * "pcmanfm_a_dark_theme" (the
                                   * default when NULL),
