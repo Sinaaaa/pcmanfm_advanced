@@ -824,6 +824,27 @@ nobase_dist_pkgdata_DATA += \
 	icons/pcmanfm_a_dark_theme/scalable/places/user-bookmarks.svg \
 	icons/pcmanfm_a_dark_theme/scalable/places/user-desktop.svg \
 	icons/pcmanfm_a_dark_theme/scalable/places/user-home.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-development-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-documents-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-download-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-downloads-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-drag-accept-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-favorites-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-home-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-music-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-open-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-pictures-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-publicshare-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-recent-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-remote-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-templates-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/folder-videos-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/inode-directory-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/network-workgroup-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/user-bookmarks-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/user-desktop-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/user-home-symbolic.svg \
 	$(NULL)
 
 # Bundled fonts named by the default conf (data/pcmanfm.conf),

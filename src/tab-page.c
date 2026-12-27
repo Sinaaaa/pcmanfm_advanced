@@ -6299,6 +6299,143 @@ static void side_title_font_attach(FmTabPage* page)
                                    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
+/* Symbolic folder icons in the side pane: while the bundled icon theme is
+ * the one chosen in Preferences > Themes, a row whose icon has a file in the
+ * theme's symbolic/places shows that one instead of libfm's colored pixbuf.
+ * Being symbolic, it is painted in the color of the label, on the selected row
+ * too. Other rows (drives, trash, ...) keep their icon. */
+static gboolean side_has_symbolic(const char* dir, const char* name)
+{
+    static GHashTable* cache = NULL; /* file -> found; asked on every draw */
+    char* file = g_strdup_printf("%s/symbolic/places/%s-symbolic.svg", dir, name);
+    gpointer found;
+
+    if (!cache)
+        cache = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    if (g_hash_table_lookup_extended(cache, file, NULL, &found))
+        g_free(file);
+    else
+    {
+        found = GINT_TO_POINTER(g_file_test(file, G_FILE_TEST_IS_REGULAR));
+        g_hash_table_insert(cache, file, found);
+    }
+    return GPOINTER_TO_INT(found);
+}
+
+/* libfm gives bookmarks the plain folder icon, also for Downloads etc. */
+static const char* side_special_dir_icon(FmPath* path)
+{
+    static const struct { GUserDirectory dir; const char* name; } special[] = {
+        { G_USER_DIRECTORY_DOCUMENTS, "folder-documents" },
+        { G_USER_DIRECTORY_DOWNLOAD, "folder-download" },
+        { G_USER_DIRECTORY_MUSIC, "folder-music" },
+        { G_USER_DIRECTORY_PICTURES, "folder-pictures" },
+        { G_USER_DIRECTORY_PUBLIC_SHARE, "folder-publicshare" },
+        { G_USER_DIRECTORY_TEMPLATES, "folder-templates" },
+        { G_USER_DIRECTORY_VIDEOS, "folder-videos" },
+    };
+    char* str = fm_path_to_str(path);
+    const char* name = NULL;
+    guint i;
+
+    for (i = 0; !name && i < G_N_ELEMENTS(special); i++)
+    {
+        const char* dir = g_get_user_special_dir(special[i].dir);
+
+        /* an unset one points to the home folder */
+        if (dir && g_strcmp0(dir, g_get_home_dir()) != 0 && strcmp(dir, str) == 0)
+            name = special[i].name;
+    }
+    g_free(str);
+    return name;
+}
+
+extern gint fm_side_pane_icon_size; /* app-config.c */
+
+static void side_icon_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
+                                GtkTreeModel* model, GtkTreeIter* it, gpointer data)
+{
+    const char* dir = pcmanfm_icon_theme_dir(); /* NULL: another theme */
+    const char* const* names;
+    const char* name = NULL;
+    FmIcon* icon = NULL;
+    FmPath* path = NULL;
+    char* symbolic;
+    GtkIconInfo* info;
+    GtkStyleContext* style;
+    GtkStateFlags state;
+    GdkPixbuf* pix;
+    /* our setting: fm_config->pane_icon_size can read 24, libfm's default,
+     * while rows are drawn */
+    int i, px = fm_side_pane_icon_size;
+
+    /* libfm's "pixbuf" is already set for this row, so returning keeps it */
+    if (!dir)
+        return;
+    if (FM_IS_PLACES_MODEL(model))
+    {
+        FmPlacesItem* item = NULL;
+
+        gtk_tree_model_get(model, it, FM_PLACES_MODEL_COL_INFO, &item, -1);
+        if (item && fm_places_item_get_type(item) != FM_PLACES_ITEM_NONE)
+        {
+            icon = fm_places_item_get_icon(item);
+            path = fm_places_item_get_path(item);
+        }
+    }
+    else if (FM_IS_DIR_TREE_MODEL(model))
+    {
+        FmFileInfo* fi = NULL;
+
+        gtk_tree_model_get(model, it, FM_DIR_TREE_MODEL_COL_INFO, &fi, -1);
+        if (fi)
+        {
+            icon = fm_file_info_get_icon(fi);
+            path = fm_file_info_get_path(fi);
+        }
+    }
+    if (!icon || !G_IS_THEMED_ICON(icon))
+        return;
+    names = g_themed_icon_get_names(G_THEMED_ICON(icon));
+    if (path && (g_strcmp0(names[0], "folder") == 0
+                 || g_strcmp0(names[0], "inode-directory") == 0))
+    {
+        const char* special = side_special_dir_icon(path);
+
+        if (special && side_has_symbolic(dir, special))
+            name = special;
+    }
+    for (i = 0; !name && names[i]; i++)
+        if (side_has_symbolic(dir, names[i]))
+            name = names[i];
+    if (!name)
+        return;
+    symbolic = g_strconcat(name, "-symbolic", NULL);
+    /* painted here rather than by "icon-name": the size is then exact */
+    info = gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(), symbolic, px,
+                                      GTK_ICON_LOOKUP_FORCE_SIZE);
+    g_free(symbolic);
+    if (!info)
+        return;
+    style = gtk_widget_get_style_context(GTK_WIDGET(data));
+    state = gtk_widget_get_state_flags(GTK_WIDGET(data)) & ~GTK_STATE_FLAG_SELECTED;
+    if (gtk_tree_selection_iter_is_selected(
+            gtk_tree_view_get_selection(GTK_TREE_VIEW(data)), it))
+        state |= GTK_STATE_FLAG_SELECTED;
+    gtk_style_context_save(style);
+    gtk_style_context_set_state(style, state);
+    pix = gtk_icon_info_load_symbolic_for_context(info, style, NULL, NULL);
+    gtk_style_context_restore(style);
+    g_object_unref(info);
+    if (pix)
+    {
+        g_object_set(cell, "pixbuf", pix, NULL);
+        g_object_unref(pix);
+    }
+}
+
+#define SIDE_ICON_HOOKED "fm-side-icon-hooked"
+
 static void side_pane_labels_update(FmTabPage* page)
 {
     GtkTreeView* view = side_pane_view(page);
@@ -6339,6 +6476,13 @@ static void side_pane_labels_update(FmTabPage* page)
             }
             if (side_renderer_padding_apply(r)) /* icon and text renderer alike */
                 hooked = TRUE;
+            if (GTK_IS_CELL_RENDERER_PIXBUF(r) && side_renderer_has_content(col, r)
+                && !g_object_get_data(G_OBJECT(r), SIDE_ICON_HOOKED))
+            {
+                g_object_set_data(G_OBJECT(r), SIDE_ICON_HOOKED, GINT_TO_POINTER(1));
+                gtk_cell_layout_set_cell_data_func(col, r, side_icon_data_func, view, NULL);
+                hooked = TRUE;
+            }
             if (!GTK_IS_CELL_RENDERER_TEXT(r) || g_object_get_data(G_OBJECT(r), SIDE_LABEL_HOOKED))
                 continue;
             g_object_set_data(G_OBJECT(r), SIDE_LABEL_HOOKED, GINT_TO_POINTER(1));
