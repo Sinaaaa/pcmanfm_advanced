@@ -822,9 +822,10 @@ extern gboolean fm_drop_rebuild_full;  /* app-config.c: hidden key drop_rebuild_
 static GdkDragContext* dnd_active; /* see "drag and drop that cannot get stuck" below */
 static void drop_refresh_now(FmTabPage* page);
 
-/* The file view the pointer was last over during a drag (weak), and whether the
- * last drag ended without a drop. A drop that is refused leaves the TARGET view
- * as stale as the source one, so it is refreshed too, see on_view_drag_end(). */
+/* The file view or side pane view the pointer was last over during a drag
+ * (weak), and whether the last drag ended without a drop. A drop that is
+ * refused leaves the TARGET view as stale as the source one, so it is
+ * refreshed too, see on_view_drag_end(). */
 static GtkWidget* dnd_target_view = NULL;
 static gboolean dnd_target_inside = FALSE;     /* the last thing seen of the pointer was a motion over it */
 static gboolean dnd_end_without_drop = FALSE;
@@ -845,6 +846,7 @@ static void dnd_target_view_set(GtkWidget* w)
 
 #if GTK_CHECK_VERSION(3, 20, 0)
 static GtkWidget* view_inner_widget(FmTabPage* page);
+static GtkTreeView* side_pane_view(FmTabPage* page); /* defined with the side pane code below */
 
 /* the window the rows of the inner view are drawn into */
 static GdkWindow* drop_view_bin_window(GtkWidget* inner)
@@ -939,8 +941,47 @@ static void drop_soft_refresh(FmTabPage* page)
         drop_refresh_hover(inner, bin, ptr);
 }
 
+/* The same light refresh for the places or directory tree view of the side
+ * pane. It is a drop target (files onto a place, files between the bookmarks
+ * to bookmark them), so a refused or unanswered drop can leave it with a
+ * stale drag destination row and highlight, and libfm's places view also
+ * remembers the row that was pressed until the button is released: the
+ * synthetic releases outside of every row clear that without activating
+ * anything. No queue_resize here, the width of the pane is not ours to
+ * renegotiate after a drop. */
+static void drop_soft_refresh_side(FmTabPage* page)
+{
+    GtkTreeView* view = side_pane_view(page);
+    GtkWidget* inner = view ? GTK_WIDGET(view) : NULL;
+    GdkWindow* bin;
+    GdkSeat* seat;
+    GdkDevice* ptr;
+
+    if (!inner || !gtk_widget_get_realized(inner))
+        return;
+    bin = drop_view_bin_window(inner);
+    seat = gdk_display_get_default_seat(gtk_widget_get_display(inner));
+    ptr = seat ? gdk_seat_get_pointer(seat) : NULL;
+
+    if (bin && ptr && !dnd_active)
+    {
+        DND_LOG("side pane refresh: releasing stale button state on %s %p",
+                G_OBJECT_TYPE_NAME(inner), (void*)inner);
+        drop_release_buttons(inner, bin, ptr);
+    }
+    else
+        DND_LOG("side pane refresh: button state left alone (%s)",
+                dnd_active ? "a drag is open" : (bin ? "no pointer" : "no bin window"));
+    gtk_drag_unhighlight(inner);
+    gtk_tree_view_set_drag_dest_row(view, NULL, GTK_TREE_VIEW_DROP_BEFORE);
+    gtk_widget_queue_draw(inner);
+    if (bin && ptr && !dnd_active)
+        drop_refresh_hover(inner, bin, ptr);
+}
+
 #else
 static void drop_soft_refresh(FmTabPage* page) { } /* needs GTK 3.20 (GdkSeat) */
+static void drop_soft_refresh_side(FmTabPage* page) { }
 #endif
 
 /* what a refresh is: rebuild the view widget (keeping the thumbnails), or only
@@ -949,6 +990,7 @@ static void drop_refresh_now(FmTabPage* page)
 {
     FmStandardViewMode mode;
 
+    drop_soft_refresh_side(page); /* the side pane is never rebuilt, only refreshed */
     if (!page->folder_view || !FM_IS_STANDARD_VIEW(page->folder_view))
         return;
     if (!fm_drop_rebuild_full)
@@ -1012,6 +1054,17 @@ static gboolean widget_in_views(GtkWidget* w, FmTabPage* page)
     return FALSE;
 }
 
+static gboolean widget_in_side_pane(GtkWidget* w, FmTabPage* page)
+{
+    while (w)
+    {
+        if (page->side_pane && w == GTK_WIDGET(page->side_pane))
+            return TRUE;
+        w = gtk_widget_get_parent(w);
+    }
+    return FALSE;
+}
+
 void fm_undo_note_drop_list(FmPathList* files); /* undo.c */
 
 /* Sometimes a drop that was hovering over one of our own file views is not taken
@@ -1044,6 +1097,12 @@ static void complete_failed_drop(GtkWidget* src_widget)
 
     if (!sv || !dest || !GTK_IS_WINDOW(top))
         return;
+    if (widget_in_side_pane(dnd_target_view, target))
+    {
+        DND_LOG("failed drop: not completed, the target was the side pane, "
+                "not the folder the page shows");
+        return;
+    }
     uri = fm_path_to_uri(dest);
     if (g_str_has_prefix(uri, "search:") || g_str_has_prefix(uri, "trash:") || g_str_has_prefix(uri, "menu:"))
     {
@@ -1107,12 +1166,17 @@ static void complete_failed_drop(GtkWidget* src_widget)
 
 static void on_view_drag_end(GtkWidget* widget, GdkDragContext* ctx, FmTabPage* page)
 {
-    /* Guard against views moved between pages in dual-pane mode. */
+    /* Guard against views moved between pages in dual-pane mode. The side
+     * pane of the page is ours as well: a drag that started there, or that
+     * was dropped there, leaves it as stale as a file view. */
+    gboolean ours = page->views && widget_in_views(widget, page);
+    gboolean side = widget_in_side_pane(widget, page);
+
     DND_LOG("view drag-end handler: widget %s %p, ctx %p, selected action %d%s",
             G_OBJECT_TYPE_NAME(widget), (void*)widget, (void*)ctx,
             (int)gdk_drag_context_get_selected_action(ctx),
-            (!page->views || !widget_in_views(widget, page)) ? " (not our page, ignored)" : "");
-    if (!page->views || !widget_in_views(widget, page))
+            (!ours && !side) ? " (not our page, ignored)" : (side ? " (side pane)" : ""));
+    if (!ours && !side)
         return;
     /* Optional: skip drags that ended without a drop.
        The user asked to rebuild on drops outside pcmanfm too, so leave this
@@ -3437,7 +3501,8 @@ static gboolean dnd_hook_drag_motion(GSignalInvocationHint* ihint, guint n,
     GtkWidget* w = n > 0 ? g_value_get_object(&pv[0]) : NULL;
     FmTabPage* tp = w ? (FmTabPage*)gtk_widget_get_ancestor(w, FM_TYPE_TAB_PAGE) : NULL;
 
-    if (tp && tp->views && widget_in_views(w, tp)) /* a file view: not the notebook around it, not the side pane */
+    if (tp && ((tp->views && widget_in_views(w, tp)) || widget_in_side_pane(w, tp)))
+        /* a file view or the side pane: not the notebook around them */
     {
         dnd_target_view_set(w);
         dnd_target_inside = TRUE;
@@ -6138,6 +6203,7 @@ static void on_view_font_changed(FmAppConfig* cfg, FmTabPage* page)
 #define SIDE_LABEL_HOOKED "fm-side-label-hooked"
 #define SIDE_EJECT_HIDDEN "fm-side-eject-hidden"
 #define SIDE_FONT_ATTACHED "fm-side-font"
+#define SIDE_DRAG_END_ATTACHED "fm-side-drag-end-attached"
 #define SIDE_YPAD_BASE "fm-side-ypad-base" /* original ypad + 1, so 0 is known too */
 
 /* Side pane padding (Preferences > Display): the setting is added to the
@@ -6464,6 +6530,28 @@ static void side_pane_labels_update(FmTabPage* page)
     side_title_font_attach(page);
     if (!view)
         return;
+    /* No drags out of the side pane. libfm makes the places view a model
+     * drag source so that bookmarks can be reordered by dragging (only
+     * bookmarks, the model refuses the drives and the other places), and
+     * that is given up here: bookmarks are still reordered with the Move
+     * Up and Move Down menu entries. Only the source is unset, the drop
+     * target libfm set up stays, so dropping files onto a place and
+     * dropping them between the bookmarks to bookmark them still work.
+     * Done on every update, not once: the tree view is replaced when the
+     * mode changes, and libfm may set the source up again. */
+    gtk_tree_view_unset_rows_drag_source(view);
+    gtk_drag_source_unset(GTK_WIDGET(view));
+    if (!g_object_get_data(G_OBJECT(view), SIDE_DRAG_END_ATTACHED))
+    {
+        /* the stale drag-and-drop cleanup of the file views, for the side
+         * pane: only the drag-end handler, not _attach_drag_end(), whose
+         * activation gate and rubber band are for file views and would
+         * break the places view */
+        g_object_set_data(G_OBJECT(view), SIDE_DRAG_END_ATTACHED, GINT_TO_POINTER(1));
+        g_signal_connect(view, "drag-end", G_CALLBACK(on_view_drag_end), page);
+        DND_LOG("side pane view %s %p: drag source disabled, drag-end cleanup attached",
+                G_OBJECT_TYPE_NAME(view), (void*)view);
+    }
     if (!g_object_get_data(G_OBJECT(view), SIDE_FONT_ATTACHED)) /* once per tree view */
     {
         side_font_reload();
