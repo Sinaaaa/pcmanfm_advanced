@@ -954,6 +954,107 @@ void pcmanfm_timing(const char* stage)
     last = now;
 }
 
+/* The memory GSettings backend skips the dconf round trip in
+ * gtk_init, but the GTK theme name lived in dconf, so dialogs
+ * fall back to Adwaita light under the app's dark stylesheet.
+ * Read the interface settings back asynchronously, after
+ * startup, and set them on GtkSettings directly. */
+static void on_gtk_settings_read(GObject* source, GAsyncResult* res,
+                                 gpointer data)
+{
+    GSubprocess* proc = G_SUBPROCESS(source);
+    char* out = NULL;
+    char** lines;
+    int i;
+
+    (void)data;
+    if (!g_subprocess_communicate_utf8_finish(proc, res, &out, NULL, NULL)
+        || !out)
+    {
+        g_free(out);
+        g_object_unref(proc);
+        return;
+    }
+    lines = g_strsplit(out, "\n", -1);
+    for (i = 0; lines[i]; i++)
+    {
+        const char* key = NULL;
+        char* first = strchr(lines[i], '\'');
+        char* last = strrchr(lines[i], '\'');
+        char* value;
+
+        if (!first || first == last)
+            continue;
+        value = g_strndup(first + 1, last - first - 1);
+        if (strstr(lines[i], " gtk-theme "))
+            key = "gtk-theme-name";
+        else if (strstr(lines[i], " font-name "))
+            key = "gtk-font-name";
+        else if (strstr(lines[i], " cursor-theme "))
+            key = "gtk-cursor-theme-name";
+        else if (strstr(lines[i], " color-scheme "))
+            g_object_set(gtk_settings_get_default(),
+                         "gtk-application-prefer-dark-theme",
+                         strcmp(value, "prefer-dark") == 0, NULL);
+        if (key && *value)
+        {
+            g_object_set(gtk_settings_get_default(), key, value, NULL);
+            if (strcmp(key, "gtk-theme-name") == 0)
+            {
+                char* stage = g_strdup_printf(
+                    "gtk theme name restored: %s", value);
+
+                pcmanfm_timing(stage);
+                g_free(stage);
+            }
+        }
+        g_free(value);
+    }
+    /* cursor-size is a number, not a quoted string */
+    for (i = 0; lines[i]; i++)
+    {
+        char* p = strstr(lines[i], " cursor-size ");
+
+        if (p)
+        {
+            int size = atoi(p + strlen(" cursor-size "));
+
+            if (size > 0)
+                g_object_set(gtk_settings_get_default(),
+                             "gtk-cursor-theme-size", size, NULL);
+        }
+    }
+    g_strfreev(lines);
+    g_free(out);
+    g_object_unref(proc);
+    pcmanfm_timing("gtk settings restored from dconf");
+}
+
+static gboolean restore_gtk_settings(gpointer data)
+{
+    GSubprocess* proc;
+
+    (void)data;
+    {
+        /* the child must not inherit the memory backend, or it
+         * reads the defaults back instead of dconf */
+        GSubprocessLauncher* launcher = g_subprocess_launcher_new(
+            G_SUBPROCESS_FLAGS_STDOUT_PIPE
+            | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+
+        g_subprocess_launcher_unsetenv(launcher, "GSETTINGS_BACKEND");
+        proc = g_subprocess_launcher_spawn(launcher, NULL,
+                                           "gsettings", "list-recursively",
+                                           "org.gnome.desktop.interface",
+                                           NULL);
+        g_object_unref(launcher);
+    }
+    if (proc)
+        g_subprocess_communicate_utf8_async(proc, NULL, NULL,
+                                            on_gtk_settings_read, NULL);
+    return FALSE;
+}
+
 int main(int argc, char** argv)
 {
     FmConfig* config;
@@ -997,6 +1098,11 @@ int main(int argc, char** argv)
     }
 
     pcmanfm_timing("gtk_init done");
+
+    /* with the memory backend, restore the interface settings
+     * from dconf a second from now, off the startup path */
+    if (g_strcmp0(g_getenv("GSETTINGS_BACKEND"), "memory") == 0)
+        g_timeout_add(1000, restore_gtk_settings, NULL);
 
     /* ensure that there is only one instance of pcmanfm. */
     inst.prog_name = "pcmanfm";
