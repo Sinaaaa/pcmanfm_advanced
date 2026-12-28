@@ -6911,28 +6911,95 @@ static void on_side_menu_selection_done(GtkMenu* menu, gpointer unused)
                     g_object_ref(menu), (GDestroyNotify)g_object_unref);
 }
 
+/* The size the menu will have, from its entries, as ctx_menu_size() in
+ * main-win.c: gtk_widget_get_preferred_size() has nothing to tell about
+ * a menu that has not been shown yet, and this one is made fresh for
+ * every popup. Clamping with that size is how the bottom entries of a
+ * bookmark menu ended up below the screen when the window sat at its
+ * bottom edge. */
+static void side_menu_size(GtkWidget* menu, gint* w, gint* h)
+{
+    GtkStyleContext* sc = gtk_widget_get_style_context(menu);
+    GtkBorder pad;
+    GList *kids = gtk_container_get_children(GTK_CONTAINER(menu)), *l;
+    gint mw = 0, sh = 0;
+
+    gtk_style_context_get_padding(sc, gtk_style_context_get_state(sc), &pad);
+    for (l = kids; l; l = l->next)
+    {
+        gint cmin, cnat, hmin, hnat;
+
+        if (!gtk_widget_get_visible(GTK_WIDGET(l->data)))
+            continue;
+        gtk_widget_get_preferred_width(GTK_WIDGET(l->data), &cmin, &cnat);
+        gtk_widget_get_preferred_height_for_width(GTK_WIDGET(l->data), cnat,
+                                                  &hmin, &hnat);
+        mw = MAX(mw, cnat);
+        sh += hnat;
+    }
+    g_list_free(kids);
+    *w = mw + pad.left + pad.right;
+    *h = sh + pad.top + pad.bottom;
+}
+
+/* the side pane view on the screen: its top left corner and its size */
+static gboolean side_menu_view_rect(struct SideMenuCtx* ctx, GdkRectangle* r)
+{
+    GtkWidget* top;
+    GtkAllocation a;
+    gint tx, ty, ox, oy;
+
+    if (!ctx->view)
+        return FALSE;
+    top = gtk_widget_get_toplevel(ctx->view);
+    if (!top || !gtk_widget_get_window(top) ||
+        !gtk_widget_translate_coordinates(ctx->view, top, 0, 0, &tx, &ty))
+        return FALSE;
+    gdk_window_get_origin(gtk_widget_get_window(top), &ox, &oy);
+    gtk_widget_get_allocation(ctx->view, &a);
+    r->x = ox + tx;
+    r->y = oy + ty;
+    r->width = a.width;
+    r->height = a.height;
+    return TRUE;
+}
+
 static void side_menu_position(GtkMenu* menu, gint* x, gint* y,
                                gboolean* push_in, gpointer data)
 {
     struct SideMenuCtx* ctx = data;
-    GtkRequisition min, nat;
     GdkScreen* screen = gtk_widget_get_screen(GTK_WIDGET(menu));
-    GdkRectangle mon;
-    gint n;
+    GdkRectangle area, view;
+    gint w, h, n;
 
-    gtk_widget_get_preferred_size(GTK_WIDGET(menu), &min, &nat);
+    side_menu_size(GTK_WIDGET(menu), &w, &h);
     *x = ctx->x;
     *y = ctx->y;
+    /* the monitor work area, not the whole monitor: a panel at the
+     * bottom is not room for menu entries */
     n = gdk_screen_get_monitor_at_point(screen, *x, *y);
-    gdk_screen_get_monitor_geometry(screen, n, &mon);
-    if (*x + nat.width > mon.x + mon.width)
-        *x = mon.x + mon.width - nat.width;
-    if (*x < mon.x)
-        *x = mon.x;
-    if (*y + nat.height > mon.y + mon.height)
-        *y = mon.y + mon.height - nat.height;
-    if (*y < mon.y)
-        *y = mon.y;
+    gdk_screen_get_monitor_workarea(screen, n, &area);
+    if (*x + w > area.x + area.width)
+        *x = area.x + area.width - w;
+    if (*x < area.x)
+        *x = area.x;
+    /* vertically inside the side pane view too, like the file view menu
+     * inside the file view (ctx_menu_position() in main-win.c): with the
+     * window at the bottom of the screen, the bottom of the view is the
+     * last line the entries can still be reached on */
+    if (side_menu_view_rect(ctx, &view))
+    {
+        if (*y + h > view.y + view.height)
+            *y = view.y + view.height - h;
+        if (*y < view.y)
+            *y = view.y;
+    }
+    /* and in any case inside the work area, which wins when the menu is
+     * taller than the view */
+    if (*y + h > area.y + area.height)
+        *y = area.y + area.height - h;
+    if (*y < area.y)
+        *y = area.y;
     *push_in = FALSE;
 }
 
