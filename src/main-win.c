@@ -6110,6 +6110,24 @@ static void show_shell_timed(FmMainWin* win)
     g_list_free(children);
 }
 
+static gboolean show_toolbar_idle(gpointer data)
+{
+    FmMainWin* win = FM_MAIN_WIN(data);
+
+    if (!gtk_widget_in_destruction(GTK_WIDGET(win)) && app_config->tb.visible)
+    {
+        GtkWidget* wrap = gtk_widget_get_ancestor(GTK_WIDGET(win->toolbar),
+                                                  GTK_TYPE_SCROLLED_WINDOW);
+
+        if (wrap)
+            gtk_widget_set_size_request(wrap, -1, -1);
+        gtk_widget_show(GTK_WIDGET(win->toolbar));
+        pcmanfm_timing("toolbar shown (deferred)");
+    }
+    g_object_unref(win);
+    return FALSE;
+}
+
 static gboolean window_icon_idle(gpointer data)
 {
     FmMainWin* win = FM_MAIN_WIN(data);
@@ -6147,6 +6165,30 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
         g_free(title);
     }
     pcmanfm_timing("shell pre-filled");
+    if (app_config->tb.visible)
+    {
+        /* the toolbar icons are the first frame's biggest cost:
+         * Adwaita loading and SVG renders. Keep the strip's height,
+         * show the toolbar itself after the first frame. */
+        GtkWidget* wrap = gtk_widget_get_ancestor(GTK_WIDGET(win->toolbar),
+                                                  GTK_TYPE_SCROLLED_WINDOW);
+        gint min_h = 0, nat_h = 0;
+
+        if (wrap)
+            gtk_widget_get_preferred_height(wrap, &min_h, &nat_h);
+        gtk_widget_hide(GTK_WIDGET(win->toolbar));
+        if (wrap)
+        {
+            /* clip_wrap bound the wrapper's visibility to the
+             * toolbar's; undo that half, reserve the height */
+            gtk_widget_show(wrap);
+            if (nat_h > 0)
+                gtk_widget_set_size_request(wrap, -1, nat_h);
+        }
+        g_idle_add_full(G_PRIORITY_LOW, show_toolbar_idle,
+                        g_object_ref(win), NULL);
+        pcmanfm_timing("toolbar deferred past first frame");
+    }
     g_signal_connect(win, "draw",
                      G_CALLBACK(on_first_window_draw_begins), NULL);
     g_signal_connect_after(win, "draw",
