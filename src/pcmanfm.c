@@ -301,8 +301,9 @@ static gboolean fm_module_callback_tab_page_status(const char *name, gpointer in
  * provider again, so the system theme, including later changes
  * to it, shows through. Only widget styling comes from the
  * chosen theme; the icons come from the separate Icon theme
- * setting below. The font and cursor come from GtkSettings,
- * which the memory backend leaves at the defaults.
+ * setting below. The font comes from GtkSettings, which the
+ * memory backend leaves at the default, and the cursor theme
+ * and size are restored from dconf after startup.
  *
  * The bundled stylesheet is loaded directly from the installed
  * data folder, PACKAGE_DATA_DIR/themes/<name>/gtk-3.0/gtk.css;
@@ -775,6 +776,92 @@ void pcmanfm_apply_fg_color(void)
     g_free(css);
 }
 
+/* ---- dialog colors from the chosen theme ----
+ *
+ * Preferences takes its widget colors from the chosen theme, and
+ * every other dialog was left on the Adwaita light underlay the
+ * memory backend leaves behind: libfm's progress window and its
+ * ask-rename, error and properties dialogs, and this program's
+ * Rename, Find Files, message and file chooser dialogs. They are
+ * plain GtkDialogs in this process, libfm's included, so one
+ * screen-wide provider scoped to dialog and messagedialog themes
+ * them all. Same rules as Preferences, only the six named colors
+ * every theme defines, so a bundled or external theme decides
+ * these colors and a theme change restyles open dialogs live.
+ * Preferences keeps its own rules on top: its class selectors are
+ * more specific than these. The foreground color provider is one
+ * priority above this, so dialog text still follows it, while
+ * button and progress bar colors come from here. */
+static void apply_dialog_colors(void)
+{
+    static GtkCssProvider* provider = NULL;
+    GdkScreen* screen = gdk_screen_get_default();
+    GError* err = NULL;
+    const char* css =
+        "dialog.background, messagedialog.background { background-color: @theme_bg_color; color: @theme_fg_color; }"
+        "dialog .dialog-action-area, messagedialog .dialog-action-area { background-color: @theme_bg_color; border-top: 1px solid alpha(@theme_fg_color, 0.15); }"
+        "dialog headerbar, messagedialog headerbar { background-color: @theme_bg_color; color: @theme_fg_color; border-color: alpha(@theme_fg_color, 0.2); }"
+        "dialog button, messagedialog button { background-color: mix(@theme_bg_color, @theme_fg_color, 0.06); background-image: none; color: @theme_fg_color; box-shadow: none; text-shadow: none; border-color: alpha(@theme_fg_color, 0.25); }"
+        "dialog button:hover, messagedialog button:hover { background-color: mix(@theme_bg_color, @theme_fg_color, 0.12); }"
+        "dialog button:active, messagedialog button:active, dialog button:checked, messagedialog button:checked { background-color: mix(@theme_bg_color, @theme_selected_bg_color, 0.45); }"
+        "dialog button:disabled, messagedialog button:disabled { background-color: mix(@theme_bg_color, @theme_fg_color, 0.03); color: alpha(@theme_fg_color, 0.45); border-color: alpha(@theme_fg_color, 0.15); }"
+        "dialog button.flat, messagedialog button.flat, dialog button.link, messagedialog button.link, dialog notebook > header > button, messagedialog notebook > header > button, dialog scrollbar button, messagedialog scrollbar button { background-color: transparent; background-image: none; border-color: transparent; box-shadow: none; }"
+        "dialog button.suggested-action, messagedialog button.suggested-action { background-color: @theme_selected_bg_color; background-image: none; color: @theme_selected_fg_color; border-color: @theme_selected_bg_color; }"
+        "dialog button.suggested-action:hover, messagedialog button.suggested-action:hover { background-color: mix(@theme_selected_bg_color, @theme_fg_color, 0.15); }"
+        "dialog button.destructive-action, messagedialog button.destructive-action { background-color: mix(#e01b24, @theme_bg_color, 0.15); background-image: none; color: #ffffff; border-color: #e01b24; }"
+        "dialog button label, messagedialog button label, dialog button image, messagedialog button image { color: inherit; }"
+        "dialog entry, messagedialog entry, dialog spinbutton, messagedialog spinbutton { background-color: @theme_base_color; background-image: none; color: @theme_text_color; box-shadow: none; text-shadow: none; border-color: alpha(@theme_fg_color, 0.25); }"
+        "dialog entry:focus, messagedialog entry:focus, dialog spinbutton:focus, messagedialog spinbutton:focus { border-color: @theme_selected_bg_color; }"
+        "dialog entry:disabled, messagedialog entry:disabled, dialog spinbutton:disabled, messagedialog spinbutton:disabled { background-color: mix(@theme_base_color, @theme_bg_color, 0.5); color: alpha(@theme_text_color, 0.45); }"
+        "dialog entry selection, messagedialog entry selection { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
+        "dialog entry image, messagedialog entry image { color: alpha(@theme_text_color, 0.6); }"
+        "dialog spinbutton text, messagedialog spinbutton text { background-color: transparent; color: inherit; }"
+        "dialog spinbutton button, messagedialog spinbutton button { background-color: transparent; background-image: none; color: @theme_fg_color; box-shadow: none; border-color: alpha(@theme_fg_color, 0.25); }"
+        "dialog spinbutton button:hover, messagedialog spinbutton button:hover { background-color: mix(@theme_base_color, @theme_fg_color, 0.1); }"
+        "dialog spinbutton button:disabled, messagedialog spinbutton button:disabled { color: alpha(@theme_fg_color, 0.4); }"
+        "dialog combobox arrow, messagedialog combobox arrow, dialog expander arrow, messagedialog expander arrow { color: @theme_fg_color; }"
+        "dialog check, messagedialog check, dialog radio, messagedialog radio { background-color: @theme_base_color; background-image: none; color: @theme_text_color; box-shadow: none; border-color: alpha(@theme_fg_color, 0.35); }"
+        "dialog check:checked, messagedialog check:checked, dialog radio:checked, messagedialog radio:checked, dialog check:indeterminate, messagedialog check:indeterminate, dialog radio:indeterminate, messagedialog radio:indeterminate { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; border-color: @theme_selected_bg_color; }"
+        "dialog check:disabled, messagedialog check:disabled, dialog radio:disabled, messagedialog radio:disabled { background-color: mix(@theme_base_color, @theme_bg_color, 0.5); color: alpha(@theme_text_color, 0.45); }"
+        "dialog progressbar, messagedialog progressbar { color: @theme_fg_color; }"
+        "dialog progressbar trough, messagedialog progressbar trough, dialog scale trough, messagedialog scale trough, dialog scale fill, messagedialog scale fill { background-color: mix(@theme_bg_color, @theme_fg_color, 0.15); background-image: none; border-color: alpha(@theme_fg_color, 0.2); }"
+        "dialog progressbar progress, messagedialog progressbar progress, dialog scale highlight, messagedialog scale highlight { background-color: @theme_selected_bg_color; background-image: none; border-color: @theme_selected_bg_color; }"
+        "dialog progressbar trough:disabled, messagedialog progressbar trough:disabled, dialog progressbar progress:disabled, messagedialog progressbar progress:disabled { background-color: mix(@theme_bg_color, @theme_fg_color, 0.08); color: alpha(@theme_fg_color, 0.45); }"
+        "dialog scale slider, messagedialog scale slider { background-color: mix(@theme_bg_color, @theme_fg_color, 0.1); background-image: none; box-shadow: none; border-color: alpha(@theme_fg_color, 0.3); }"
+        "dialog scale slider:hover, messagedialog scale slider:hover { background-color: mix(@theme_bg_color, @theme_fg_color, 0.18); }"
+        "dialog switch, messagedialog switch { background-color: mix(@theme_bg_color, @theme_fg_color, 0.15); background-image: none; color: @theme_fg_color; border-color: alpha(@theme_fg_color, 0.25); }"
+        "dialog switch:checked, messagedialog switch:checked { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
+        "dialog switch slider, messagedialog switch slider { background-color: mix(@theme_bg_color, @theme_fg_color, 0.08); background-image: none; box-shadow: none; border-color: alpha(@theme_fg_color, 0.3); }"
+        "dialog scrollbar, messagedialog scrollbar { background-color: transparent; background-image: none; border-color: transparent; }"
+        "dialog scrollbar slider, messagedialog scrollbar slider { background-color: alpha(@theme_fg_color, 0.35); background-image: none; border-color: transparent; }"
+        "dialog scrollbar slider:hover, messagedialog scrollbar slider:hover { background-color: alpha(@theme_fg_color, 0.5); }"
+        "dialog scrollbar slider:active, messagedialog scrollbar slider:active { background-color: alpha(@theme_fg_color, 0.65); }"
+        "dialog separator, messagedialog separator { background-color: alpha(@theme_fg_color, 0.2); }"
+        "dialog frame > border, messagedialog frame > border { border-color: alpha(@theme_fg_color, 0.2); }"
+        "dialog treeview.view, messagedialog treeview.view, dialog list, messagedialog list, dialog textview text, messagedialog textview text, dialog iconview, messagedialog iconview { background-color: @theme_base_color; color: @theme_text_color; }"
+        "dialog treeview.view:selected, messagedialog treeview.view:selected, dialog list row:selected, messagedialog list row:selected, dialog iconview:selected, messagedialog iconview:selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
+        "dialog treeview.view header button, messagedialog treeview.view header button { background-color: @theme_bg_color; color: @theme_fg_color; }"
+        "dialog notebook > header, messagedialog notebook > header { background-color: @theme_bg_color; border-color: alpha(@theme_fg_color, 0.2); }"
+        "dialog notebook tab, messagedialog notebook tab { color: alpha(@theme_fg_color, 0.7); background-color: mix(@theme_bg_color, @theme_fg_color, 0.04); border-color: alpha(@theme_fg_color, 0.2); }"
+        "dialog notebook tab:checked, messagedialog notebook tab:checked { color: @theme_fg_color; background-color: @theme_base_color; }"
+        "tooltip.background { background-color: @theme_base_color; color: @theme_text_color; border: 1px solid alpha(@theme_fg_color, 0.25); }"
+        "popover.background { background-color: @theme_bg_color; color: @theme_fg_color; border-color: alpha(@theme_fg_color, 0.25); }"
+        "popover list, popover treeview.view { background-color: @theme_base_color; color: @theme_text_color; }"
+        "popover list row:selected, popover treeview.view:selected { background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }"
+        "popover button { background-color: transparent; background-image: none; color: @theme_fg_color; border-color: transparent; box-shadow: none; text-shadow: none; }"
+        "popover button:hover { background-color: mix(@theme_bg_color, @theme_fg_color, 0.12); }";
+
+    if (!screen || provider)
+        return;
+    provider = gtk_css_provider_new();
+    if (!gtk_css_provider_load_from_data(provider, css, -1, &err))
+        g_warning("dialog colors CSS: %s", err ? err->message : "?");
+    g_clear_error(&err);
+    gtk_style_context_add_provider_for_screen(
+        screen, GTK_STYLE_PROVIDER(provider),
+        GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+}
+
 /* ---- icon theme (Preferences > Themes > Icon theme) ----
  *
  * "pcmanfm_a_dark_theme" (the default) and
@@ -957,6 +1044,10 @@ void pcmanfm_apply_fg_color(void)
 {
 }
 
+static void apply_dialog_colors(void)
+{
+}
+
 gboolean pcmanfm_apply_icon_theme(void)
 {
     return TRUE;
@@ -1039,6 +1130,92 @@ void pcmanfm_timing(const char* stage)
     last = now;
 }
 
+/* The memory GSettings backend skips the dconf round trip in
+ * gtk_init, and dialogs no longer need the desktop theme under
+ * them, but the cursor theme and size lived in dconf too, so the
+ * loading cursor came out at the default size. Read just those
+ * two back asynchronously, from an idle, and set them on
+ * GtkSettings directly. The child must not inherit the memory
+ * backend, or it reads the defaults back instead of dconf. */
+static void on_cursor_settings_read(GObject* source, GAsyncResult* res,
+                                    gpointer data)
+{
+    GSubprocess* proc = G_SUBPROCESS(source);
+    char* out = NULL;
+    char** lines;
+    char* theme = NULL;
+    int size = 0;
+    int i;
+
+    (void)data;
+    if (!g_subprocess_communicate_utf8_finish(proc, res, &out, NULL, NULL)
+        || !out)
+    {
+        g_free(out);
+        g_object_unref(proc);
+        return;
+    }
+    lines = g_strsplit(out, "\n", -1);
+    for (i = 0; lines[i]; i++)
+    {
+        char* p = strstr(lines[i], " cursor-size ");
+
+        if (p)
+            size = atoi(p + strlen(" cursor-size "));
+        else if (strstr(lines[i], " cursor-theme "))
+        {
+            char* first = strchr(lines[i], '\'');
+            char* last = strrchr(lines[i], '\'');
+
+            if (first && first != last)
+            {
+                g_free(theme);
+                theme = g_strndup(first + 1, last - first - 1);
+            }
+        }
+    }
+    if (theme && *theme)
+        g_object_set(gtk_settings_get_default(),
+                     "gtk-cursor-theme-name", theme, NULL);
+    if (size > 0)
+        g_object_set(gtk_settings_get_default(),
+                     "gtk-cursor-theme-size", size, NULL);
+    if (theme || size > 0)
+    {
+        char* stage = g_strdup_printf("cursor settings restored: %s %d",
+                                      theme ? theme : "?", size);
+
+        pcmanfm_timing(stage);
+        g_free(stage);
+    }
+    g_free(theme);
+    g_strfreev(lines);
+    g_free(out);
+    g_object_unref(proc);
+}
+
+static gboolean restore_cursor_settings(gpointer data)
+{
+    GSubprocessLauncher* launcher;
+    GSubprocess* proc;
+
+    (void)data;
+    launcher = g_subprocess_launcher_new(
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+    g_subprocess_launcher_unsetenv(launcher, "GSETTINGS_BACKEND");
+    proc = g_subprocess_launcher_spawn(launcher, NULL,
+                                       "gsettings", "list-recursively",
+                                       "org.gnome.desktop.interface",
+                                       NULL);
+    g_object_unref(launcher);
+    if (proc)
+        g_subprocess_communicate_utf8_async(proc, NULL, NULL,
+                                            on_cursor_settings_read, NULL);
+    else
+        g_warning("cursor settings: could not run gsettings");
+    return FALSE;
+}
+
 int main(int argc, char** argv)
 {
     FmConfig* config;
@@ -1065,9 +1242,11 @@ int main(int argc, char** argv)
     /* GTK reads its settings through GSettings during gtk_init,
      * and the dconf round trip costs about 106 ms here. The app
      * applies its own theme, icon theme and fonts from its own
-     * config, and Preferences takes its widget colors from the
-     * chosen theme, so schema defaults are fine for the rest.
-     * An explicitly set backend is left alone. */
+     * config, Preferences and the other dialogs take their
+     * widget colors from the chosen theme, and the cursor theme
+     * and size are restored from dconf in an idle, so schema
+     * defaults are fine for the rest. An explicitly set backend
+     * is left alone. */
     if (!g_getenv("GSETTINGS_BACKEND"))
         g_setenv("GSETTINGS_BACKEND", "memory", TRUE);
 
@@ -1083,6 +1262,11 @@ int main(int argc, char** argv)
     }
 
     pcmanfm_timing("gtk_init done");
+
+    /* with the memory backend, restore the cursor theme and size
+     * from dconf in an idle, off the startup path */
+    if (g_strcmp0(g_getenv("GSETTINGS_BACKEND"), "memory") == 0)
+        g_idle_add(restore_cursor_settings, NULL);
 
     /* ensure that there is only one instance of pcmanfm. */
     inst.prog_name = "pcmanfm";
@@ -1147,6 +1331,8 @@ int main(int argc, char** argv)
     pcmanfm_timing("theme applied");
     pcmanfm_apply_fg_color();
     pcmanfm_timing("foreground color applied");
+    apply_dialog_colors();
+    pcmanfm_timing("dialog colors applied");
     pcmanfm_apply_icon_theme();
     pcmanfm_timing("icon theme applied");
     g_signal_connect(config, "changed::saved_search", G_CALLBACK(on_config_changed), NULL);
