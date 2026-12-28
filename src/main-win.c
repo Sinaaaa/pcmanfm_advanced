@@ -67,6 +67,8 @@ extern char* fm_location_font;
 extern gint fm_toolbar_icon_size;
 extern gint fm_location_text_offset; /* app-config.c: Preferences > Display */
 extern gint fm_zoom_text_offset; /* app-config.c: Preferences > Display */
+extern gboolean fm_tab_page_drag_active(void); /* tab-page.c: is one of our drags open and not too old */
+static void trash_button_dnd_init(FmMainWin* win, GtkUIManager* ui);
 
 #if GTK_CHECK_VERSION(3, 0, 0)
 static void fm_main_win_destroy(GtkWidget *object);
@@ -3455,6 +3457,7 @@ static void fm_main_win_init(FmMainWin *win)
 
     menubar = gtk_ui_manager_get_widget(ui, "/menubar");
     win->toolbar = GTK_TOOLBAR(gtk_ui_manager_get_widget(ui, "/toolbar"));
+    trash_button_dnd_init(win, ui); /* dropping files on the Trash Can button trashes them */
     /* FIXME: should make these optional */
     gtk_toolbar_set_icon_size(win->toolbar, GTK_ICON_SIZE_SMALL_TOOLBAR);
     gtk_toolbar_set_style(win->toolbar, GTK_TOOLBAR_ICONS);
@@ -4019,6 +4022,132 @@ static void pcmanfm_trash_files(GtkWindow* parent, FmPathList* files)
                     "Do you want to delete them permanently instead?"), FALSE))
         fm_delete_files(parent, unsupported);
     fm_path_list_unref(unsupported);
+}
+
+/* ---- dropping files on the toolbar Trash Can button ----
+ * The button is a drop target for the trash can itself, the way the Trash
+ * entry in the side pane is. libfm (FmDndDest) does the target and action
+ * negotiation, as for a tab label; the drop itself is intercepted so that
+ * pcmanfm_trash_files() above does the work (GIO, undo, search results)
+ * instead of libfm's trash job, which with no_usb_trash set would erase
+ * files dropped from removable media. While a drag that would be accepted
+ * is over the button, the button shows its hover effect. */
+
+/* the FmFileInfo of trash:/// that FmDndDest needs as its destination;
+   queried once, on the first drag over the button */
+static FmFileInfo* trash_root_info(void)
+{
+    static FmFileInfo* fi = NULL;
+
+    if (!fi)
+    {
+        GFile* gf = g_file_new_for_uri("trash:///");
+        GFileInfo* inf = g_file_query_info(gf, "*", G_FILE_QUERY_INFO_NONE,
+                                           NULL, NULL);
+        if (inf)
+        {
+            fi = fm_file_info_new_from_g_file_data(gf, inf, fm_path_get_trash());
+            g_object_unref(inf);
+        }
+        g_object_unref(gf);
+    }
+    return fi;
+}
+
+/* the GtkButton inside the tool item is what shows the hover effect */
+static void trash_button_highlight(GtkWidget* item, gboolean on)
+{
+    GtkWidget* button = GTK_IS_BIN(item) ? gtk_bin_get_child(GTK_BIN(item)) : NULL;
+
+    if (!button)
+        button = item;
+    if (on)
+        gtk_widget_set_state_flags(button, GTK_STATE_FLAG_PRELIGHT, FALSE);
+    else
+        gtk_widget_unset_state_flags(button, GTK_STATE_FLAG_PRELIGHT);
+}
+
+static gboolean on_trash_drag_motion(GtkWidget* item, GdkDragContext* drag_context,
+                                     gint x, gint y, guint time, FmMainWin* win)
+{
+    FmDndDest* dd = g_object_get_data(G_OBJECT(win), "fm-trash-dd");
+    FmFileInfo* fi = trash_root_info();
+    GdkAtom target;
+    GdkDragAction action = 0;
+
+    if (!dd || !fi)
+    {
+        trash_button_highlight(item, FALSE);
+        return FALSE;
+    }
+    fm_dnd_dest_set_dest_file(dd, fi);
+    target = fm_dnd_dest_find_target(dd, drag_context);
+    if (target != GDK_NONE && fm_dnd_dest_is_target_supported(dd, target))
+        action = fm_dnd_dest_get_default_action(dd, drag_context, target);
+    /* only a move to the trash can is a drop here: with Ctrl (copy) or
+       Alt (ask) held there is no highlight and no drop */
+    if (action != GDK_ACTION_MOVE)
+    {
+        trash_button_highlight(item, FALSE);
+        return FALSE;
+    }
+    gdk_drag_status(drag_context, action, time);
+    trash_button_highlight(item, TRUE);
+    return TRUE;
+}
+
+static void on_trash_drag_leave(GtkWidget* item, GdkDragContext* drag_context,
+                                guint time, gpointer data)
+{
+    trash_button_highlight(item, FALSE);
+}
+
+static gboolean on_trash_files_dropped(FmDndDest* dd, gint x, gint y,
+                                       GdkDragAction action, guint type,
+                                       FmPathList* files, FmMainWin* win)
+{
+    GtkWidget* item = g_object_get_data(G_OBJECT(win), "fm-trash-item");
+    FmPathList* list;
+    GList* l;
+
+    if (item)
+        trash_button_highlight(item, FALSE);
+    if (action != GDK_ACTION_MOVE)
+        return TRUE; /* not a move: nothing happens, and libfm must not copy/link into the trash */
+    /* a drop of our own files while none of our drags is open (or the drag
+       is too old) is a stale drag & drop state: refuse it, as undo.c does
+       for moves. No trash job is prepared here, so that veto would not
+       see this drop. */
+    if (type == FM_DND_DEST_TARGET_FM_LIST && !fm_tab_page_drag_active())
+        return TRUE;
+    list = fm_path_list_new();
+    for (l = fm_path_list_peek_head_link(files); l; l = l->next)
+    {
+        FmPath* path = FM_PATH(l->data);
+
+        /* items already in the trash can (and the trash can itself) stay */
+        if (!fm_path_equal(path, fm_path_get_trash()) &&
+            !fm_path_has_prefix(path, fm_path_get_trash()))
+            fm_path_list_push_tail(list, path);
+    }
+    pcmanfm_trash_files(GTK_WINDOW(win), list);
+    fm_path_list_unref(list);
+    return TRUE; /* handled: libfm's own trash job must not run */
+}
+
+static void trash_button_dnd_init(FmMainWin* win, GtkUIManager* ui)
+{
+    GtkWidget* item = gtk_ui_manager_get_widget(ui, "/toolbar/Trash");
+    FmDndDest* dd;
+
+    if (!item)
+        return;
+    dd = fm_dnd_dest_new_with_handlers(item);
+    g_object_set_data_full(G_OBJECT(win), "fm-trash-dd", dd, g_object_unref);
+    g_object_set_data(G_OBJECT(win), "fm-trash-item", item); /* owned by the toolbar */
+    g_signal_connect(item, "drag-motion", G_CALLBACK(on_trash_drag_motion), win);
+    g_signal_connect(item, "drag-leave", G_CALLBACK(on_trash_drag_leave), NULL);
+    g_signal_connect(dd, "files-dropped", G_CALLBACK(on_trash_files_dropped), win);
 }
 
 /* Put the given items of the trash can back where they were deleted from (the same as
