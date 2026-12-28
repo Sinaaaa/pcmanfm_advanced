@@ -55,6 +55,7 @@
  * ("Family Style Size", NULL = system font at 9 pt) and height (0 = automatic) */
 extern gint fm_zoom_sizes[4];
 extern void fm_tab_page_veil_next(void); /* tab-page.c: veil the first tab of a new window */
+extern void pcmanfm_timing(const char* stage); /* pcmanfm.c: PCMANFM_DEBUG_TIMING=1 */
 extern void fm_tab_page_veil_view_change(FmTabPage* page, guint new_size); /* tab-page.c: hide + fade in the view while it is rebuilt */
 extern char* fm_statusbar_font;
 extern gint fm_statusbar_height;
@@ -177,6 +178,8 @@ static void on_size_default(GtkAction *act, FmMainWin *win);
 static void update_zoom_buttons(FmMainWin* win);
 static void on_zoom_button_clicked(GtkToolButton* btn, FmMainWin* win);
 
+static void pending_first_tab_flush(FmMainWin* win); /* build the deferred first tab now */
+static gboolean pending_first_tab_cancel(FmMainWin* win); /* drop it; TRUE if there was one */
 static void on_notebook_switch_page(GtkNotebook* nb, gpointer* page, guint num, FmMainWin* win);
 static void on_notebook_page_added(GtkNotebook* nb, GtkWidget* page, guint num, FmMainWin* win);
 static void on_notebook_page_removed(GtkNotebook* nb, GtkWidget* page, guint num, FmMainWin* win);
@@ -1201,8 +1204,24 @@ static char *font_to_css(const char *font, double size, gboolean keep_size)
     return g_string_free(css, FALSE);
 }
 
+/* Load @css into @provider unless it already carries exactly that: loading
+ * parses the CSS and invalidates the style of the whole screen, and the
+ * reloads below run for every new window (and once per open window on a
+ * Preferences change), almost always with the CSS that is already loaded.
+ * @loaded is the caller's copy of what the provider carries. */
+static void css_provider_load_cached(GtkCssProvider *provider, char **loaded,
+                                     const char *css)
+{
+    if (*loaded && strcmp(*loaded, css) == 0)
+        return;
+    gtk_css_provider_load_from_data(provider, css, -1, NULL);
+    g_free(*loaded);
+    *loaded = g_strdup(css);
+}
+
 static void statusbar_style_reload(void)
 {
+    static char *loaded = NULL; /* the CSS the provider already carries */
     char *font, *find_font, *css;
 
     if (!statusbar_screen_provider)
@@ -1215,7 +1234,6 @@ static void statusbar_style_reload(void)
                           "statusbar * {"
                           "  padding: 0px;"
                           "  margin: 0px;"
-                          "  border-spacing: 0px;"
                           "  border-width: 0px;"
                           "  min-height: 0px;"
                           "  min-width: 0px;"
@@ -1225,7 +1243,7 @@ static void statusbar_style_reload(void)
                           ".fm-find-popup, .fm-find-popup * {"
                           "%s"
                           "}", font, find_font);
-    gtk_css_provider_load_from_data(statusbar_screen_provider, css, -1, NULL);
+    css_provider_load_cached(statusbar_screen_provider, &loaded, css);
     g_free(css);
     g_free(font);
     g_free(find_font);
@@ -1509,6 +1527,7 @@ static void menu_mark_submenu_label(GtkWidget *item)
 
 static void menubar_style_reload(void)
 {
+    static char *loaded = NULL; /* the CSS the provider already carries */
     char *font, *css, *compact;
 
     if (!menubar_provider)
@@ -1545,7 +1564,7 @@ static void menubar_style_reload(void)
                           "%s"
                           "}"
                           "%s", font, font, font, compact);
-    gtk_css_provider_load_from_data(menubar_provider, css, -1, NULL);
+    css_provider_load_cached(menubar_provider, &loaded, css);
     g_free(css);
     g_free(compact);
     g_free(font);
@@ -1554,6 +1573,8 @@ static void menubar_style_reload(void)
 /* The drop-down menus are windows of their own and so not below the bar for
  * CSS: give the menus of the titles (and their submenus) a class instead, so
  * that the font reaches them but not the context menus. */
+static void on_menubar_submenu_select(GtkMenuItem *item, gpointer data);
+
 static void menubar_tag_menu(GtkWidget *menu)
 {
     GList *children, *l;
@@ -1569,7 +1590,12 @@ static void menubar_tag_menu(GtkWidget *menu)
             g_object_set_data(G_OBJECT(menu), "fm-fit-wired", GINT_TO_POINTER(1));
             g_signal_connect(menu, "show", G_CALLBACK(menu_fit_toggle_column), NULL);
         }
-        menu_fit_toggle_column(menu); /* before it opens: its window is sized only once */
+        /* not measured here: that shows, hides and measures every menu of
+         * the bar for every window, opened or not. The "select" of the title
+         * / of the entry that opens this menu measures it instead, still
+         * before its window is sized (on_menubar_title_select() and
+         * on_menubar_submenu_select() below), and the "show" handler above
+         * stays as a net for a menu reached some other way. */
     }
     if (GTK_IS_MENU(menu))
         menu_hide_separators(menu);
@@ -1583,6 +1609,13 @@ static void menubar_tag_menu(GtkWidget *menu)
             {
                 if (GTK_IS_MENU(menu)) /* the titles of the menu bar itself keep their text */
                     menu_mark_submenu_label(GTK_WIDGET(l->data));
+                if (!g_object_get_data(G_OBJECT(l->data), "fm-fit-select-wired"))
+                {
+                    g_object_set_data(G_OBJECT(l->data), "fm-fit-select-wired",
+                                      GINT_TO_POINTER(1));
+                    g_signal_connect(l->data, "select",
+                                     G_CALLBACK(on_menubar_submenu_select), NULL);
+                }
                 menubar_tag_menu(sub);
             }
             else if (GTK_IS_MENU(menu))
@@ -1591,13 +1624,30 @@ static void menubar_tag_menu(GtkWidget *menu)
     g_list_free(children);
 }
 
-/* a title is about to open its menu: tag what was added since (bookmarks) */
+/* a title is about to open its menu: tag what was added since (bookmarks)
+ * and measure it now, before its window is sized */
 static void on_menubar_title_select(GtkMenuItem *item, gpointer data)
 {
     GtkWidget *sub = gtk_menu_item_get_submenu(item);
 
     if (sub)
+    {
         menubar_tag_menu(sub);
+        menu_fit_toggle_column(sub);
+    }
+}
+
+/* the same for an entry that opens a submenu: "select" runs on hover / on
+ * the arrow keys, before the submenu is shown */
+static void on_menubar_submenu_select(GtkMenuItem *item, gpointer data)
+{
+    GtkWidget *sub = gtk_menu_item_get_submenu(item);
+
+    if (sub)
+    {
+        menubar_tag_menu(sub);
+        menu_fit_toggle_column(sub);
+    }
 }
 
 static void menubar_tag_init(GtkWidget *menubar)
@@ -1637,6 +1687,7 @@ static GtkCssProvider *toolbar_provider = NULL;
 
 static void toolbar_style_reload(void)
 {
+    static char *loaded = NULL; /* the CSS the provider already carries */
     char *font, *css, *zoom = NULL;
     int loc = fm_location_text_offset; /* pixels the location text is pushed down */
     int pad_top, pad_bottom, margin_top, margin_bottom;
@@ -1697,7 +1748,7 @@ static void toolbar_style_reload(void)
                           "}"
                           "%s", font, pad_top, pad_bottom, margin_top, margin_bottom,
                           loc, -loc, zoom ? zoom : "");
-    gtk_css_provider_load_from_data(toolbar_provider, css, -1, NULL);
+    css_provider_load_cached(toolbar_provider, &loaded, css);
     g_free(css);
     g_free(font);
     g_free(zoom);
@@ -2040,6 +2091,7 @@ static GtkCssProvider *tabs_provider = NULL;
 
 static void tabs_style_reload(void)
 {
+    static char *loaded = NULL; /* the CSS the provider already carries */
     char *font, *height = NULL, *css;
 
     if (!tabs_provider)
@@ -2060,7 +2112,7 @@ static void tabs_style_reload(void)
                                  "  min-height: 0px;"
                                  "}", fm_tab_height);
     css = g_strdup_printf(".fm-main-tabs tab, .fm-main-tabs tab label {%s}%s", font, height ? height : "");
-    gtk_css_provider_load_from_data(tabs_provider, css, -1, NULL);
+    css_provider_load_cached(tabs_provider, &loaded, css);
     g_free(css);
     g_free(font);
     g_free(height);
@@ -2103,8 +2155,8 @@ static void on_statusbar_style_changed(FmAppConfig *cfg, FmMainWin *win)
 
 static void shrink_statusbar_now(FmMainWin *win)
 {
+    static GtkCssProvider *provider = NULL; /* constant CSS: made once, kept */
     GdkScreen *screen;
-    GtkCssProvider *provider;
     const char *css =
         "* {"
         "  padding-top: 0px;"
@@ -2136,8 +2188,11 @@ static void shrink_statusbar_now(FmMainWin *win)
     }
     statusbar_style_reload();
 
-    provider = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(provider, css, -1, NULL);
+    if (!provider)
+    {
+        provider = gtk_css_provider_new();
+        gtk_css_provider_load_from_data(provider, css, -1, NULL);
+    }
     apply_compact_statusbar_recursive(GTK_WIDGET(win->statusbar), provider);
 
     parent = gtk_widget_get_parent(GTK_WIDGET(win->statusbar));
@@ -2154,8 +2209,6 @@ static void shrink_statusbar_now(FmMainWin *win)
             GTK_STYLE_PROVIDER_PRIORITY_USER);
     }
     statusbar_apply_height(win);
-
-    g_object_unref(provider);
 }
 #endif
 
@@ -2329,6 +2382,7 @@ static GtkCssProvider* ctxmenu_provider = NULL;
 
 static void ctxmenu_style_reload(void)
 {
+    static char *loaded = NULL; /* the CSS the provider already carries */
     char *font, *css, *compact;
 
     if (!ctxmenu_provider)
@@ -2337,7 +2391,7 @@ static void ctxmenu_style_reload(void)
     compact = compact_menu_css("fm-ctx-menu");
     css = g_strdup_printf(".fm-ctx-menu, .fm-ctx-menu menuitem, .fm-ctx-menu menuitem label {%s}%s",
                           font, compact);
-    gtk_css_provider_load_from_data(ctxmenu_provider, css, -1, NULL);
+    css_provider_load_cached(ctxmenu_provider, &loaded, css);
     g_free(css);
     g_free(compact);
     g_free(font);
@@ -3276,6 +3330,7 @@ static void fm_main_win_init(FmMainWin *win)
 #endif
     GtkShadowType shadow_type;
 
+    pcmanfm_timing("main window init begins");
     pcmanfm_ref();
     all_wins = g_slist_prepend(all_wins, win);
 #if GTK_CHECK_VERSION(3, 0, 0)
@@ -3296,6 +3351,7 @@ static void fm_main_win_init(FmMainWin *win)
 
     /* create menu bar and toolbar */
     ui = gtk_ui_manager_new();
+    win->ui = ui; /* handlers already run during init and read it */
     act_grp = gtk_action_group_new("Main");
     gtk_action_group_set_translation_domain(act_grp, NULL);
     gtk_action_group_add_actions(act_grp, main_win_actions, G_N_ELEMENTS(main_win_actions), win);
@@ -3444,6 +3500,7 @@ static void fm_main_win_init(FmMainWin *win)
     fill_marks_menu(ui, "/menubar/ViewMenu/FolderMarks", win);
     fill_marks_menu(ui, "/FileViewPopup/FolderMarks", win);
     ctx_hook_install();
+    pcmanfm_timing("menus built (ui xml, context menu, marks)");
     act = gtk_ui_manager_get_action(ui, "/menubar/ViewMenu/SidePane/ShowSidePane");
     gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(act),
                                  (app_config->side_pane_mode & FM_SP_HIDE) == 0);
@@ -3501,6 +3558,7 @@ static void fm_main_win_init(FmMainWin *win)
 #if GTK_CHECK_VERSION(3, 0, 0)
     menubar_style_init(GTK_WIDGET(win));
     menubar_tag_init(menubar);
+    pcmanfm_timing("menu bar tagged");
     find_popup_hook_install();
     g_signal_connect(app_config, "changed::menubar_style", G_CALLBACK(on_menubar_style_changed), win);
 #endif
@@ -3650,6 +3708,7 @@ static void fm_main_win_init(FmMainWin *win)
     g_object_unref(relation);
 
     gtk_container_add(GTK_CONTAINER(win), GTK_WIDGET(vbox));
+    pcmanfm_timing("main window init done");
 }
 
 
@@ -5530,14 +5589,20 @@ static gboolean on_focus_in(GtkWidget* w, GdkEventFocus* evt)
 
 static void on_new_win(GtkAction* act, FmMainWin* win)
 {
-    FmPath* path = fm_tab_page_get_cwd(win->current_page);
+    FmPath* path;
+
+    pending_first_tab_flush(win);
+    path = fm_tab_page_get_cwd(win->current_page);
     fm_main_win_add_win(win, path);
 }
 
 static void on_new_tab(GtkAction* act, FmMainWin* win)
 {
-    FmPath* path = fm_tab_page_get_cwd(win->current_page);
+    FmPath* path;
     FmPath* fixed = NULL;
+
+    pending_first_tab_flush(win);
+    path = fm_tab_page_get_cwd(win->current_page);
 
     if (fm_fixed_new_tab)
     {
@@ -5579,6 +5644,12 @@ static void on_close_win(GtkAction* act, FmMainWin* win)
 static void on_close_tab(GtkAction* act, FmMainWin* win)
 {
     GtkNotebook* nb = win->notebook;
+
+    if (pending_first_tab_cancel(win))
+    {
+        gtk_widget_destroy(GTK_WIDGET(win)); /* it was the only tab */
+        return;
+    }
     /* remove current page */
     gtk_notebook_remove_page(nb, gtk_notebook_get_current_page(nb));
 }
@@ -5608,12 +5679,14 @@ static void _update_hist_buttons(FmMainWin* win)
 
 static void on_go_back(GtkAction* act, FmMainWin* win)
 {
+    pending_first_tab_flush(win);
     fm_tab_page_back(win->current_page);
     _update_hist_buttons(win);
 }
 
 static void on_go_forward(GtkAction* act, FmMainWin* win)
 {
+    pending_first_tab_flush(win);
     fm_tab_page_forward(win->current_page);
     _update_hist_buttons(win);
 }
@@ -5622,6 +5695,7 @@ static void on_go_up(GtkAction* act, FmMainWin* win)
 {
     FmPath* parent;
 
+    pending_first_tab_flush(win);
     if (go_search_origin(win)) /* in search results, the parent folder
                                 * is the folder searched */
         return;
@@ -5681,11 +5755,17 @@ void fm_main_win_chdir(FmMainWin* win, FmPath* path)
 {
     GtkWidget *current_focus;
 
+    pending_first_tab_flush(win);
+    if (!win->current_page)
+        return; /* no tab yet and none pending: nothing to navigate */
+
     /* NOTE: fm_tab_page_chdir() calls fm_side_pane_chdir(), which can
      * trigger on_side_pane_chdir() callback. So we need to block it here. */
-    g_signal_handlers_block_by_func(win->side_pane, on_side_pane_chdir, win);
+    if (win->side_pane)
+        g_signal_handlers_block_by_func(win->side_pane, on_side_pane_chdir, win);
     fm_tab_page_chdir(win->current_page, path);
-    g_signal_handlers_unblock_by_func(win->side_pane, on_side_pane_chdir, win);
+    if (win->side_pane)
+        g_signal_handlers_unblock_by_func(win->side_pane, on_side_pane_chdir, win);
     _update_hist_buttons(win);
     update_view_menu(win);
     update_file_menu(win, path);
@@ -5737,8 +5817,8 @@ static void update_statusbar(FmMainWin* win)
 {
     FmTabPage* page = win->current_page;
     const char* text;
-    if (!app_config->show_statusbar)
-        return; /* don't waste time on it */
+    if (!page || !app_config->show_statusbar)
+        return; /* no tab yet, or don't waste time on it */
     gtk_statusbar_pop(win->statusbar, win->statusbar_ctx);
     text = fm_tab_page_get_status_text(page, FM_STATUS_TEXT_NORMAL);
     if(text)
@@ -5755,7 +5835,10 @@ static void update_statusbar(FmMainWin* win)
 
 gint fm_main_win_add_tab(FmMainWin* win, FmPath* path)
 {
-    FmTabPage* page = fm_tab_page_new(path);
+    FmTabPage* page;
+
+    pending_first_tab_flush(win); /* the first tab stays the first */
+    page = fm_tab_page_new(path);
     GtkWidget* gpage = GTK_WIDGET(page);
     FmTabLabel* label = page->tab_label;
     FmFolderView* folder_view = fm_tab_page_get_folder_view(page);
@@ -5786,22 +5869,123 @@ static gboolean on_window_state_event(GtkWidget *widget, GdkEventWindowState *ev
     return FALSE;
 }
 
+/* ---- the first tab, built after the window has been painted ----
+ * The shell (menu bar, tool bar, location bar, status bar) is shown and
+ * presented first; the tab, with the side pane and the file view, is
+ * built from an idle, after the first frame. Anything that needs the
+ * tab sooner calls pending_first_tab_flush() and gets it on the spot. */
+#define PENDING_FIRST_TAB_KEY "fm-pending-first-tab"
+
+typedef struct
+{
+    FmMainWin* win;
+    FmPath* path;
+    guint source; /* the idle, 0 while it is running */
+} PendingFirstTab;
+
+static void pending_first_tab_free(PendingFirstTab* pending)
+{
+    if (pending->source)
+        g_source_remove(pending->source);
+    fm_path_unref(pending->path);
+    g_free(pending);
+}
+
+/* build it now; harmless when there is none. The data is stolen first,
+ * so the fm_main_win_add_tab() below does not flush it again. */
+static void pending_first_tab_flush(FmMainWin* win)
+{
+    PendingFirstTab* pending = g_object_steal_data(G_OBJECT(win),
+                                                   PENDING_FIRST_TAB_KEY);
+
+    if (!pending)
+        return;
+    if (pending->source)
+        g_source_remove(pending->source);
+    pending->source = 0;
+    fm_tab_page_veil_next(); /* startup veil, if enabled: for every new window */
+    fm_main_win_add_tab(win, pending->path);
+    pending_first_tab_free(pending);
+}
+
+static gboolean pending_first_tab_cancel(FmMainWin* win)
+{
+    PendingFirstTab* pending = g_object_steal_data(G_OBJECT(win),
+                                                   PENDING_FIRST_TAB_KEY);
+
+    if (!pending)
+        return FALSE;
+    pending_first_tab_free(pending);
+    return TRUE;
+}
+
+static gboolean pending_first_tab_idle(gpointer data)
+{
+    PendingFirstTab* pending = data;
+
+    pending->source = 0; /* this source is running, do not remove it */
+    if (gtk_widget_in_destruction(GTK_WIDGET(pending->win)))
+        pending_first_tab_cancel(pending->win);
+    else
+        pending_first_tab_flush(pending->win);
+    return FALSE;
+}
+
+static void on_pending_first_tab_destroy(GtkWidget* widget, FmMainWin* win)
+{
+    pending_first_tab_cancel(win);
+}
+
+static void pending_first_tab_schedule(FmMainWin* win, FmPath* path)
+{
+    PendingFirstTab* pending = g_new0(PendingFirstTab, 1);
+
+    pending->win = win;
+    pending->path = fm_path_ref(path);
+    /* the destroy notify is the net for a window that goes away without
+     * its "destroy" being seen here; flush/cancel steal the data, so it
+     * is not freed twice */
+    g_object_set_data_full(G_OBJECT(win), PENDING_FIRST_TAB_KEY, pending,
+                           (GDestroyNotify)pending_first_tab_free);
+    g_signal_connect(win, "destroy",
+                     G_CALLBACK(on_pending_first_tab_destroy), win);
+    /* default idle: the redraw of the shell (higher priority) goes first */
+    pending->source = g_idle_add(pending_first_tab_idle, pending);
+}
+
 FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
 {
     GtkAction *act;
 
     win = fm_main_win_new();
+    pcmanfm_timing("window created");
     gtk_window_set_default_size(GTK_WINDOW(win),
                                 app_config->win_width,
                                 app_config->win_height);
     if (app_config->maximized)
         gtk_window_maximize(GTK_WINDOW(win));
+    /* the shell first, with the folder already in the title and the
+     * location bar; the tab follows from an idle, after the first frame */
+    {
+        char* title = fm_path_display_basename(path);
+
+        fm_path_entry_set_path(win->location, path);
+        /* setting the path bar emits its "chdir", and there is no tab
+         * to navigate yet: the pre-fill is display only */
+        g_signal_handlers_block_by_func(win->path_bar, on_path_bar_chdir, win);
+        fm_path_bar_set_path(win->path_bar, path);
+        g_signal_handlers_unblock_by_func(win->path_bar, on_path_bar_chdir, win);
+        if (title)
+            gtk_window_set_title(GTK_WINDOW(win), title);
+        g_free(title);
+    }
     gtk_widget_show_all(GTK_WIDGET(win));
+    pcmanfm_timing("window shown (still without a tab)");
     g_signal_connect(win, "window-state-event", G_CALLBACK(on_window_state_event), win);
-    /* create new tab */
-    fm_tab_page_veil_next(); /* startup veil, if enabled: for every new window, not only the first */
-    fm_main_win_add_tab(win, path);
+    pending_first_tab_schedule(win, path);
+    pcmanfm_timing("first tab deferred to an idle");
     gtk_window_present(GTK_WINDOW(win));
+    pcmanfm_timing("window presented");
     /* set toolbar visibility and menu toggleables from config */
     act = gtk_ui_manager_get_action(win->ui, "/menubar/ViewMenu/Toolbar/ShowToolbar");
     gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(act), app_config->tb.visible);
@@ -6683,14 +6867,20 @@ static gboolean on_scroll_event(GtkWidget* w, GdkEventScroll* evt)
 
 static void on_reload(GtkAction* act, FmMainWin* win)
 {
-    FmTabPage* page = win->current_page;
+    FmTabPage* page;
+
+    pending_first_tab_flush(win);
+    page = win->current_page;
     fm_tab_page_reload(page);
 }
 
 #if FM_CHECK_VERSION(1, 0, 2)
 static void on_filter(GtkAction* act, FmMainWin* win)
 {
-    FmTabPage *page = win->current_page;
+    FmTabPage *page;
+
+    pending_first_tab_flush(win);
+    page = win->current_page;
     const char *old_filter = page->filter_pattern ? page->filter_pattern : "*";
     char *new_filter;
 

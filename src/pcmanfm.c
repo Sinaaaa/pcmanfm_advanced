@@ -921,6 +921,33 @@ static void register_bundled_fonts(void)
     }
 }
 
+/* ---- startup timing: PCMANFM_DEBUG_TIMING=1 pcmanfm ----
+ * One line per stage on stderr: the time since the first stage and since
+ * the stage before it, so a slow opening can be blamed on a stage instead
+ * of on the whole program. Off (and free, one cached getenv) unless the
+ * variable is set. */
+void pcmanfm_timing(const char* stage)
+{
+    static int enabled = -1;
+    static gint64 t0 = 0, last = 0;
+    gint64 now;
+
+    if (enabled < 0)
+    {
+        const char* e = g_getenv("PCMANFM_DEBUG_TIMING");
+
+        enabled = e && e[0] && e[0] != '0';
+    }
+    if (!enabled)
+        return;
+    now = g_get_monotonic_time();
+    if (!t0)
+        t0 = last = now;
+    g_printerr("[timing %7.1f ms, +%6.1f] %s\n",
+               (now - t0) / 1000.0, (now - last) / 1000.0, stage);
+    last = now;
+}
+
 int main(int argc, char** argv)
 {
     FmConfig* config;
@@ -936,7 +963,9 @@ int main(int argc, char** argv)
     textdomain ( GETTEXT_PACKAGE );
 #endif
 
+    pcmanfm_timing("main entered");
     register_bundled_fonts();
+    pcmanfm_timing("bundled fonts registered");
 
     /* initialize GTK+ and parse the command line arguments */
     if(G_UNLIKELY(!gtk_init_with_args(&argc, &argv, " ", opt_entries, GETTEXT_PACKAGE, &err)))
@@ -945,6 +974,8 @@ int main(int argc, char** argv)
         g_error_free(err);
         return 1;
     }
+
+    pcmanfm_timing("gtk_init done");
 
     /* ensure that there is only one instance of pcmanfm. */
     inst.prog_name = "pcmanfm";
@@ -963,6 +994,8 @@ int main(int argc, char** argv)
     case SINGLE_INST_SERVER: ; /* FIXME */
     }
 
+    pcmanfm_timing("single instance check done");
+
     if(pipe(signal_pipe) == 0)
     {
         GIOChannel* ch = g_io_channel_unix_new(signal_pipe[0]);
@@ -978,9 +1011,12 @@ int main(int argc, char** argv)
     }
 
     config = fm_app_config_new(); /* this automatically load libfm config file. */
+    pcmanfm_timing("libfm config created");
 
     fm_gtk_init(config);
+    pcmanfm_timing("fm_gtk_init done");
     install_file_ops_watch();
+    pcmanfm_timing("file ops watch installed");
 
 #if FM_CHECK_VERSION(1, 2, 0)
     /* register our modules */
@@ -999,12 +1035,17 @@ int main(int argc, char** argv)
 
     /* load pcmanfm-specific config file */
     fm_app_config_load_from_profile(FM_APP_CONFIG(config), profile);
+    pcmanfm_timing("profile config loaded");
     pcmanfm_apply_theme(); /* Preferences > Themes, before any window is made */
+    pcmanfm_timing("theme applied");
     pcmanfm_apply_fg_color();
+    pcmanfm_timing("foreground color applied");
     pcmanfm_apply_icon_theme();
+    pcmanfm_timing("icon theme applied");
     g_signal_connect(config, "changed::saved_search", G_CALLBACK(on_config_changed), NULL);
 
     /* the main part */
+    pcmanfm_timing("entering pcmanfm_run");
     if(pcmanfm_run(gdk_screen_get_number(gdk_screen_get_default())))
     {
         first_run = FALSE;
@@ -1012,6 +1053,7 @@ int main(int argc, char** argv)
 #if !GTK_CHECK_VERSION(3, 6, 0)
         GDK_THREADS_ENTER();
 #endif
+        pcmanfm_timing("entering gtk_main (the window should be up)");
         gtk_main();
         /* g_debug("main loop ended"); */
 #if !GTK_CHECK_VERSION(3, 6, 0)

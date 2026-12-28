@@ -53,6 +53,7 @@
 
 extern gint fm_zoom_sizes[4]; /* app-config.c: icon sizes of the S / M / XL / XXL buttons */
 extern gint fm_side_pane_padding; /* app-config.c: extra row padding of the side pane, 0..50 */
+extern void pcmanfm_timing(const char* stage); /* pcmanfm.c: PCMANFM_DEBUG_TIMING=1 */
 
 /* Additional entries for FmFileMenu popup */
 /* it is also used for FmSidePane context menu popup */
@@ -9110,16 +9111,19 @@ static void on_side_width_changed(FmAppConfig* cfg, FmTabPage* page)
  * the file-view bars styled by fm_scrollbar_style(). */
 static void side_scrollbar_no_border(GtkWidget* bar)
 {
-    GtkCssProvider* css = gtk_css_provider_new();
+    static GtkCssProvider* css = NULL; /* constant CSS: made once, kept */
 
-    gtk_css_provider_load_from_data(css,
-        "scrollbar, scrollbar contents, scrollbar trough {"
-        " background-color: @theme_base_color; background-image: none;"
-        " border: none; box-shadow: none; outline: none; }", -1, NULL);
+    if (!css)
+    {
+        css = gtk_css_provider_new();
+        gtk_css_provider_load_from_data(css,
+            "scrollbar, scrollbar contents, scrollbar trough {"
+            " background-color: @theme_base_color; background-image: none;"
+            " border: none; box-shadow: none; outline: none; }", -1, NULL);
+    }
     /* above the user's gtk.css, too */
     gtk_style_context_add_provider(gtk_widget_get_style_context(bar), GTK_STYLE_PROVIDER(css),
                                    GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
-    g_object_unref(css);
 }
 
 static void side_solid_scrollbar(GtkWidget* w, gpointer data)
@@ -9146,6 +9150,7 @@ static void fm_tab_page_init(FmTabPage *page)
     AtkRelation *relation;
     FmSidePaneMode mode = app_config->side_pane_mode;
 
+    pcmanfm_timing("tab page init begins");
     icon_square_install_hook();
     name_trunc_install_hooks(); /* once; must run before the first folder view is created */
     cut_watch_install(); /* once */
@@ -9172,6 +9177,7 @@ static void fm_tab_page_init(FmTabPage *page)
                      G_CALLBACK(on_home_path_changed), page->side_pane);
 #endif
     /* TODO: add a close button to side pane */
+    pcmanfm_timing("side pane created and labelled");
     gtk_paned_add1(paned, GTK_WIDGET(page->side_pane));
     focus_chain = g_list_prepend(focus_chain, page->side_pane);
 
@@ -9206,6 +9212,7 @@ static void fm_tab_page_init(FmTabPage *page)
     page->views = GTK_BOX(gtk_hbox_new(TRUE, 4));
     gtk_box_pack_start(page->views, view_pane_new(folder_view), TRUE, TRUE, 0);
     gtk_paned_add2(paned, GTK_WIDGET(page->views));
+    pcmanfm_timing("folder view created");
     veil_apply(page);
     /* rebuild the view after a drag-and-drop ends; see schedule_drop_rebuild() */
     _attach_drag_end(GTK_WIDGET(page->views), page);    
@@ -9279,6 +9286,7 @@ static void fm_tab_page_init(FmTabPage *page)
     //if(fm_folder_view_is_loaded(folder_view))
     //    on_folder_view_loaded(folder_view, fm_folder_view_get_cwd(folder_view), page);
     page->busy = FALSE;
+    pcmanfm_timing("tab page init done");
 }
 
 FmTabPage *fm_tab_page_new(FmPath* path)
