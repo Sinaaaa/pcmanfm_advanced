@@ -157,6 +157,8 @@ void fm_main_win_apply_search_keys(void);
 static void on_extract_to_subfolder(GtkAction* act, FmMainWin* win);
 static void on_copy_file_name(GtkAction* act, FmMainWin* win);
 static void on_empty_trash(GtkAction* act, FmMainWin* win);
+static gboolean on_trash_button_press(GtkWidget* w, GdkEventButton* evt, FmMainWin* win);
+static gboolean on_trash_popup_menu(GtkWidget* w, FmMainWin* win);
 static void on_ctx_properties(GtkAction* act, FmMainWin* win);
 static void on_extract_here(GtkAction* act, FmMainWin* win);
 static void on_compress(GtkAction* act, FmMainWin* win);
@@ -2826,10 +2828,78 @@ static void on_go_menu_show(GtkWidget* menu, FmMainWin* win)
         ctx_update_location_actions(win, win->folder_view);
 }
 
-/* right-click menu on empty space in the trash can; libfm asks for the confirmation itself */
+/* right-click menu on empty space in the trash can, and on the trash can in
+ * the toolbar below; libfm asks for the confirmation itself */
 static void on_empty_trash(GtkAction* act, FmMainWin* win)
 {
     fm_empty_trash(GTK_WINDOW(win));
+}
+
+/* ---- right click on the trash can in the toolbar ----
+ * One entry, "Empty Trash Can", made fresh for every popup and tagged
+ * like the other right click menus (ctx_tag_menu()), so the context menu
+ * style covers it. It is always usable, shown folder or not: the button
+ * is the trash can. Destroyed from an idle, as the side pane menu is:
+ * selection-done comes before the entry is activated. */
+static gboolean trash_menu_destroy_idle(gpointer menu)
+{
+    gtk_widget_destroy(GTK_WIDGET(menu));
+    return G_SOURCE_REMOVE;
+}
+
+static void on_trash_menu_selection_done(GtkMenu* menu, gpointer unused)
+{
+    GtkWidget* widget = gtk_menu_get_attach_widget(menu);
+
+    if (widget) /* it may be gone already, and detached with it */
+        g_object_weak_unref(G_OBJECT(widget), (GWeakNotify)gtk_menu_detach, menu);
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, trash_menu_destroy_idle,
+                    g_object_ref(menu), (GDestroyNotify)g_object_unref);
+}
+
+static void on_trash_menu_empty(GtkMenuItem* item, FmMainWin* win)
+{
+    on_empty_trash(NULL, win);
+}
+
+static void trash_menu_show(GtkWidget* w, FmMainWin* win, GdkEvent* ev)
+{
+    GtkWidget* menu = gtk_menu_new();
+    GtkWidget* item = gtk_menu_item_new_with_mnemonic(
+                          g_dgettext("libfm", "_Empty Trash Can"));
+
+    g_signal_connect(item, "activate", G_CALLBACK(on_trash_menu_empty), win);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    gtk_widget_show_all(menu);
+    ctx_tag_menu(menu, menu);
+    gtk_menu_attach_to_widget(GTK_MENU(menu), w, NULL);
+    /* the button may be destroyed while the menu is up, detach then */
+    g_object_weak_ref(G_OBJECT(w), (GWeakNotify)gtk_menu_detach, menu);
+    g_signal_connect(menu, "selection-done",
+                     G_CALLBACK(on_trash_menu_selection_done), NULL);
+#if GTK_CHECK_VERSION(3, 22, 0)
+    gtk_menu_popup_at_widget(GTK_MENU(menu), w, GDK_GRAVITY_SOUTH_WEST,
+                             GDK_GRAVITY_NORTH_WEST, ev);
+#else
+    gtk_menu_popup(GTK_MENU(menu), NULL, NULL, NULL, NULL,
+                   ev ? ev->button.button : 0,
+                   ev ? ev->button.time : GDK_CURRENT_TIME);
+#endif
+}
+
+static gboolean on_trash_button_press(GtkWidget* w, GdkEventButton* evt, FmMainWin* win)
+{
+    if (evt->type != GDK_BUTTON_PRESS || evt->button != 3)
+        return FALSE; /* left click still opens the trash can */
+    trash_menu_show(w, win, (GdkEvent*)evt);
+    return TRUE;
+}
+
+/* the menu key and Shift+F10, with the button focused */
+static gboolean on_trash_popup_menu(GtkWidget* w, FmMainWin* win)
+{
+    trash_menu_show(w, win, NULL);
+    return TRUE;
 }
 
 /* the names of the selected files, one per line */
@@ -3570,6 +3640,20 @@ static void fm_main_win_init(FmMainWin *win)
     /* FIXME: should make these optional */
     gtk_toolbar_set_icon_size(win->toolbar, GTK_ICON_SIZE_SMALL_TOOLBAR);
     gtk_toolbar_set_style(win->toolbar, GTK_TOOLBAR_ICONS);
+    {   /* right click on the trash can: "Empty Trash Can". The press
+         * lands on the button inside the tool item, so hook that. */
+        GtkWidget* trash_item = gtk_ui_manager_get_widget(ui, "/toolbar/Trash");
+        GtkWidget* trash_btn = trash_item && GTK_IS_BIN(trash_item)
+            ? gtk_bin_get_child(GTK_BIN(trash_item)) : NULL;
+
+        if (trash_btn)
+        {
+            g_signal_connect(trash_btn, "button-press-event",
+                             G_CALLBACK(on_trash_button_press), win);
+            g_signal_connect(trash_btn, "popup-menu",
+                             G_CALLBACK(on_trash_popup_menu), win);
+        }
+    }
 
 #if FM_CHECK_VERSION(1, 2, 0)
     /* create history button after 'Prev' and add a popup menu to it */
