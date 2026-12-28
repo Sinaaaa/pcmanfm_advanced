@@ -970,6 +970,13 @@ int main(int argc, char** argv)
 #endif
 
     pcmanfm_timing("main entered");
+
+    /* an exported but blank GIO_USE_VFS makes GIO try to load a
+     * module named "" during gtk_init; empty is never a valid
+     * module list, so drop it. A real value is left alone. */
+    if (g_getenv("GIO_USE_VFS") && !*g_getenv("GIO_USE_VFS"))
+        g_unsetenv("GIO_USE_VFS");
+
     register_bundled_fonts();
     pcmanfm_timing("bundled fonts registered");
 

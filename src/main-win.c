@@ -6001,6 +6001,84 @@ static void pending_first_tab_schedule(FmMainWin* win, FmPath* path)
     pending->source = g_idle_add(pending_first_tab_idle, pending);
 }
 
+/* first-frame timing: where in the presented-to-tab-idle gap the
+ * shell actually paints. Only the first window counts. */
+static gboolean on_first_window_draw(GtkWidget* widget, cairo_t* cr, gpointer data)
+{
+    static gboolean done = FALSE;
+
+    (void)widget; (void)cr; (void)data;
+    if (!done)
+    {
+        done = TRUE;
+        pcmanfm_timing("first window draw done");
+    }
+    return FALSE;
+}
+
+static gboolean on_first_window_draw_begins(GtkWidget* widget, cairo_t* cr, gpointer data)
+{
+    static gboolean done = FALSE;
+
+    (void)widget; (void)cr; (void)data;
+    if (!done)
+    {
+        done = TRUE;
+        pcmanfm_timing("first window draw begins");
+    }
+    return FALSE;
+}
+
+static gboolean on_first_window_map(GtkWidget* widget, GdkEvent* event, gpointer data)
+{
+    static gboolean done = FALSE;
+
+    (void)widget; (void)event; (void)data;
+    if (!done)
+    {
+        done = TRUE;
+        pcmanfm_timing("first window mapped");
+    }
+    return FALSE;
+}
+
+static gboolean on_shell_part_draw_begins(GtkWidget* widget, cairo_t* cr, gpointer data)
+{
+    (void)cr;
+    pcmanfm_timing((const char*)data);
+    g_signal_handlers_disconnect_by_func(widget,
+        G_CALLBACK(on_shell_part_draw_begins), data);
+    g_free(data);
+    return FALSE;
+}
+
+static gboolean on_shell_part_draw_done(GtkWidget* widget, cairo_t* cr, gpointer data)
+{
+    (void)cr;
+    pcmanfm_timing((const char*)data);
+    g_signal_handlers_disconnect_by_func(widget,
+        G_CALLBACK(on_shell_part_draw_done), data);
+    g_free(data);
+    return FALSE;
+}
+
+#define FIRST_FRAME_PHASE(name, label) \
+    static void name(GdkFrameClock* clock, gpointer data) \
+    { \
+        static gboolean done = FALSE; \
+        (void)clock; (void)data; \
+        if (!done) \
+        { \
+            done = TRUE; \
+            pcmanfm_timing(label); \
+        } \
+    }
+FIRST_FRAME_PHASE(on_first_frame_before_paint, "first frame before-paint")
+FIRST_FRAME_PHASE(on_first_frame_layout, "first frame layout")
+FIRST_FRAME_PHASE(on_first_frame_paint, "first frame paint")
+FIRST_FRAME_PHASE(on_first_frame_after_paint, "first frame after-paint")
+#undef FIRST_FRAME_PHASE
+
 /* gtk_widget_show_all() on the window, part by part, so the timing
  * says which part of the shell realizes slowly. Same end state. */
 static void show_shell_timed(FmMainWin* win)
@@ -6069,7 +6147,76 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
         g_free(title);
     }
     pcmanfm_timing("shell pre-filled");
+    g_signal_connect(win, "draw",
+                     G_CALLBACK(on_first_window_draw_begins), NULL);
+    g_signal_connect_after(win, "draw",
+                           G_CALLBACK(on_first_window_draw), NULL);
+    g_signal_connect(win, "map-event",
+                     G_CALLBACK(on_first_window_map), NULL);
+    {
+        GtkWidget* vbox = gtk_bin_get_child(GTK_BIN(win));
+        GList* children = (vbox && GTK_IS_CONTAINER(vbox))
+            ? gtk_container_get_children(GTK_CONTAINER(vbox)) : NULL;
+        GList* l;
+        int i = 0;
+
+        for (l = children; l; l = l->next, i++)
+        {
+            GtkWidget* child = GTK_WIDGET(l->data);
+
+            g_signal_connect(child, "draw",
+                G_CALLBACK(on_shell_part_draw_begins),
+                g_strdup_printf("shell part %d (%s) draw begins",
+                                i, G_OBJECT_TYPE_NAME(child)));
+            g_signal_connect_after(child, "draw",
+                G_CALLBACK(on_shell_part_draw_done),
+                g_strdup_printf("shell part %d (%s) draw done",
+                                i, G_OBJECT_TYPE_NAME(child)));
+        }
+        g_list_free(children);
+    }
+    {
+        GList* items = gtk_container_get_children(GTK_CONTAINER(win->toolbar));
+        GList* l;
+        int i = 0;
+
+        for (l = items; l; l = l->next, i++)
+        {
+            GtkWidget* item = GTK_WIDGET(l->data);
+            const char* name = GTK_IS_TOOL_BUTTON(item)
+                ? gtk_tool_button_get_icon_name(GTK_TOOL_BUTTON(item)) : NULL;
+
+            if (!name && GTK_IS_TOOL_BUTTON(item))
+                name = gtk_tool_button_get_label(GTK_TOOL_BUTTON(item));
+            g_signal_connect(item, "draw",
+                G_CALLBACK(on_shell_part_draw_begins),
+                g_strdup_printf("toolbar item %d (%s %s) draw begins",
+                                i, G_OBJECT_TYPE_NAME(item),
+                                name ? name : "-"));
+            g_signal_connect_after(item, "draw",
+                G_CALLBACK(on_shell_part_draw_done),
+                g_strdup_printf("toolbar item %d (%s %s) draw done",
+                                i, G_OBJECT_TYPE_NAME(item),
+                                name ? name : "-"));
+        }
+        g_list_free(items);
+    }
     show_shell_timed(win);
+    {
+        GdkFrameClock* clock = gtk_widget_get_frame_clock(GTK_WIDGET(win));
+
+        if (clock)
+        {
+            g_signal_connect(clock, "before-paint",
+                             G_CALLBACK(on_first_frame_before_paint), NULL);
+            g_signal_connect(clock, "layout",
+                             G_CALLBACK(on_first_frame_layout), NULL);
+            g_signal_connect(clock, "paint",
+                             G_CALLBACK(on_first_frame_paint), NULL);
+            g_signal_connect(clock, "after-paint",
+                             G_CALLBACK(on_first_frame_after_paint), NULL);
+        }
+    }
     pcmanfm_timing("window shown (still without a tab)");
     g_signal_connect(win, "window-state-event", G_CALLBACK(on_window_state_event), win);
     pending_first_tab_schedule(win, path);
