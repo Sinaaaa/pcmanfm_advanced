@@ -5962,6 +5962,8 @@ static gboolean pending_first_tab_cancel(FmMainWin* win)
 
     if (!pending)
         return FALSE;
+    if (pending->source)
+        g_source_remove(pending->source);
     pending_first_tab_free(pending);
     return TRUE;
 }
@@ -5997,8 +5999,9 @@ static void pending_first_tab_schedule(FmMainWin* win, FmPath* path)
                            (GDestroyNotify)pending_first_tab_free);
     g_signal_connect(win, "destroy",
                      G_CALLBACK(on_pending_first_tab_destroy), win);
-    /* default idle: the redraw of the shell (higher priority) goes first */
-    pending->source = g_idle_add(pending_first_tab_idle, pending);
+    /* a timeout, not an idle: give the toolbar a frame to paint
+     * before the tab layout grabs the main loop */
+    pending->source = g_timeout_add(40, pending_first_tab_idle, pending);
 }
 
 /* first-frame timing: where in the presented-to-tab-idle gap the
@@ -6134,8 +6137,8 @@ static void on_toolbar_defer_after_paint(GdkFrameClock* clock, gpointer data)
 
     g_signal_handlers_disconnect_by_func(clock,
         G_CALLBACK(on_toolbar_defer_after_paint), data);
-    /* a timeout, not an idle: idles starve while the folder loads */
-    g_timeout_add(10, show_toolbar_idle, g_object_ref(win));
+    /* show it now: it paints in the next frame, before the tab */
+    show_toolbar_idle(g_object_ref(win));
 }
 
 static gboolean window_icon_idle(gpointer data)
@@ -6143,7 +6146,10 @@ static gboolean window_icon_idle(gpointer data)
     FmMainWin* win = FM_MAIN_WIN(data);
 
     if (!gtk_widget_in_destruction(GTK_WIDGET(win)))
+    {
         gtk_window_set_icon_name(GTK_WINDOW(win), "folder");
+        pcmanfm_timing("window icon set (deferred)");
+    }
     g_object_unref(win);
     return FALSE;
 }
@@ -6251,7 +6257,10 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
     pcmanfm_timing("first tab deferred to an idle");
     gtk_window_present(GTK_WINDOW(win));
     pcmanfm_timing("window presented");
-    g_idle_add_full(G_PRIORITY_LOW, window_icon_idle, g_object_ref(win), NULL);
+    /* a timeout, not a low idle: low idles run while the frame
+     * clock waits for vsync, and setting the icon name pays the
+     * first icon-theme load, blocking the toolbar frame */
+    g_timeout_add(500, window_icon_idle, g_object_ref(win));
     /* set toolbar visibility and menu toggleables from config */
     act = gtk_ui_manager_get_action(win->ui, "/menubar/ViewMenu/Toolbar/ShowToolbar");
     gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(act), app_config->tb.visible);
