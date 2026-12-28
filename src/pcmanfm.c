@@ -977,6 +977,14 @@ int main(int argc, char** argv)
     if (g_getenv("GIO_USE_VFS") && !*g_getenv("GIO_USE_VFS"))
         g_unsetenv("GIO_USE_VFS");
 
+    /* GTK reads its settings through GSettings during gtk_init,
+     * and the dconf round trip costs about 106 ms here. The app
+     * applies its own theme, icon theme and fonts from its own
+     * config, so schema defaults are fine for the rest. An
+     * explicitly set backend is left alone. */
+    if (!g_getenv("GSETTINGS_BACKEND"))
+        g_setenv("GSETTINGS_BACKEND", "memory", TRUE);
+
     register_bundled_fonts();
     pcmanfm_timing("bundled fonts registered");
 
