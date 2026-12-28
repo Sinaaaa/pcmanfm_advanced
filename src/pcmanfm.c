@@ -799,7 +799,7 @@ static void apply_dialog_colors(void)
     GError* err = NULL;
     const char* css =
         "dialog.background, messagedialog.background { background-color: @theme_bg_color; color: @theme_fg_color; }"
-        "dialog .dialog-action-area, messagedialog .dialog-action-area { background-color: @theme_bg_color; border-top: 1px solid alpha(@theme_fg_color, 0.15); }"
+        "dialog .dialog-action-area, messagedialog .dialog-action-area { background-color: @theme_bg_color; border-top-style: none; border-top-width: 0; box-shadow: none; }"
         "dialog headerbar, messagedialog headerbar { background-color: @theme_bg_color; color: @theme_fg_color; border-color: alpha(@theme_fg_color, 0.2); }"
         "dialog button, messagedialog button { background-color: mix(@theme_bg_color, @theme_fg_color, 0.06); background-image: none; color: @theme_fg_color; box-shadow: none; text-shadow: none; border-color: alpha(@theme_fg_color, 0.25); }"
         "dialog button:hover, messagedialog button:hover { background-color: mix(@theme_bg_color, @theme_fg_color, 0.12); }"
