@@ -6165,30 +6165,6 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
         g_free(title);
     }
     pcmanfm_timing("shell pre-filled");
-    if (app_config->tb.visible)
-    {
-        /* the toolbar icons are the first frame's biggest cost:
-         * Adwaita loading and SVG renders. Keep the strip's height,
-         * show the toolbar itself after the first frame. */
-        GtkWidget* wrap = gtk_widget_get_ancestor(GTK_WIDGET(win->toolbar),
-                                                  GTK_TYPE_SCROLLED_WINDOW);
-        gint min_h = 0, nat_h = 0;
-
-        if (wrap)
-            gtk_widget_get_preferred_height(wrap, &min_h, &nat_h);
-        gtk_widget_hide(GTK_WIDGET(win->toolbar));
-        if (wrap)
-        {
-            /* clip_wrap bound the wrapper's visibility to the
-             * toolbar's; undo that half, reserve the height */
-            gtk_widget_show(wrap);
-            if (nat_h > 0)
-                gtk_widget_set_size_request(wrap, -1, nat_h);
-        }
-        g_idle_add_full(G_PRIORITY_LOW, show_toolbar_idle,
-                        g_object_ref(win), NULL);
-        pcmanfm_timing("toolbar deferred past first frame");
-    }
     g_signal_connect(win, "draw",
                      G_CALLBACK(on_first_window_draw_begins), NULL);
     g_signal_connect_after(win, "draw",
@@ -6285,6 +6261,39 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
     gtk_widget_hide(GTK_WIDGET(win->path_bar));
     act = gtk_ui_manager_get_action(win->ui, "/menubar/ViewMenu/PathMode/PathEntry");
     gtk_radio_action_set_current_value(GTK_RADIO_ACTION(act), app_config->pathbar_mode_buttons);
+    if (app_config->tb.visible)
+    {
+        /* the toolbar icons are the first frame's biggest cost:
+         * Adwaita loading and SVG renders. Hide the toolbar now
+         * that the config toggles above have had their say, keep
+         * the strip's height, show it after the first frame. */
+        GtkWidget* wrap = gtk_widget_get_ancestor(GTK_WIDGET(win->toolbar),
+                                                  GTK_TYPE_SCROLLED_WINDOW);
+        GtkWidget* loc_item = gtk_widget_get_ancestor(GTK_WIDGET(win->location),
+                                                      GTK_TYPE_TOOL_ITEM);
+        gint min_h = 0, nat_h = 0;
+        gint reserve = (fm_toolbar_icon_size > 0 ? fm_toolbar_icon_size : 24) + 8;
+
+        /* reserve height from the location item: measuring the
+         * whole toolbar loads the first icon */
+        if (loc_item)
+        {
+            gtk_widget_get_preferred_height(loc_item, &min_h, &nat_h);
+            if (nat_h + 4 > reserve)
+                reserve = nat_h + 4;
+        }
+        gtk_widget_hide(GTK_WIDGET(win->toolbar));
+        if (wrap)
+        {
+            /* clip_wrap bound the wrapper's visibility to the
+             * toolbar's; undo that half, reserve the height */
+            gtk_widget_show(wrap);
+            gtk_widget_set_size_request(wrap, -1, reserve);
+        }
+        g_idle_add_full(G_PRIORITY_LOW, show_toolbar_idle,
+                        g_object_ref(win), NULL);
+        pcmanfm_timing("toolbar deferred past first frame");
+    }
     return win;
 }
 
