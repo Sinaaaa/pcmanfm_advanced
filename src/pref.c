@@ -1564,7 +1564,11 @@ static void init_fixed_new_tab_row(GtkBuilder* builder)
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     check = gtk_check_button_new_with_mnemonic(_("Enable _fixed new tab locations"));
     gtk_widget_set_tooltip_text(check, _("On: New Tab (Ctrl+T, the menu and the toolbar button) "
-                                         "opens the folder below instead of the current folder."));
+                                         "opens the folder below instead of the current folder. "
+                                         "Unmounting or ejecting removable media in the side pane "
+                                         "then also moves a view showing it to that folder "
+                                         "instead of closing the window; with this off, such a "
+                                         "view goes home instead of closing."));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_fixed_new_tab);
     gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
 
@@ -1575,9 +1579,11 @@ static void init_fixed_new_tab_row(GtkBuilder* builder)
     gtk_entry_set_text(GTK_ENTRY(entry),
                        fm_new_tab_location && fm_new_tab_location[0]
                            ? fm_new_tab_location : fm_get_home_dir());
-    gtk_widget_set_tooltip_text(entry, _("Folder a new tab opens in. Empty, or the home folder "
-                                         "itself, means the home folder. A leading ~/ means "
-                                         "the home folder too."));
+    gtk_widget_set_tooltip_text(entry, _("Folder a new tab opens in, and where a view showing "
+                                         "removable media goes when it is unmounted or ejected "
+                                         "in the side pane. Empty, or the home folder itself, "
+                                         "means the home folder. A leading ~/ means the home "
+                                         "folder too."));
     gtk_widget_set_hexpand(entry, TRUE);
     g_signal_connect(entry, "changed", G_CALLBACK(on_new_tab_location_changed), NULL);
     gtk_box_pack_start(GTK_BOX(sub), label, FALSE, FALSE, 0);

@@ -99,6 +99,10 @@ static void on_folder_start_loading(FmFolder* folder, FmTabPage* page);
 static void on_folder_finish_loading(FmFolder* folder, FmTabPage* page);
 static void on_folder_removed(FmFolder* folder, FmTabPage* page);
 static void on_folder_unmount(FmFolder* folder, FmTabPage* page);
+static gboolean side_unmount_land(FmFolder* folder, FmTabPage* page);
+static void on_side_places_item_popup(GtkTreeView* view, GtkUIManager* ui,
+                                      GtkActionGroup* act_grp, FmFileInfo* fi,
+                                      FmTabPage* page);
 static void on_folder_content_changed(FmFolder* folder, FmTabPage* page);
 static FmJobErrorAction on_folder_error(FmFolder* folder, GError* err, FmJobErrorSeverity severity, FmTabPage* page);
 
@@ -4422,9 +4426,13 @@ static gboolean on_folder_view_focus_in(GtkWidget *widget, GdkEvent *event, FmTa
 static FmJobErrorAction on_folder_error(FmFolder* folder, GError* err, FmJobErrorSeverity severity, FmTabPage* page)
 {
     GtkWindow* win = GTK_WINDOW(GET_MAIN_WIN(page));
-    if(err->domain == G_IO_ERROR)
+    if(err->domain == G_IO_ERROR && err->code == G_IO_ERROR_NOT_MOUNTED)
     {
-        if( err->code == G_IO_ERROR_NOT_MOUNTED && severity < FM_JOB_ERROR_CRITICAL )
+        /* unmounted from the side pane: move to the fixed location, and
+         * do not mount it again below */
+        if(side_unmount_land(folder, page))
+            return FM_JOB_CONTINUE;
+        if(severity < FM_JOB_ERROR_CRITICAL)
         {
             FmPath* path = fm_folder_get_path(folder);
             if(fm_mount_path(win, path, TRUE))
@@ -6228,6 +6236,7 @@ static void on_view_font_changed(FmAppConfig* cfg, FmTabPage* page)
  * are updated; each renderer is only hooked once. */
 #define SIDE_LABEL_HOOKED "fm-side-label-hooked"
 #define SIDE_EJECT_HIDDEN "fm-side-eject-hidden"
+#define SIDE_POPUP_HOOKED "fm-side-popup-hooked"
 #define SIDE_FONT_ATTACHED "fm-side-font"
 #define SIDE_DRAG_END_ATTACHED "fm-side-drag-end-attached"
 #define SIDE_YPAD_BASE "fm-side-ypad-base" /* original ypad + 1, so 0 is known too */
@@ -6547,6 +6556,699 @@ static void side_icon_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
 
 #define SIDE_ICON_HOOKED "fm-side-icon-hooked"
 
+/* ---- the side pane right click menu, without libfm's menu ----
+ * libfm builds its own popup for a right click in the places view and in
+ * the directory tree, and only lets us add the Open entries to it (the
+ * item-popup signal, _update_sidepane_popup() below): its font is not the
+ * context menu font and its place is not the pointer. So with "classic
+ * right click menu" off the right button (and the menu key / Shift+F10)
+ * is taken here, before the view's own handler, and our menu is shown
+ * instead: the Open entries, and what libfm's menu had for the row (a
+ * bookmark, a volume, a mount, the trash). It is tagged like the file
+ * view menu (fm_main_win_ctx_menu_tag(), main-win.c), so the context menu
+ * style in Preferences > Display covers it too.
+ * Bookmarks cannot be dragged (see the drag source above), so besides
+ * Move Up and Move Down there are moves of 5 and of 20 places; a move
+ * that would go past the end lands on the first/last bookmark instead.
+ * The row is read when the menu is made and what the entries need is
+ * copied into the context below (the bookmark is looked up again by name
+ * and path when an entry is used), so the menu does not depend on the
+ * row still being there. */
+static void side_unmount_note(FmPath* path); /* below, with on_folder_unmount() */
+
+#define SIDE_MENU_ATTACHED "fm-side-menu-attached"
+#define SIDE_MENU_ACTION   "fm-side-menu-action"
+#define SIDE_MENU_CTX      "fm-side-menu-ctx"
+
+enum SideMenuAction
+{
+    SIDE_MENU_NEW_TAB,
+    SIDE_MENU_NEW_WIN,
+    SIDE_MENU_TERMINAL,
+    SIDE_MENU_RENAME_BM,
+    SIDE_MENU_REMOVE_BM,
+    SIDE_MENU_MOVE_BM_UP,
+    SIDE_MENU_MOVE_BM_UP_5,
+    SIDE_MENU_MOVE_BM_UP_20,
+    SIDE_MENU_MOVE_BM_DOWN,
+    SIDE_MENU_MOVE_BM_DOWN_5,
+    SIDE_MENU_MOVE_BM_DOWN_20,
+    SIDE_MENU_MOUNT,
+    SIDE_MENU_UNMOUNT,
+    SIDE_MENU_EJECT,
+    SIDE_MENU_FORMAT,
+    SIDE_MENU_EMPTY_TRASH
+};
+
+struct SideMenuCtx
+{
+    gint ref_count;
+    FmTabPage* page;    /* weak: the tab may go while the menu is up */
+    GtkWidget* view;    /* weak, ditto */
+    FmPath* path;       /* the folder of the row, when it is one */
+    gboolean is_bookmark;
+    gboolean is_trash;
+    gboolean is_volume;
+    gboolean is_mount;
+    FmBookmarks* bookmarks;     /* bookmark rows */
+    FmPlacesModel* places_model;
+    FmPath* bookmark_path;
+    char* bookmark_name;
+    gint bookmark_index;        /* among the bookmarks, when the menu was made */
+    gint bookmark_count;
+    GVolume* volume;            /* volume rows */
+    GMount* mount;              /* mount rows, and mounted volumes */
+    char* device;               /* volume rows that can be formatted */
+    gint x, y;                  /* where the menu goes, screen coordinates */
+};
+
+static void on_side_menu_activate(GtkMenuItem* item, struct SideMenuCtx* ctx);
+
+static void side_menu_ctx_ref(struct SideMenuCtx* ctx)
+{
+    ctx->ref_count++;
+}
+
+static void side_menu_ctx_unref(struct SideMenuCtx* ctx)
+{
+    if (--ctx->ref_count > 0)
+        return;
+    if (ctx->page)
+        g_object_remove_weak_pointer(G_OBJECT(ctx->page), (gpointer*)&ctx->page);
+    if (ctx->view)
+        g_object_remove_weak_pointer(G_OBJECT(ctx->view), (gpointer*)&ctx->view);
+    if (ctx->path)
+        fm_path_unref(ctx->path);
+    if (ctx->bookmarks)
+        g_object_unref(ctx->bookmarks);
+    if (ctx->places_model)
+        g_object_unref(ctx->places_model);
+    if (ctx->bookmark_path)
+        fm_path_unref(ctx->bookmark_path);
+    g_free(ctx->bookmark_name);
+    if (ctx->volume)
+        g_object_unref(ctx->volume);
+    if (ctx->mount)
+        g_object_unref(ctx->mount);
+    g_free(ctx->device);
+    g_free(ctx);
+}
+
+static FmMainWin* side_menu_win(struct SideMenuCtx* ctx)
+{
+    GtkWidget* top = ctx->page ? gtk_widget_get_toplevel(GTK_WIDGET(ctx->page)) : NULL;
+
+    return top && IS_FM_MAIN_WIN(top) ? FM_MAIN_WIN(top) : NULL;
+}
+
+static GtkWindow* side_menu_parent(struct SideMenuCtx* ctx)
+{
+    FmMainWin* win = side_menu_win(ctx);
+
+    return win ? GTK_WINDOW(win) : NULL;
+}
+
+static void side_menu_add(GtkWidget* menu, const char* label, gboolean mnemonic,
+                          gboolean sensitive, enum SideMenuAction action,
+                          struct SideMenuCtx* ctx)
+{
+    GtkWidget* item = mnemonic ? gtk_menu_item_new_with_mnemonic(label)
+                               : gtk_menu_item_new_with_label(label);
+
+    g_object_set_data(G_OBJECT(item), SIDE_MENU_ACTION, GINT_TO_POINTER(action));
+    gtk_widget_set_sensitive(item, sensitive);
+    g_signal_connect(item, "activate", G_CALLBACK(on_side_menu_activate), ctx);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+}
+
+/* The bookmark of the menu, looked up again: it may have been moved,
+ * renamed or removed since the menu was made. The item belongs to the
+ * list, which the caller frees with side_menu_bookmark_list_free(). */
+static FmBookmarkItem* side_menu_bookmark(struct SideMenuCtx* ctx, gint* index,
+                                          GList** list_out)
+{
+    GList *list, *l;
+    FmBookmarkItem* found = NULL;
+    gint found_index = -1, i = 0;
+
+    *list_out = NULL;
+    if (index)
+        *index = -1;
+    if (!ctx->bookmarks || !ctx->bookmark_path)
+        return NULL;
+    list = fm_bookmarks_get_all(ctx->bookmarks);
+    *list_out = list;
+    for (l = list; l; l = l->next, i++)
+    {
+        FmBookmarkItem* item = (FmBookmarkItem*)l->data;
+
+        if (!item || !item->path || !fm_path_equal(item->path, ctx->bookmark_path) ||
+            g_strcmp0(item->name, ctx->bookmark_name) != 0)
+            continue;
+        if (i == ctx->bookmark_index)
+        {
+            found = item;
+            found_index = i;
+            break;
+        }
+        if (!found)
+        {
+            found = item;
+            found_index = i;
+        }
+    }
+    if (index)
+        *index = found_index;
+    return found;
+}
+
+static void side_menu_bookmark_list_free(GList* list)
+{
+    g_list_free_full(list, (GDestroyNotify)fm_bookmark_item_unref);
+}
+
+/* Move the bookmark @delta places, clamped to the first/last bookmark.
+ * The row of the places model is moved by hand too, as libfm's own Move
+ * Up/Down did: reordering the bookmarks does not move the row. */
+static void side_menu_bookmark_move(struct SideMenuCtx* ctx, gint delta)
+{
+    GList* list = NULL;
+    gint index = -1, count, target;
+    FmBookmarkItem* item = side_menu_bookmark(ctx, &index, &list);
+
+    if (!item)
+    {
+        side_menu_bookmark_list_free(list);
+        return;
+    }
+    count = (gint)g_list_length(list);
+    target = CLAMP(index + delta, 0, count - 1);
+    if (target != index)
+    {
+        if (ctx->places_model)
+        {
+            GtkTreeModel* model = GTK_TREE_MODEL(ctx->places_model);
+            GtkTreePath* sep = fm_places_model_get_separator_path(ctx->places_model);
+            gint sep_index = sep ? gtk_tree_path_get_indices(sep)[0] : -1;
+            GtkTreePath *src_path, *dest_path;
+            GtkTreeIter src, dest;
+
+            src_path = gtk_tree_path_new_from_indices(sep_index + 1 + index, -1);
+            dest_path = gtk_tree_path_new_from_indices(sep_index + 1 + target, -1);
+            if (sep_index >= 0 &&
+                gtk_tree_model_get_iter(model, &src, src_path) &&
+                gtk_tree_model_get_iter(model, &dest, dest_path))
+            {
+                FmPlacesItem* row = NULL;
+
+                gtk_tree_model_get(model, &src, FM_PLACES_MODEL_COL_INFO, &row, -1);
+                /* only the row of this bookmark: the list may have
+                 * changed under the menu */
+                if (row && fm_places_item_get_bookmark_item(row) &&
+                    fm_path_equal(fm_places_item_get_path(row), ctx->bookmark_path) &&
+                    g_strcmp0(fm_places_item_get_bookmark_item(row)->name,
+                              ctx->bookmark_name) == 0)
+                {
+                    if (target < index)
+                        gtk_list_store_move_before(GTK_LIST_STORE(model), &src, &dest);
+                    else
+                        gtk_list_store_move_after(GTK_LIST_STORE(model), &src, &dest);
+                }
+            }
+            gtk_tree_path_free(src_path);
+            gtk_tree_path_free(dest_path);
+            if (sep)
+                gtk_tree_path_free(sep);
+        }
+        fm_bookmarks_reorder(ctx->bookmarks, item, target);
+    }
+    side_menu_bookmark_list_free(list);
+}
+
+static void on_side_menu_activate(GtkMenuItem* item, struct SideMenuCtx* ctx)
+{
+    enum SideMenuAction action =
+        GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), SIDE_MENU_ACTION));
+    GtkWindow* parent;
+
+    /* the menu is destroyed from an idle (see below), which can run in
+     * the nested main loop of a dialog or of mounting: keep the context */
+    side_menu_ctx_ref(ctx);
+    parent = side_menu_parent(ctx);
+    switch (action)
+    {
+    case SIDE_MENU_NEW_TAB:
+        if (side_menu_win(ctx) && ctx->path)
+            fm_main_win_add_tab(side_menu_win(ctx), ctx->path);
+        break;
+    case SIDE_MENU_NEW_WIN:
+        if (side_menu_win(ctx) && ctx->path)
+            fm_main_win_add_win(side_menu_win(ctx), ctx->path);
+        break;
+    case SIDE_MENU_TERMINAL:
+        if (ctx->path)
+            pcmanfm_open_folder_in_terminal(parent, ctx->path);
+        break;
+    case SIDE_MENU_RENAME_BM:
+    {
+        GList* list = NULL;
+        FmBookmarkItem* bm = side_menu_bookmark(ctx, NULL, &list);
+
+        if (bm)
+        {
+            char* new_name = fm_get_user_input(parent,
+                                               g_dgettext("libfm", "Rename Bookmark Item"),
+                                               g_dgettext("libfm", "Enter a new name:"),
+                                               bm->name);
+
+            if (new_name)
+            {
+                if (strcmp(new_name, bm->name) != 0)
+                    fm_bookmarks_rename(ctx->bookmarks, bm, new_name);
+                g_free(new_name);
+            }
+        }
+        side_menu_bookmark_list_free(list);
+        break;
+    }
+    case SIDE_MENU_REMOVE_BM:
+    {
+        GList* list = NULL;
+        FmBookmarkItem* bm = side_menu_bookmark(ctx, NULL, &list);
+
+        if (bm)
+            fm_bookmarks_remove(ctx->bookmarks, bm);
+        side_menu_bookmark_list_free(list);
+        break;
+    }
+    case SIDE_MENU_MOVE_BM_UP:      side_menu_bookmark_move(ctx, -1);  break;
+    case SIDE_MENU_MOVE_BM_UP_5:    side_menu_bookmark_move(ctx, -5);  break;
+    case SIDE_MENU_MOVE_BM_UP_20:   side_menu_bookmark_move(ctx, -20); break;
+    case SIDE_MENU_MOVE_BM_DOWN:    side_menu_bookmark_move(ctx, 1);   break;
+    case SIDE_MENU_MOVE_BM_DOWN_5:  side_menu_bookmark_move(ctx, 5);   break;
+    case SIDE_MENU_MOVE_BM_DOWN_20: side_menu_bookmark_move(ctx, 20);  break;
+    case SIDE_MENU_MOUNT:
+        if (ctx->volume)
+        {
+            GMount* mnt = g_volume_get_mount(ctx->volume);
+
+            if (mnt)
+                g_object_unref(mnt); /* mounted meanwhile */
+            else
+                fm_mount_volume(parent, ctx->volume, TRUE);
+        }
+        break;
+    case SIDE_MENU_UNMOUNT:
+        if (ctx->mount)
+        {
+            if (ctx->path)
+                side_unmount_note(ctx->path);
+            fm_unmount_mount(parent, ctx->mount, TRUE);
+        }
+        break;
+    case SIDE_MENU_EJECT:
+        if (ctx->volume)
+        {
+            if (ctx->path)
+                side_unmount_note(ctx->path);
+            fm_eject_volume(parent, ctx->volume, TRUE);
+        }
+        break;
+    case SIDE_MENU_FORMAT:
+        if (ctx->device && fm_config->format_cmd && fm_config->format_cmd[0])
+        {
+            FmPath* path = fm_path_new_for_path(ctx->device);
+            FmPathList* paths = fm_path_list_new();
+
+            fm_path_list_push_tail(paths, path);
+            fm_path_unref(path);
+            fm_launch_command_simple(parent, NULL, 0, fm_config->format_cmd, paths);
+            fm_path_list_unref(paths);
+        }
+        break;
+    case SIDE_MENU_EMPTY_TRASH:
+        fm_empty_trash(parent);
+        break;
+    }
+    side_menu_ctx_unref(ctx);
+}
+
+static gboolean side_menu_destroy_idle(gpointer menu)
+{
+    gtk_widget_destroy(GTK_WIDGET(menu));
+    return G_SOURCE_REMOVE;
+}
+
+/* Not destroyed here: selection-done comes before the entry is activated,
+ * and the entry needs the context. An idle is soon enough. */
+static void on_side_menu_selection_done(GtkMenu* menu, gpointer unused)
+{
+    GtkWidget* widget = gtk_menu_get_attach_widget(menu);
+
+    if (widget) /* it may be gone already, and detached with it */
+        g_object_weak_unref(G_OBJECT(widget), (GWeakNotify)gtk_menu_detach, menu);
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, side_menu_destroy_idle,
+                    g_object_ref(menu), (GDestroyNotify)g_object_unref);
+}
+
+static void side_menu_position(GtkMenu* menu, gint* x, gint* y,
+                               gboolean* push_in, gpointer data)
+{
+    struct SideMenuCtx* ctx = data;
+    GtkRequisition min, nat;
+    GdkScreen* screen = gtk_widget_get_screen(GTK_WIDGET(menu));
+    GdkRectangle mon;
+    gint n;
+
+    gtk_widget_get_preferred_size(GTK_WIDGET(menu), &min, &nat);
+    *x = ctx->x;
+    *y = ctx->y;
+    n = gdk_screen_get_monitor_at_point(screen, *x, *y);
+    gdk_screen_get_monitor_geometry(screen, n, &mon);
+    if (*x + nat.width > mon.x + mon.width)
+        *x = mon.x + mon.width - nat.width;
+    if (*x < mon.x)
+        *x = mon.x;
+    if (*y + nat.height > mon.y + mon.height)
+        *y = mon.y + mon.height - nat.height;
+    if (*y < mon.y)
+        *y = mon.y;
+    *push_in = FALSE;
+}
+
+/* The menu for the row @it of @model, or NULL when the row has nothing
+ * to offer (a directory tree row that is not a folder yet, say). */
+static GtkWidget* side_menu_build(FmTabPage* page, GtkTreeView* view,
+                                  GtkTreeModel* model, GtkTreeIter* it,
+                                  GtkTreePath* row_path, gint x, gint y)
+{
+    struct SideMenuCtx* ctx = g_new0(struct SideMenuCtx, 1);
+    GtkWidget* menu;
+    gboolean have_specific = FALSE;
+
+    ctx->ref_count = 1;
+    ctx->page = page;
+    g_object_add_weak_pointer(G_OBJECT(page), (gpointer*)&ctx->page);
+    ctx->view = GTK_WIDGET(view);
+    g_object_add_weak_pointer(G_OBJECT(view), (gpointer*)&ctx->view);
+    ctx->x = x;
+    ctx->y = y;
+
+    if (FM_IS_PLACES_MODEL(model))
+    {
+        FmPlacesItem* item = NULL;
+        FmFileInfo* fi;
+        FmPath* item_path;
+
+        gtk_tree_model_get(model, it, FM_PLACES_MODEL_COL_INFO, &item, -1);
+        if (!item)
+        {
+            side_menu_ctx_unref(ctx);
+            return NULL;
+        }
+        fi = fm_places_item_get_info(item);
+        item_path = fm_places_item_get_path(item);
+        if (fi && fm_file_info_is_dir(fi) && item_path)
+            ctx->path = fm_path_ref(item_path);
+        switch (fm_places_item_get_type(item))
+        {
+        case FM_PLACES_ITEM_PATH:
+        {
+            FmBookmarkItem* bm = fm_places_item_get_bookmark_item(item);
+
+            if (bm)
+            {
+                GtkTreePath* sep =
+                    fm_places_model_get_separator_path(FM_PLACES_MODEL(model));
+                gint sep_index = sep ? gtk_tree_path_get_indices(sep)[0] : -1;
+
+                ctx->is_bookmark = TRUE;
+                ctx->bookmarks =
+                    g_object_ref(fm_places_model_get_bookmarks(FM_PLACES_MODEL(model)));
+                ctx->places_model = g_object_ref(FM_PLACES_MODEL(model));
+                ctx->bookmark_path = fm_path_ref(bm->path);
+                ctx->bookmark_name = g_strdup(bm->name);
+                ctx->bookmark_index =
+                    gtk_tree_path_get_indices(row_path)[0] - sep_index - 1;
+                ctx->bookmark_count =
+                    gtk_tree_model_iter_n_children(model, NULL) - sep_index - 1;
+                if (sep)
+                    gtk_tree_path_free(sep);
+                have_specific = TRUE;
+            }
+            else if (item_path && fm_path_is_trash_root(item_path))
+            {
+                ctx->is_trash = TRUE;
+                have_specific = TRUE;
+            }
+            break;
+        }
+        case FM_PLACES_ITEM_VOLUME:
+        {
+            GVolume* vol = fm_places_item_get_volume(item);
+
+            if (vol)
+            {
+                ctx->is_volume = TRUE;
+                ctx->volume = g_object_ref(vol);
+                ctx->mount = g_volume_get_mount(vol);
+                /* Format is for an unmounted local volume, and only
+                 * when a format command is set, as in libfm's menu */
+                if (!ctx->mount && fm_config->format_cmd && fm_config->format_cmd[0])
+                {
+                    char* device = g_volume_get_identifier(
+                        vol, G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE);
+
+                    if (device && device[0] == '/')
+                        ctx->device = device;
+                    else
+                        g_free(device);
+                }
+                have_specific = TRUE;
+            }
+            break;
+        }
+        case FM_PLACES_ITEM_MOUNT:
+        {
+            GMount* mnt = fm_places_item_get_mount(item);
+
+            ctx->is_mount = TRUE;
+            if (mnt)
+                ctx->mount = g_object_ref(mnt);
+            have_specific = TRUE;
+            break;
+        }
+        default:
+            break;
+        }
+        /* a mounted volume/mount: the root from the mount itself, the
+         * item's file info can still be empty (filled in by a job).
+         * This is also the path noted for on_folder_unmount(). */
+        if (!ctx->path && ctx->mount)
+        {
+            GFile* root = g_mount_get_root(ctx->mount);
+
+            if (root)
+            {
+                ctx->path = fm_path_new_for_gfile(root);
+                g_object_unref(root);
+            }
+        }
+    }
+    else if (FM_IS_DIR_TREE_MODEL(model))
+    {
+        FmFileInfo* fi = NULL;
+
+        gtk_tree_model_get(model, it, FM_DIR_TREE_MODEL_COL_INFO, &fi, -1);
+        if (fi && fm_file_info_is_dir(fi) && fm_file_info_get_path(fi))
+            ctx->path = fm_path_ref(fm_file_info_get_path(fi));
+    }
+
+    if (!ctx->path && !have_specific)
+    {
+        side_menu_ctx_unref(ctx);
+        return NULL;
+    }
+
+    menu = gtk_menu_new();
+    g_object_set_data_full(G_OBJECT(menu), SIDE_MENU_CTX, ctx,
+                           (GDestroyNotify)side_menu_ctx_unref);
+    if (ctx->path)
+    {
+        /* the labels of _update_sidepane_popup(), so the two menus read
+         * the same; [2] is the Search placeholder, whose label is NULL,
+         * Term is [3] */
+        side_menu_add(menu, _(folder_menu_actions[0].label), TRUE, TRUE,
+                      SIDE_MENU_NEW_TAB, ctx);
+        side_menu_add(menu, _(folder_menu_actions[1].label), TRUE, TRUE,
+                      SIDE_MENU_NEW_WIN, ctx);
+        if (pcmanfm_can_open_path_in_terminal(ctx->path))
+            side_menu_add(menu, _(folder_menu_actions[3].label), TRUE, TRUE,
+                          SIDE_MENU_TERMINAL, ctx);
+        if (have_specific)
+            gtk_menu_shell_append(GTK_MENU_SHELL(menu),
+                                  gtk_separator_menu_item_new());
+    }
+    if (ctx->is_bookmark)
+    {
+        gboolean up = ctx->bookmark_index > 0;
+        gboolean down = ctx->bookmark_index < ctx->bookmark_count - 1;
+
+        side_menu_add(menu, g_dgettext("libfm", "_Rename Bookmark Item"), TRUE, TRUE,
+                      SIDE_MENU_RENAME_BM, ctx);
+        side_menu_add(menu, g_dgettext("libfm", "Re_move from Bookmarks"), TRUE, TRUE,
+                      SIDE_MENU_REMOVE_BM, ctx);
+        side_menu_add(menu, g_dgettext("libfm", "Move Bookmark _Up"), TRUE, up,
+                      SIDE_MENU_MOVE_BM_UP, ctx);
+        side_menu_add(menu, _("Move Bookmark Up 5"), FALSE, up,
+                      SIDE_MENU_MOVE_BM_UP_5, ctx);
+        side_menu_add(menu, _("Move Bookmark Up 20"), FALSE, up,
+                      SIDE_MENU_MOVE_BM_UP_20, ctx);
+        side_menu_add(menu, g_dgettext("libfm", "Move Bookmark _Down"), TRUE, down,
+                      SIDE_MENU_MOVE_BM_DOWN, ctx);
+        side_menu_add(menu, _("Move Bookmark Down 5"), FALSE, down,
+                      SIDE_MENU_MOVE_BM_DOWN_5, ctx);
+        side_menu_add(menu, _("Move Bookmark Down 20"), FALSE, down,
+                      SIDE_MENU_MOVE_BM_DOWN_20, ctx);
+    }
+    else if (ctx->is_trash)
+    {
+        side_menu_add(menu, g_dgettext("libfm", "_Empty Trash Can"), TRUE, TRUE,
+                      SIDE_MENU_EMPTY_TRASH, ctx);
+    }
+    else if (ctx->is_volume)
+    {
+        if (ctx->mount)
+            side_menu_add(menu, g_dgettext("libfm", "_Unmount Volume"), TRUE,
+                          g_mount_can_unmount(ctx->mount), SIDE_MENU_UNMOUNT, ctx);
+        else
+            side_menu_add(menu, g_dgettext("libfm", "_Mount Volume"), TRUE,
+                          g_volume_can_mount(ctx->volume), SIDE_MENU_MOUNT, ctx);
+        if (g_volume_can_eject(ctx->volume))
+            side_menu_add(menu, g_dgettext("libfm", "_Eject Removable Media"), TRUE,
+                          TRUE, SIDE_MENU_EJECT, ctx);
+        if (ctx->device)
+            side_menu_add(menu, g_dgettext("libfm", "_Format Volume"), TRUE, TRUE,
+                          SIDE_MENU_FORMAT, ctx);
+    }
+    else if (ctx->is_mount)
+    {
+        side_menu_add(menu, g_dgettext("libfm", "_Unmount Volume"), TRUE,
+                      ctx->mount && g_mount_can_unmount(ctx->mount),
+                      SIDE_MENU_UNMOUNT, ctx);
+    }
+    gtk_widget_show_all(menu);
+    fm_main_win_ctx_menu_tag(menu);
+    return menu;
+}
+
+static gboolean side_menu_show(FmTabPage* page, GtkTreeView* view,
+                               GtkTreeModel* model, GtkTreeIter* it,
+                               GtkTreePath* row_path, gint x, gint y,
+                               guint button, guint32 time)
+{
+    GtkWidget* menu = side_menu_build(page, view, model, it, row_path, x, y);
+
+    if (!menu)
+        return FALSE;
+    gtk_menu_attach_to_widget(GTK_MENU(menu), GTK_WIDGET(view), NULL);
+    /* the view may be destroyed while the menu is up (unmounting does
+     * that), detach the menu then, as libfm did */
+    g_object_weak_ref(G_OBJECT(view), (GWeakNotify)gtk_menu_detach, menu);
+    g_signal_connect(menu, "selection-done",
+                     G_CALLBACK(on_side_menu_selection_done), NULL);
+    gtk_menu_popup(GTK_MENU(menu), NULL, NULL, side_menu_position,
+                   g_object_get_data(G_OBJECT(menu), SIDE_MENU_CTX), button, time);
+    return TRUE;
+}
+
+static gboolean on_side_menu_button_press(GtkWidget* widget, GdkEventButton* evt,
+                                          FmTabPage* page)
+{
+    GtkTreeView* view = GTK_TREE_VIEW(widget);
+    GtkTreeModel* model = gtk_tree_view_get_model(view);
+    GtkTreePath* path = NULL;
+    GtkTreeIter it;
+    GtkWidgetClass* parent_class;
+
+    if (fm_classic_context_menu || evt->button != 3 || !model)
+        return FALSE; /* libfm's menu */
+    if (!gtk_tree_view_get_path_at_pos(view, evt->x, evt->y, &path, NULL, NULL, NULL))
+        return FALSE; /* empty space: libfm shows nothing there either */
+    if (!gtk_tree_model_get_iter(model, &it, path) ||
+        (FM_IS_PLACES_MODEL(model) &&
+         fm_places_model_iter_is_separator(FM_PLACES_MODEL(model), &it)))
+    {
+        gtk_tree_path_free(path);
+        return FALSE;
+    }
+    /* the selection and the focus, as the view's own handler would do
+     * before showing its menu, but not that handler: it would show
+     * libfm's menu. The parent of both views is GtkTreeView. */
+    g_object_ref(page);
+    g_object_ref(widget);
+    g_object_ref(model);
+    parent_class = g_type_class_peek_parent(G_OBJECT_GET_CLASS(widget));
+    if (parent_class && parent_class->button_press_event)
+        parent_class->button_press_event(widget, evt);
+    side_menu_show(page, view, model, &it, path,
+                   (gint)evt->x_root, (gint)evt->y_root, 3, evt->time);
+    gtk_tree_path_free(path);
+    g_object_unref(model);
+    g_object_unref(widget);
+    g_object_unref(page);
+    return TRUE; /* also when the row had no menu: not libfm's either */
+}
+
+static gboolean on_side_menu_key_press(GtkWidget* widget, GdkEventKey* evt,
+                                       FmTabPage* page)
+{
+    GtkTreeView* view = GTK_TREE_VIEW(widget);
+    GtkTreeModel* model;
+    GtkTreeIter it;
+    GtkTreePath* path;
+    GtkTreeViewColumn* col;
+    GdkRectangle cell;
+    GtkWidget* top;
+    gint wx, wy, tx, ty, ox, oy, x, y;
+    guint mod = evt->state & gtk_accelerator_get_default_mod_mask();
+
+    if (fm_classic_context_menu)
+        return FALSE;
+    if (!((evt->keyval == GDK_KEY_Menu && !mod) ||
+          (evt->keyval == GDK_KEY_F10 && mod == GDK_SHIFT_MASK)))
+        return FALSE;
+    if (!gtk_tree_selection_get_selected(gtk_tree_view_get_selection(view),
+                                         &model, &it))
+        return FALSE;
+    if (FM_IS_PLACES_MODEL(model) &&
+        fm_places_model_iter_is_separator(FM_PLACES_MODEL(model), &it))
+        return FALSE;
+    path = gtk_tree_model_get_path(model, &it);
+    gtk_tree_view_scroll_to_cell(view, path, NULL, FALSE, 0, 0);
+    col = gtk_tree_view_get_column(view, 0);
+    gtk_tree_view_get_cell_area(view, path, col, &cell);
+    gtk_tree_view_convert_bin_window_to_widget_coords(view, cell.x, cell.y, &wx, &wy);
+    wx += cell.width / 2;
+    wy += cell.height;
+    top = gtk_widget_get_toplevel(widget);
+    if (top && gtk_widget_get_window(top) &&
+        gtk_widget_translate_coordinates(widget, top, wx, wy, &tx, &ty))
+    {
+        gdk_window_get_origin(gtk_widget_get_window(top), &ox, &oy);
+        x = ox + tx;
+        y = oy + ty;
+    }
+    else
+    {
+        x = wx;
+        y = wy;
+    }
+    side_menu_show(page, view, model, &it, path, x, y, 0, evt->time);
+    gtk_tree_path_free(path);
+    return TRUE;
+}
+
 static void side_pane_labels_update(FmTabPage* page)
 {
     GtkTreeView* view = side_pane_view(page);
@@ -6560,7 +7262,8 @@ static void side_pane_labels_update(FmTabPage* page)
      * drag source so that bookmarks can be reordered by dragging (only
      * bookmarks, the model refuses the drives and the other places), and
      * that is given up here: bookmarks are still reordered with the Move
-     * Up and Move Down menu entries. Only the source is unset, the drop
+     * Up/Down entries of the right click menu, by 1, 5 or 20 places. Only
+     * the source is unset, the drop
      * target libfm set up stays, so dropping files onto a place and
      * dropping them between the bookmarks to bookmark them still work.
      * Done on every update, not once: the tree view is replaced when the
@@ -6577,6 +7280,26 @@ static void side_pane_labels_update(FmTabPage* page)
         g_signal_connect(view, "drag-end", G_CALLBACK(on_view_drag_end), page);
         DND_LOG("side pane view %s %p: drag source disabled, drag-end cleanup attached",
                 G_OBJECT_TYPE_NAME(view), (void*)view);
+    }
+    /* Unmount/Eject in the places menu: note them ourselves, on the view's
+     * own "item-popup", not only through _update_sidepane_popup() below */
+    if (FM_IS_PLACES_MODEL(gtk_tree_view_get_model(view))
+        && !g_object_get_data(G_OBJECT(view), SIDE_POPUP_HOOKED)
+        && g_signal_lookup("item-popup", G_OBJECT_TYPE(view)))
+    {
+        g_object_set_data(G_OBJECT(view), SIDE_POPUP_HOOKED, GINT_TO_POINTER(1));
+        g_signal_connect(view, "item-popup",
+                         G_CALLBACK(on_side_places_item_popup), page);
+    }
+    if (!g_object_get_data(G_OBJECT(view), SIDE_MENU_ATTACHED)) /* once per tree view */
+    {
+        /* our right click menu instead of libfm's, unless the classic
+         * menu is on; connected here, so before the view's own handler */
+        g_object_set_data(G_OBJECT(view), SIDE_MENU_ATTACHED, GINT_TO_POINTER(1));
+        g_signal_connect(view, "button-press-event",
+                         G_CALLBACK(on_side_menu_button_press), page);
+        g_signal_connect(view, "key-press-event",
+                         G_CALLBACK(on_side_menu_key_press), page);
     }
     if (!g_object_get_data(G_OBJECT(view), SIDE_FONT_ATTACHED)) /* once per tree view */
     {
@@ -7554,11 +8277,328 @@ static void on_folder_finish_loading(FmFolder* folder, FmTabPage* page)
     g_signal_emit(page, signals[LOADED], 0);
 }
 
+/* ---- unmounting/ejecting from the side pane ----
+ * That should not close the window either, whatever close_on_unmount says:
+ * a view showing the unmounted folder moves to the fixed new tab location
+ * (Preferences > General) instead. Unmounting done elsewhere keeps the
+ * Preferences setting, so we have to know who asked. libfm does the
+ * unmounting itself (its Unmount/Eject actions in the side pane menu) and
+ * FmFolder only reports afterwards that the folder was unmounted, so those
+ * actions are hooked below (in _update_sidepane_popup() and directly on
+ * the places view) and leave a note
+ * here: which mount, and when. The note is kept for a while, so that every
+ * tab/window viewing that mount can use it and a slow unmount (busy dialog,
+ * flushing writes) still counts; if the unmount fails, it just expires. */
+extern gboolean fm_fixed_new_tab; /* app-config.c: Preferences > General */
+extern char* fm_new_tab_location;
+
+struct SideUnmount
+{
+    FmPath* path; /* mount asked to unmount/eject in the side pane */
+    gint64 time;
+};
+static GList* side_unmounts = NULL; /* struct SideUnmount*, a list: two drives can go at once */
+
+static void side_unmounts_prune(void)
+{
+    gint64 now = g_get_monotonic_time();
+    GList* l = side_unmounts;
+
+    while (l)
+    {
+        struct SideUnmount* note = l->data;
+        GList* next = l->next;
+
+        if (now - note->time >= 120 * G_USEC_PER_SEC)
+        {
+            fm_path_unref(note->path);
+            g_free(note);
+            side_unmounts = g_list_delete_link(side_unmounts, l);
+        }
+        l = next;
+    }
+}
+
+static void side_unmount_note(FmPath* path)
+{
+    GList* l;
+
+    if (!path)
+        return;
+    side_unmounts_prune();
+    for (l = side_unmounts; l; l = l->next)
+    {
+        struct SideUnmount* note = l->data;
+
+        if (fm_path_equal(note->path, path))
+        {
+            note->time = g_get_monotonic_time();
+            return;
+        }
+    }
+    {
+        struct SideUnmount* note = g_new(struct SideUnmount, 1);
+
+        note->path = fm_path_ref(path);
+        note->time = g_get_monotonic_time();
+        side_unmounts = g_list_prepend(side_unmounts, note);
+    }
+}
+
+static void on_side_unmount_activate(GtkAction* act, gpointer unused)
+{
+    side_unmount_note(g_object_get_data(G_OBJECT(act), "fm-side-unmount-path"));
+}
+
+/* libfm's Unmount/Eject handler was connected before ours, so it runs
+ * first, and the unmount can complete inside it (a busy dialog, flushing
+ * writes), destroying the page before our handler leaves the note. An
+ * emission hook runs before any handler, so the note is left there too;
+ * the handler above only refreshes it. */
+static gboolean side_unmount_activate_hook(GSignalInvocationHint* hint,
+                                           guint n_param_values,
+                                           const GValue* param_values,
+                                           gpointer unused)
+{
+    GtkAction* act;
+
+    (void)hint;
+    if (n_param_values < 1)
+        return TRUE;
+    act = g_value_get_object(&param_values[0]);
+    if (act && GTK_IS_ACTION(act))
+        side_unmount_note(g_object_get_data(G_OBJECT(act),
+                                            "fm-side-unmount-path"));
+    return TRUE;
+}
+
+/* note libfm's Unmount/Eject in this menu, if they are there and not
+ * already noted through the other popup path; the action group is made
+ * fresh for every popup, so nothing piles up */
+static void side_unmount_hook_actions(GtkActionGroup* act_grp, FmPath* path)
+{
+    static const char* const names[] = { "Unmount", "Eject" };
+    static gboolean hook_installed = FALSE;
+    guint i;
+
+    if (!act_grp || !path)
+        return;
+    if (!hook_installed)
+    {
+        hook_installed = TRUE;
+        g_signal_add_emission_hook(g_signal_lookup("activate", GTK_TYPE_ACTION),
+                                   0, side_unmount_activate_hook, NULL, NULL);
+    }
+    for (i = 0; i < G_N_ELEMENTS(names); i++)
+    {
+        GtkAction* act = gtk_action_group_get_action(act_grp, names[i]);
+
+        if (act && !g_object_get_data(G_OBJECT(act), "fm-side-unmount-path"))
+        {
+            g_object_set_data_full(G_OBJECT(act), "fm-side-unmount-path",
+                                   fm_path_ref(path),
+                                   (GDestroyNotify)fm_path_unref);
+            g_signal_connect(act, "activate",
+                             G_CALLBACK(on_side_unmount_activate), NULL);
+        }
+    }
+}
+
+/* the mount root of a places item, as a new reference. From the mount
+ * itself, not the item's file info, which can still be empty for a
+ * volume (it is filled in by an async job). */
+static FmPath* side_unmount_item_path(FmPlacesItem* item)
+{
+    GMount* mnt = NULL;
+    FmPath* path = NULL;
+
+    if (!item)
+        return NULL;
+    if (fm_places_item_get_type(item) == FM_PLACES_ITEM_MOUNT)
+        mnt = fm_places_item_get_mount(item);
+    else if (fm_places_item_get_type(item) == FM_PLACES_ITEM_VOLUME)
+    {
+        GVolume* vol = fm_places_item_get_volume(item);
+
+        if (vol)
+        {
+            mnt = g_volume_get_mount(vol);
+            g_object_unref(vol);
+        }
+    }
+    if (mnt)
+    {
+        GFile* root = g_mount_get_root(mnt);
+
+        if (root)
+        {
+            path = fm_path_new_for_gfile(root);
+            g_object_unref(root);
+        }
+        g_object_unref(mnt);
+    }
+    if (!path && fm_places_item_get_path(item))
+        path = fm_path_ref(fm_places_item_get_path(item));
+    return path;
+}
+
+/* the selected row of the places view: the row the menu is for */
+static FmPath* side_unmount_selected_path(GtkTreeView* view)
+{
+    GtkTreeModel* model;
+    GtkTreeIter it;
+    FmPlacesItem* item = NULL;
+
+    if (!view
+        || !gtk_tree_selection_get_selected(gtk_tree_view_get_selection(view),
+                                            &model, &it)
+        || !FM_IS_PLACES_MODEL(model))
+        return NULL;
+    gtk_tree_model_get(model, &it, FM_PLACES_MODEL_COL_INFO, &item, -1);
+    return side_unmount_item_path(item);
+}
+
+static void side_unmount_find_places_view(GtkWidget* w, gpointer data)
+{
+    GtkWidget** found = data;
+
+    if (*found)
+        return;
+    if (GTK_IS_TREE_VIEW(w))
+    {
+        GtkTreeModel* model = gtk_tree_view_get_model(GTK_TREE_VIEW(w));
+
+        if (model && FM_IS_PLACES_MODEL(model))
+            *found = w;
+        return;
+    }
+    if (GTK_IS_CONTAINER(w))
+        gtk_container_forall(GTK_CONTAINER(w),
+                             side_unmount_find_places_view, data);
+}
+
+static FmPath* side_unmount_pane_path(FmSidePane* sp)
+{
+    GtkWidget* found = NULL;
+
+    if (sp)
+        side_unmount_find_places_view(GTK_WIDGET(sp), &found);
+    return found ? side_unmount_selected_path(GTK_TREE_VIEW(found)) : NULL;
+}
+
+/* "item-popup" of the places view, connected in side_pane_labels_update() */
+static void on_side_places_item_popup(GtkTreeView* view, GtkUIManager* ui,
+                                      GtkActionGroup* act_grp, FmFileInfo* fi,
+                                      FmTabPage* page)
+{
+    FmPath* owned = side_unmount_selected_path(view);
+    FmPath* path = owned ? owned : (fi ? fm_file_info_get_path(fi) : NULL);
+
+    (void)ui;
+    (void)page;
+    side_unmount_hook_actions(act_grp, path);
+    if (owned)
+        fm_path_unref(owned);
+}
+
+/* the mount that is going away, if its unmount was asked for in the side
+ * pane; not a new reference */
+static FmPath* folder_unmount_from_side_pane(FmFolder* folder)
+{
+    FmPath* path = fm_folder_get_path(folder);
+    GList* l;
+
+    if (!path)
+        return NULL;
+    side_unmounts_prune();
+    for (l = side_unmounts; l; l = l->next)
+    {
+        struct SideUnmount* note = l->data;
+
+        if (fm_path_equal(path, note->path) ||
+            fm_path_has_prefix(path, note->path))
+            return note->path;
+    }
+    return NULL;
+}
+
+/* The fixed new tab location as a path (new reference), resolved the way
+ * on_new_tab() in main-win.c resolves it: ~/ expanded, a location that is
+ * gone falls back to home, URIs taken as they are. NULL when fixed new tab
+ * locations are off, or when the location is on the mount that is going
+ * away. */
+static FmPath* fixed_new_tab_path(FmPath* going_away)
+{
+    const char* loc = fm_new_tab_location;
+    FmPath* path = NULL;
+
+    if (!fm_fixed_new_tab)
+        return NULL;
+    if (loc && loc[0] && strcmp(loc, "~") != 0)
+    {
+        char* expanded = g_str_has_prefix(loc, "~/")
+            ? g_build_filename(fm_get_home_dir(), loc + 2, NULL)
+            : g_strdup(loc);
+
+        if (expanded[0] != '/' || g_file_test(expanded, G_FILE_TEST_IS_DIR))
+            path = fm_path_new_for_str(expanded);
+        g_free(expanded);
+    }
+    if (!path)
+        path = fm_path_ref(fm_path_get_home());
+    if (going_away &&
+        (fm_path_equal(path, going_away) ||
+         fm_path_has_prefix(path, going_away)))
+    {
+        fm_path_unref(path);
+        return NULL; /* nowhere fixed to go: home, below */
+    }
+    return path;
+}
+
+/* where a view of a side pane unmount goes, as a new reference, or NULL
+ * when this folder was not unmounted from the side pane */
+static FmPath* side_unmount_target(FmFolder* folder)
+{
+    FmPath* going_away = folder_unmount_from_side_pane(folder);
+    FmPath* fixed;
+
+    if (!going_away)
+        return NULL;
+    fixed = fixed_new_tab_path(going_away);
+    if (fixed)
+        return fixed;
+    /* no fixed location in effect: home, but do not close */
+#if FM_CHECK_VERSION(1, 2, 0)
+    if (app_config->home_path && app_config->home_path[0])
+        return fm_path_new_for_str(app_config->home_path);
+#endif
+    return fm_path_ref(fm_path_get_home());
+}
+
+/* TRUE when the view was moved: its folder was unmounted/ejected from
+ * the side pane. Also used by on_folder_removed() and on_folder_error(),
+ * which a subfolder view can get before, or instead of, "unmount". */
+static gboolean side_unmount_land(FmFolder* folder, FmTabPage* page)
+{
+    FmPath* target = side_unmount_target(folder);
+
+    if (!target)
+        return FALSE;
+    fm_tab_page_chdir(page, target);
+    fm_path_unref(target);
+    return TRUE;
+}
+
 static void on_folder_unmount(FmFolder* folder, FmTabPage* page)
 {
+    if (side_unmount_land(folder, page))
+        return;
     if (app_config->close_on_unmount)
+    {
         gtk_widget_destroy(GTK_WIDGET(page));
-    else
+        return;
+    }
 #if FM_CHECK_VERSION(1, 2, 0)
     if (app_config->home_path && app_config->home_path[0])
     {
@@ -7566,10 +8606,10 @@ static void on_folder_unmount(FmFolder* folder, FmTabPage* page)
 
         fm_tab_page_chdir(page, path);
         fm_path_unref(path);
+        return;
     }
-    else
 #endif
-        fm_tab_page_chdir(page, fm_path_get_home());
+    fm_tab_page_chdir(page, fm_path_get_home());
 }
 
 static void on_folder_removed(FmFolder* folder, FmTabPage* page)
@@ -7577,7 +8617,10 @@ static void on_folder_removed(FmFolder* folder, FmTabPage* page)
     /* The folder was deleted or moved away. This used to follow
      * close_on_unmount and destroy the page, which closed the whole window
      * when it was the only tab. Go to the nearest folder above it that is
-     * still there instead; unmounting keeps its own setting. */
+     * still there instead; unmounting keeps its own setting, except
+     * when asked for in the side pane, see above. */
+    if (side_unmount_land(folder, page))
+        return;
     FmPath* path = fm_folder_get_path(folder);
     FmPath* parent = path ? fm_path_get_parent(path) : NULL;
 
@@ -7760,11 +8803,24 @@ void _update_sidepane_popup(FmSidePane* sp, GtkUIManager* ui,
     FmMainWin *win = GET_MAIN_WIN(user_data); /* user_data is FmTabPage */
     FmFileInfoList* files;
 
-    /* bookmark may contain not a directory */
-    if (G_UNLIKELY(!file || !fm_file_info_is_dir(file)))
-        return;
     /* well, it should be FmMainWin but let safeguard it */
     if (G_UNLIKELY(!IS_FM_MAIN_WIN(win)))
+        return;
+    /* Unmount/Eject in this menu are libfm's own actions and libfm still
+     * does the unmounting; this only notes that it was asked for here, for
+     * on_folder_unmount() above. The mount path comes from the mount
+     * itself, the file info of a volume can still be empty. */
+    {
+        FmPath* owned = side_unmount_pane_path(sp);
+        FmPath* path = owned ? owned
+                              : (file ? fm_file_info_get_path(file) : NULL);
+
+        side_unmount_hook_actions(act_grp, path);
+        if (owned)
+            fm_path_unref(owned);
+    }
+    /* bookmark may contain not a directory */
+    if (G_UNLIKELY(!file || !fm_file_info_is_dir(file)))
         return;
     files = fm_file_info_list_new();
     fm_file_info_list_push_tail(files, file);
@@ -8212,7 +9268,8 @@ static void fm_tab_page_chdir_without_history(FmTabPage* page, FmPath* path)
     g_signal_connect(page->folder, "error", G_CALLBACK(on_folder_error), page);
     g_signal_connect(page->folder, "fs-info", G_CALLBACK(on_folder_fs_info), page);
     /* deleted: go to the folder above it; unmounted: close or go home,
-     * as set in Preferences */
+     * as set in Preferences, unless asked for in the side pane, which
+     * goes to the fixed new tab location instead of closing */
     g_signal_connect(page->folder, "removed", G_CALLBACK(on_folder_removed), page);
     g_signal_connect(page->folder, "unmount", G_CALLBACK(on_folder_unmount), page);
     g_signal_connect(page->folder, "content-changed", G_CALLBACK(on_folder_content_changed), page);

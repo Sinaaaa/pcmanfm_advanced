@@ -2501,6 +2501,14 @@ static void ctx_tag_menu(GtkWidget* menu, GtkWidget* root)
     g_list_free(children);
 }
 
+/* the same tagging for a menu of our own made elsewhere (the side pane
+ * right click menu in tab-page.c): the fm-ctx-menu class, and no
+ * mnemonics */
+void fm_main_win_ctx_menu_tag(GtkWidget* menu)
+{
+    ctx_tag_menu(menu, menu);
+}
+
 /* "changed::ctxmenu_style" (Preferences > Display) */
 static void on_ctxmenu_style_changed(FmAppConfig* cfg, FmMainWin* win)
 {

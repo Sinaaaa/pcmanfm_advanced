@@ -87,6 +87,10 @@ void fm_main_win_chdir_by_name(FmMainWin* win, const char* path_str);
 gint fm_main_win_add_tab(FmMainWin* win, FmPath* path);
 FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path);
 
+/* tag a menu of our own like the file view right click menu (the
+ * fm-ctx-menu class, no mnemonics); for the side pane menu in tab-page.c */
+void fm_main_win_ctx_menu_tag(GtkWidget* menu);
+
 FmMainWin* fm_main_win_get_last_active(void);
 void fm_main_win_open_in_last_active(FmPath* path);
 
