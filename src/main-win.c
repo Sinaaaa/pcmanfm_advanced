@@ -6128,6 +6128,16 @@ static gboolean show_toolbar_idle(gpointer data)
     return FALSE;
 }
 
+static void on_toolbar_defer_after_paint(GdkFrameClock* clock, gpointer data)
+{
+    FmMainWin* win = FM_MAIN_WIN(data);
+
+    g_signal_handlers_disconnect_by_func(clock,
+        G_CALLBACK(on_toolbar_defer_after_paint), data);
+    /* a timeout, not an idle: idles starve while the folder loads */
+    g_timeout_add(10, show_toolbar_idle, g_object_ref(win));
+}
+
 static gboolean window_icon_idle(gpointer data)
 {
     FmMainWin* win = FM_MAIN_WIN(data);
@@ -6290,8 +6300,15 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
             gtk_widget_show(wrap);
             gtk_widget_set_size_request(wrap, -1, reserve);
         }
-        g_idle_add_full(G_PRIORITY_LOW, show_toolbar_idle,
-                        g_object_ref(win), NULL);
+        {
+            GdkFrameClock* clock = gtk_widget_get_frame_clock(GTK_WIDGET(win));
+
+            if (clock)
+                g_signal_connect(clock, "after-paint",
+                                 G_CALLBACK(on_toolbar_defer_after_paint), win);
+            else
+                g_timeout_add(10, show_toolbar_idle, g_object_ref(win));
+        }
         pcmanfm_timing("toolbar deferred past first frame");
     }
     return win;
