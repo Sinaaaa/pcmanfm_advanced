@@ -2769,6 +2769,9 @@ static void on_theme_combo_changed(GtkWidget* combo, gpointer unused)
         g_signal_handlers_unblock_by_func(combo, on_theme_combo_changed,
                                           NULL);
     }
+    /* the foreground's light-theme fallback is decided against
+     * the theme, so it has to be re-decided with it */
+    pcmanfm_apply_fg_color();
     pcmanfm_save_config(FALSE);
 }
 

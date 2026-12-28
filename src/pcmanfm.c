@@ -611,15 +611,51 @@ const char* pcmanfm_theme_css_path(void)
  * current tab, status bar and dialog text. Tool bar buttons that are disabled
  * get the theme's gray. It is above the user's gtk.css and the chosen theme,
  * so their own colors do not show. Priority wins over selector specificity
- * between providers, hence the :not() parts: hovered and disabled menu
- * entries and inactive tabs stay out of these rules to keep the theme's
- * colors. Labels inherit from the widget that holds them. Folder marks and
+ * between providers, hence the :not() parts: hovered drop-down
+ * entries, disabled entries and inactive tabs stay out of these rules to
+ * keep the theme's colors. The hovered menu bar title is the exception
+ * at the end: neither bundled theme colors it, so without a rule of its
+ * own the desktop theme underneath shows through. Labels inherit from
+ * the widget that holds them. Folder marks and
  * cut files are painted over the label afterwards and are not affected. */
 extern gint fm_fg_mode; /* app-config.c: 0 theme, 1 white, 2 custom */
 extern guint fm_fg_rgb; /* app-config.c, 0xRRGGBB */
 
 #define FG_ON  ":not(:selected):not(:disabled)"
 #define FG_ITEM  ":not(:hover):not(:disabled)"
+
+/* Rough relative luminance, gamma 2 instead of the sRGB curve:
+ * plenty to tell white-on-white from readable. */
+static double fg_luminance(const GdkRGBA* c)
+{
+    return 0.2126 * c->red * c->red + 0.7152 * c->green * c->green
+         + 0.0722 * c->blue * c->blue;
+}
+
+static double fg_contrast(const GdkRGBA* a, const GdkRGBA* b)
+{
+    double la = fg_luminance(a), lb = fg_luminance(b);
+
+    if (la < lb)
+    {
+        double t = la;
+        la = lb;
+        lb = t;
+    }
+    return (la + 0.05) / (lb + 0.05);
+}
+
+/* A named color of the theme in use, as the CSS below sees it. */
+static gboolean fg_theme_color(const char* name, GdkRGBA* c)
+{
+    GtkStyleContext* ctx = gtk_style_context_new();
+    gboolean ok;
+
+    gtk_style_context_set_screen(ctx, gdk_screen_get_default());
+    ok = gtk_style_context_lookup_color(ctx, name, c);
+    g_object_unref(ctx);
+    return ok;
+}
 
 void pcmanfm_apply_fg_color(void)
 {
@@ -638,6 +674,42 @@ void pcmanfm_apply_fg_color(void)
     {
         g_snprintf(custom, sizeof(custom), "#%06X", fm_fg_rgb & 0xffffff);
         color = custom;
+    }
+    /* A white-ish foreground on a light theme (Breeze) is white on
+     * white, and these rules outrank the theme, so check the pair
+     * and fall back to the theme's own foreground when they are
+     * too close to read. The setting is left alone: back on a
+     * dark theme the chosen color returns. */
+    {
+        GdkRGBA fg, bg, theme_fg;
+        gboolean have_fg = TRUE, have_bg;
+
+        if (fm_fg_mode == 1)
+            gdk_rgba_parse(&fg, "#FFFFFF");
+        else if (fm_fg_mode == 2)
+        {
+            fg.red = ((fm_fg_rgb >> 16) & 0xff) / 255.0;
+            fg.green = ((fm_fg_rgb >> 8) & 0xff) / 255.0;
+            fg.blue = (fm_fg_rgb & 0xff) / 255.0;
+            fg.alpha = 1.0;
+        }
+        else
+            have_fg = fg_theme_color("theme_fg_color", &fg);
+        have_bg = fg_theme_color("theme_bg_color", &bg);
+        if (!have_bg && fm_theme_name
+            && strcmp(fm_theme_name, "breeze") == 0)
+        {
+            gdk_rgba_parse(&bg, "#FFFFFF"); /* the bundled light theme */
+            have_bg = TRUE;
+        }
+        if (have_fg && have_bg && fg_contrast(&fg, &bg) < 2.0)
+        {
+            if (fg_theme_color("theme_fg_color", &theme_fg)
+                && fg_contrast(&theme_fg, &bg) >= 2.0)
+                color = "@theme_fg_color";
+            else
+                color = fg_luminance(&bg) > 0.18 ? "#000000" : "#FFFFFF";
+        }
     }
     if (!provider)
     {
@@ -684,7 +756,19 @@ void pcmanfm_apply_fg_color(void)
         /* the line between the groups of Places: the color of the side pane's
          * divider (paned_style_divider() in tab-page.c) */
         ".fm-side-split treeview.view.separator:not(:selected)"
-        " { color: @theme_bg_color; }", color, color);
+        " { color: @theme_bg_color; }"
+        /* the hovered/open menu bar title, left out above: halfway
+         * between the foreground and the theme's selection color, so
+         * it is tinted like Nordic's underline under it and still
+         * readable, in whichever theme is chosen. Child combinators
+         * only: for CSS the drop-down menu hangs below its title,
+         * so a descendant selector would color the whole menu */
+        "menubar > menuitem:hover:not(:disabled),"
+        "menubar > menuitem:hover:not(:disabled) > label,"
+        "menubar > menuitem:hover:not(:disabled) > box,"
+        "menubar > menuitem:hover:not(:disabled) > box > label"
+        " { color: mix(%s, @theme_selected_bg_color, 0.5); }",
+        color, color, color);
     if (!gtk_css_provider_load_from_data(provider, css, -1, &err))
         g_warning("foreground color CSS: %s", err ? err->message : "?");
     g_clear_error(&err);
