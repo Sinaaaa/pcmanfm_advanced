@@ -25,7 +25,9 @@ $slider: #7b7bbd;
 $teal: $nord14;
 
 $selected_fg_color: #fefefe;
-$selected_bg_color: if($accent == 'blue', $nord9, $nord7);
+// nord10, not nord9: near-white selected text on nord9 is
+// only about 2.7:1 contrast, on nord10 about 4.0:1
+$selected_bg_color: if($accent == 'blue', $nord10, $nord7);
 /*$selected_bg_color: #00e8c6;06d6a0*/
 $selected_borders_color: darken($selected_bg_color, 10%);
 $borders_color: darken($main_dark_color, 5%);
