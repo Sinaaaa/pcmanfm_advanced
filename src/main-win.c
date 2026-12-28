@@ -500,8 +500,11 @@ static void update_folder_marks_menu(FmMainWin* win)
     }
 }
 
+static void ctx_menu_ensure(FmMainWin* win); /* below: build it if it is not built yet */
+
 static void on_view_menu_show(GtkWidget* menu, FmMainWin* win)
 {
+    ctx_menu_ensure(win); /* the marks strips, if the idle has not built them */
     update_folder_marks_menu(win);
 }
 
@@ -1654,7 +1657,9 @@ static void menubar_tag_init(GtkWidget *menubar)
 {
     GList *children, *l;
 
-    menubar_tag_menu(menubar);
+    /* the submenus are tagged when their title is selected
+     * (on_menubar_title_select), not all of them here: most windows
+     * never open most menus */
     children = gtk_container_get_children(GTK_CONTAINER(menubar));
     for (l = children; l; l = l->next)
         if (GTK_IS_MENU_ITEM(l->data))
@@ -3099,6 +3104,34 @@ static void ctx_menu_init(FmMainWin* win, GtkUIManager* ui)
     g_signal_connect(app_config, "changed::ctxmenu_style", G_CALLBACK(on_ctxmenu_style_changed), win);
 }
 
+/* The context menu and the marks strips, built after the first frame
+ * (ctx_menu_defer) or on first use, whichever comes first. */
+static void ctx_menu_ensure(FmMainWin* win)
+{
+    if (g_object_get_data(G_OBJECT(win), CTX_MENU_KEY))
+        return;
+    ctx_menu_init(win, win->ui);
+    fill_marks_menu(win->ui, "/menubar/ViewMenu/FolderMarks", win);
+    fill_marks_menu(win->ui, "/FileViewPopup/FolderMarks", win);
+    pcmanfm_timing("context menu built (deferred)");
+}
+
+static gboolean ctx_menu_idle(gpointer data)
+{
+    FmMainWin* win = FM_MAIN_WIN(data);
+
+    if (!gtk_widget_in_destruction(GTK_WIDGET(win)))
+        ctx_menu_ensure(win);
+    g_object_unref(win);
+    return FALSE;
+}
+
+static void ctx_menu_defer(FmMainWin* win)
+{
+    /* low priority: after the shell has painted and the first tab is in */
+    g_idle_add_full(G_PRIORITY_LOW, ctx_menu_idle, g_object_ref(win), NULL);
+}
+
 /* take libfm's popup away from the folder view (@fv) for the moment */
 static void ctx_popup_stash(GObject* fv)
 {
@@ -3141,8 +3174,15 @@ static gboolean ctx_press_hook(GSignalInvocationHint* ihint, guint n, const GVal
     if (!par || !G_TYPE_CHECK_INSTANCE_TYPE(par, fm_folder_view_get_type())
         || !GTK_IS_BIN(par) || gtk_bin_get_child(GTK_BIN(par)) != w)
         return TRUE; /* not the view itself: a column header, a scroll bar, ... */
-    if (!g_object_get_data(G_OBJECT(gtk_widget_get_toplevel(par)), CTX_MENU_KEY))
-        return TRUE; /* no menu of ours there: libfm's stays */
+    {
+        GtkWidget* top = gtk_widget_get_toplevel(par);
+
+        if (!top || !IS_FM_MAIN_WIN(top))
+            return TRUE;
+        ctx_menu_ensure(FM_MAIN_WIN(top)); /* first right click builds it */
+        if (!g_object_get_data(G_OBJECT(top), CTX_MENU_KEY))
+            return TRUE; /* it could not be built: libfm's stays */
+    }
     ctx_popup_stash(G_OBJECT(par));
     g_idle_add_full(G_PRIORITY_HIGH, ctx_restore_idle, g_object_ref(par), g_object_unref);
     return TRUE;
@@ -3222,7 +3262,10 @@ void fm_main_win_ctx_menu_key(FmMainWin* win, FmFolderView* fv)
  * except "Sort", which is only shown when nothing is selected; the selection is already what it should be. */
 static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
 {
-    GtkWidget* menu = g_object_get_data(G_OBJECT(win), CTX_MENU_KEY);
+    GtkWidget* menu;
+
+    ctx_menu_ensure(win);
+    menu = g_object_get_data(G_OBJECT(win), CTX_MENU_KEY);
     GtkWidget* inner = GTK_IS_BIN(fv) ? gtk_bin_get_child(GTK_BIN(fv)) : NULL;
     GdkEvent* ev = gtk_get_current_event();
     CtxPos* pos;
@@ -3345,7 +3388,9 @@ static void fm_main_win_init(FmMainWin *win)
     win->win_group = gtk_window_group_new();
     gtk_window_group_add_window(win->win_group, GTK_WINDOW(win));
 
-    gtk_window_set_icon_name(GTK_WINDOW(win), "folder");
+    /* the window icon name goes on after the first frame, in
+     * fm_main_win_add_win(): loading it is the first icon-theme load
+     * of the process and it sat in the window show */
 
     vbox = (GtkBox*)gtk_vbox_new(FALSE, 0);
 
@@ -3459,6 +3504,7 @@ static void fm_main_win_init(FmMainWin *win)
                                        G_N_ELEMENTS(main_win_path_bar_mode_actions),
                                        0, G_CALLBACK(on_path_bar_mode), win);
 
+    pcmanfm_timing("actions created");
     accel_grp = gtk_ui_manager_get_accel_group(ui);
     gtk_window_add_accel_group(GTK_WINDOW(win), accel_grp);
 
@@ -3467,10 +3513,8 @@ static void fm_main_win_init(FmMainWin *win)
 #if FM_CHECK_VERSION(1, 2, 0)
     /* add ui generated above */
     gtk_ui_manager_add_ui_from_string(ui, xml->str, xml->len, NULL);
-    ctx_menu_init(win, ui);
     g_string_free(xml, TRUE);
 #else
-    ctx_menu_init(win, ui);
     act = gtk_ui_manager_get_action(ui, "/menubar/ViewMenu/FolderView/IconView");
     win->first_view_mode = GTK_RADIO_ACTION(act);
     act = gtk_ui_manager_get_action(ui, "/menubar/ViewMenu/SidePane/Places");
@@ -3496,11 +3540,11 @@ static void fm_main_win_init(FmMainWin *win)
         if (go_menu)
             g_signal_connect(go_menu, "show", G_CALLBACK(on_go_menu_show), win);
     }
-    /* the color strips, one per palette entry, below "Clear" and the separator */
-    fill_marks_menu(ui, "/menubar/ViewMenu/FolderMarks", win);
-    fill_marks_menu(ui, "/FileViewPopup/FolderMarks", win);
+    /* the context menu and the color strips are built after the first
+     * frame, or on first use: see ctx_menu_ensure() */
+    ctx_menu_defer(win);
     ctx_hook_install();
-    pcmanfm_timing("menus built (ui xml, context menu, marks)");
+    pcmanfm_timing("menus built (ui xml; context menu deferred)");
     act = gtk_ui_manager_get_action(ui, "/menubar/ViewMenu/SidePane/ShowSidePane");
     gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(act),
                                  (app_config->side_pane_mode & FM_SP_HIDE) == 0);
@@ -3566,6 +3610,7 @@ static void fm_main_win_init(FmMainWin *win)
 
     /* load bookmarks menu */
     load_bookmarks(win, ui);
+    pcmanfm_timing("bookmarks loaded");
 
     /* the location bar */
     win->location = fm_path_entry_new();
@@ -3639,6 +3684,7 @@ static void fm_main_win_init(FmMainWin *win)
     g_signal_connect(app_config, "changed::toolsbar",
                      G_CALLBACK(on_toolsbar_changed), win);
 
+    pcmanfm_timing("toolbar and location bar built");
     /* notebook - it contains both side pane and folder view(s) */
     win->notebook = (GtkNotebook*)gtk_notebook_new();
     gtk_notebook_set_scrollable(win->notebook, TRUE);
@@ -5905,6 +5951,7 @@ static void pending_first_tab_flush(FmMainWin* win)
     pending->source = 0;
     fm_tab_page_veil_next(); /* startup veil, if enabled: for every new window */
     fm_main_win_add_tab(win, pending->path);
+    pcmanfm_timing("first tab built");
     pending_first_tab_free(pending);
 }
 
@@ -5924,6 +5971,7 @@ static gboolean pending_first_tab_idle(gpointer data)
     PendingFirstTab* pending = data;
 
     pending->source = 0; /* this source is running, do not remove it */
+    pcmanfm_timing("first tab idle runs");
     if (gtk_widget_in_destruction(GTK_WIDGET(pending->win)))
         pending_first_tab_cancel(pending->win);
     else
@@ -5953,6 +6001,47 @@ static void pending_first_tab_schedule(FmMainWin* win, FmPath* path)
     pending->source = g_idle_add(pending_first_tab_idle, pending);
 }
 
+/* gtk_widget_show_all() on the window, part by part, so the timing
+ * says which part of the shell realizes slowly. Same end state. */
+static void show_shell_timed(FmMainWin* win)
+{
+    GtkWidget* vbox = gtk_bin_get_child(GTK_BIN(win));
+    GList* children = NULL;
+    GList* l;
+    int i = 0;
+
+    gtk_widget_show(GTK_WIDGET(win));
+    pcmanfm_timing("window shown empty");
+    if (!vbox || !GTK_IS_CONTAINER(vbox))
+    {
+        gtk_widget_show_all(GTK_WIDGET(win));
+        return;
+    }
+    gtk_widget_show(vbox);
+    children = gtk_container_get_children(GTK_CONTAINER(vbox));
+    for (l = children; l; l = l->next)
+    {
+        GtkWidget* child = GTK_WIDGET(l->data);
+        char* stage = g_strdup_printf("shell part %d (%s) shown",
+                                      i++, G_OBJECT_TYPE_NAME(child));
+
+        gtk_widget_show_all(child);
+        pcmanfm_timing(stage);
+        g_free(stage);
+    }
+    g_list_free(children);
+}
+
+static gboolean window_icon_idle(gpointer data)
+{
+    FmMainWin* win = FM_MAIN_WIN(data);
+
+    if (!gtk_widget_in_destruction(GTK_WIDGET(win)))
+        gtk_window_set_icon_name(GTK_WINDOW(win), "folder");
+    g_object_unref(win);
+    return FALSE;
+}
+
 FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
 {
     GtkAction *act;
@@ -5979,13 +6068,15 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
             gtk_window_set_title(GTK_WINDOW(win), title);
         g_free(title);
     }
-    gtk_widget_show_all(GTK_WIDGET(win));
+    pcmanfm_timing("shell pre-filled");
+    show_shell_timed(win);
     pcmanfm_timing("window shown (still without a tab)");
     g_signal_connect(win, "window-state-event", G_CALLBACK(on_window_state_event), win);
     pending_first_tab_schedule(win, path);
     pcmanfm_timing("first tab deferred to an idle");
     gtk_window_present(GTK_WINDOW(win));
     pcmanfm_timing("window presented");
+    g_idle_add_full(G_PRIORITY_LOW, window_icon_idle, g_object_ref(win), NULL);
     /* set toolbar visibility and menu toggleables from config */
     act = gtk_ui_manager_get_action(win->ui, "/menubar/ViewMenu/Toolbar/ShowToolbar");
     gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(act), app_config->tb.visible);

@@ -47,6 +47,8 @@
 #include "pcmanfm.h"
 #include "single-inst.h"
 
+void pcmanfm_timing(const char* stage); /* below: PCMANFM_DEBUG_TIMING=1 */
+
 static int signal_pipe[2] = {-1, -1};
 static gboolean daemon_mode = FALSE;
 static gboolean first_run = TRUE;
@@ -569,6 +571,7 @@ gboolean pcmanfm_apply_theme(void)
                   bundled_dir ? bundled_dir : system_name);
         return FALSE;
     }
+    pcmanfm_timing("theme stylesheet found");
     theme_provider = gtk_css_provider_new();
     g_signal_connect(theme_provider, "parsing-error",
                      G_CALLBACK(on_theme_parsing_error), NULL);
@@ -587,6 +590,7 @@ gboolean pcmanfm_apply_theme(void)
     }
     g_clear_error(&err);
     g_object_unref(file);
+    pcmanfm_timing("theme stylesheet parsed");
     gtk_style_context_add_provider_for_screen(
         screen, GTK_STYLE_PROVIDER(theme_provider),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -896,8 +900,9 @@ static void on_config_changed(FmAppConfig *cfg, gpointer _unused)
  * Propo", ...) without being installed system-wide or copied
  * anywhere. A missing file is simply skipped by fontconfig,
  * and the family then falls back like any uninstalled font.
- * Registered before GTK starts, so Pango sees them from the
- * first widget on. */
+ * Registered before GTK starts, while fontconfig has not built its
+ * font set yet: added then, the files are just noted, added after
+ * gtk_init each one makes fontconfig rebuild the set. */
 static void register_bundled_fonts(void)
 {
     static const char* const fonts[] = {
@@ -917,6 +922,7 @@ static void register_bundled_fonts(void)
         char* path = g_build_filename(PACKAGE_DATA_DIR, "fonts",
                                       fonts[i], NULL);
         FcConfigAppFontAddFile(config, (const FcChar8*)path);
+        pcmanfm_timing(fonts[i]);
         g_free(path);
     }
 }
