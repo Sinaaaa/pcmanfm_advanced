@@ -1435,6 +1435,15 @@ static void menu_inline_accel(GtkWidget *item)
  * of exactly that width, so that they ask for that much less. The width is worked out from the
  * size that the menu asks for, each time it is shown, as it depends on the font and the theme.
  * Menus without such a column are left as they are. */
+static void menu_queue_resize_recursive(GtkWidget *w, gpointer unused)
+{
+    (void)unused;
+    gtk_widget_queue_resize(w);
+    if (GTK_IS_CONTAINER(w))
+        gtk_container_foreach(GTK_CONTAINER(w),
+                              menu_queue_resize_recursive, NULL);
+}
+
 static void menu_fit_toggle_column(GtkWidget *menu)
 {
     GtkStyleContext *sc = gtk_widget_get_style_context(menu);
@@ -1442,6 +1451,7 @@ static void menu_fit_toggle_column(GtkWidget *menu)
     GList *kids, *l;
     int menu_min, menu_nat, widest = 0, keys = 0, toggle, old;
     gboolean was_visible = gtk_widget_get_visible(menu);
+    gboolean first = !g_object_get_data(G_OBJECT(menu), "fm-fit-measured");
     char name[24];
 
     if (g_object_get_data(G_OBJECT(menu), "fm-fit-busy")) /* our own show below */
@@ -1451,6 +1461,36 @@ static void menu_fit_toggle_column(GtkWidget *menu)
     {
         g_object_set_data(G_OBJECT(menu), "fm-fit-busy", GINT_TO_POINTER(1));
         gtk_widget_show(menu);
+    }
+    if (first)
+    {
+        /* The class that makes the menu compact was only just put on it
+         * (menubar_tag_menu(), on the "select" of its title), and the
+         * size the entries ask for is still the one from before it: the
+         * theme's padding and font, cached. Measuring that, and GTK
+         * sizing the window of the menu from it as it opens, gives a
+         * window as tall and as wide as the uncompacted menu, with the
+         * entries, compact by then, at its top and the rest empty. It
+         * found itself on the next opening, when the cache was the
+         * compact one. So the first time a menu is measured, throw the
+         * cached sizes away first, the labels' too, they cache theirs
+         * on their own: what is measured below, and the height after
+         * it, is then the compact size. Menus with a column of check
+         * marks did this already, below, when their fm-fit class
+         * changed; the ones without (Bookmarks, File, Go, Help) never
+         * did, their toggle staying 0. */
+        g_object_set_data(G_OBJECT(menu), "fm-fit-measured",
+                          GINT_TO_POINTER(1));
+        /* Realize it first: measured unrealized, the entries still ask
+         * for the theme's size, reset_style and queue_resize
+         * notwithstanding, and GTK only realizes the menu inside the
+         * popup, after this measurement has filled the cache that the
+         * window is then sized from. Realizing is what the popup does
+         * anyway, just earlier, in the same event; the window of the
+         * menu is not shown by it. */
+        gtk_widget_realize(menu);
+        gtk_widget_reset_style(menu);
+        menu_queue_resize_recursive(menu, NULL);
     }
     kids = gtk_container_get_children(GTK_CONTAINER(menu));
     for (l = kids; l; l = l->next)
@@ -1497,6 +1537,15 @@ static void menu_fit_toggle_column(GtkWidget *menu)
             gtk_widget_get_preferred_width(GTK_WIDGET(l->data), &cmin, &cnat);
         }
         g_list_free(kids);
+    }
+    if (first)
+    {
+        /* and the height, which nothing above asks for: the window is
+         * sized from it as the menu opens, from the cache if there is
+         * one, so let the cache be the compact height */
+        int h_min, h_nat;
+
+        gtk_widget_get_preferred_height(menu, &h_min, &h_nat);
     }
     if (!was_visible)
     {
@@ -1657,17 +1706,56 @@ static void on_menubar_submenu_select(GtkMenuItem *item, gpointer data)
     }
 }
 
+/* The class alone, and early. A menu measured in the same event as it
+ * is tagged still asks for the theme's size, 25px a row here against
+ * 18 compact, gtk_widget_reset_style(), queue_resize and realizing it
+ * notwithstanding: the style lands on a later frame. That is every
+ * top level menu on its first opening, tagged and measured back to
+ * back in on_menubar_title_select(), so its window is sized for the
+ * tall rows and the compact entries sit at the top of it. A submenu,
+ * tagged when its parent title was selected and measured on hover,
+ * measured compact. So the class goes on every menu of the bar when
+ * the window is made, long before the first click; the rest of the
+ * tagging (keys inlined, separators hidden, the measuring) stays
+ * lazy, on select. Nothing is measured and no label is touched here. */
+static void menubar_class_menu(GtkWidget *menu)
+{
+    GList *children, *l;
+
+    if (!GTK_IS_MENU_SHELL(menu))
+        return;
+    if (GTK_IS_MENU(menu))
+        gtk_style_context_add_class(gtk_widget_get_style_context(menu),
+                                    "fm-menubar-menu");
+    children = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (l = children; l; l = l->next)
+        if (GTK_IS_MENU_ITEM(l->data))
+        {
+            GtkWidget *sub = gtk_menu_item_get_submenu(GTK_MENU_ITEM(l->data));
+
+            if (sub)
+                menubar_class_menu(sub);
+        }
+    g_list_free(children);
+}
+
 static void menubar_tag_init(GtkWidget *menubar)
 {
     GList *children, *l;
 
     /* the submenus are tagged when their title is selected
      * (on_menubar_title_select), not all of them here: most windows
-     * never open most menus */
+     * never open most menus. Their class is the exception, above. */
     children = gtk_container_get_children(GTK_CONTAINER(menubar));
     for (l = children; l; l = l->next)
         if (GTK_IS_MENU_ITEM(l->data))
+        {
+            GtkWidget *sub = gtk_menu_item_get_submenu(GTK_MENU_ITEM(l->data));
+
             g_signal_connect(l->data, "select", G_CALLBACK(on_menubar_title_select), NULL);
+            if (sub)
+                menubar_class_menu(sub);
+        }
     g_list_free(children);
 }
 
