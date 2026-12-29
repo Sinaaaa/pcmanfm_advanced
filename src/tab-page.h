@@ -90,6 +90,7 @@ struct _FmTabPageClass
     void (*status)(FmTabPage* page, guint type, const char* status_text);
     void (*got_focus)(FmTabPage* page);
     void (*loaded)(FmTabPage* page);
+    void (*side_pane_built)(FmTabPage* page);
 };
 
 /* A text of FM_STATUS_TEXT_FS_INFO that starts with this is Pango markup (the colored
@@ -111,6 +112,10 @@ void fm_tab_page_set_show_hidden(FmTabPage* page, gboolean show_hidden);
 FmPath* fm_tab_page_get_cwd(FmTabPage* page);
 
 FmSidePane* fm_tab_page_get_side_pane(FmTabPage* page);
+
+/* the side pane is built after the file view has painted; this
+ * builds it now, for anything that needs it sooner */
+FmSidePane* fm_tab_page_ensure_side_pane(FmTabPage* page);
 
 FmFolderView* fm_tab_page_get_folder_view(FmTabPage* page);
 

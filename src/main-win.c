@@ -1885,7 +1885,9 @@ static gboolean toolbar_apply_icon_size_idle(gpointer data)
 {
     FmMainWin *win = FM_MAIN_WIN(data);
 
+    pcmanfm_timing("toolbar icon size idle begins");
     toolbar_apply_icon_size(win);
+    pcmanfm_timing("toolbar icon size idle done");
     g_object_unref(win);
     return FALSE;
 }
@@ -3190,6 +3192,7 @@ static gboolean ctx_menu_idle(gpointer data)
 {
     FmMainWin* win = FM_MAIN_WIN(data);
 
+    pcmanfm_timing("context menu idle begins");
     if (!gtk_widget_in_destruction(GTK_WIDGET(win)))
         ctx_menu_ensure(win);
     g_object_unref(win);
@@ -3458,9 +3461,9 @@ static void fm_main_win_init(FmMainWin *win)
     win->win_group = gtk_window_group_new();
     gtk_window_group_add_window(win->win_group, GTK_WINDOW(win));
 
-    /* the window icon name goes on after the first frame, in
-     * fm_main_win_add_win(): loading it is the first icon-theme load
-     * of the process and it sat in the window show */
+    /* no window icon name at all: loading it was an icon-theme
+     * load in the window show, deferring it made it pop in late,
+     * and the folder icon is not worth either */
 
     vbox = (GtkBox*)gtk_vbox_new(FALSE, 0);
 
@@ -5702,9 +5705,10 @@ static void on_side_pane_mode(GtkRadioAction* act, GtkRadioAction *cur, FmMainWi
 
     if (cur_page == NULL) /* it can be NULL if we are in FmMainWin setup */
         return;
-    sp = fm_tab_page_get_side_pane(cur_page);
+    sp = fm_tab_page_ensure_side_pane(cur_page);
     int val = gtk_radio_action_get_current_value(cur);
-    fm_side_pane_set_mode(sp, val);
+    if (sp)
+        fm_side_pane_set_mode(sp, val);
 }
 
 static gboolean on_focus_in(GtkWidget* w, GdkEventFocus* evt)
@@ -5969,6 +5973,7 @@ gint fm_main_win_add_tab(FmMainWin* win, FmPath* path)
 
     pending_first_tab_flush(win); /* the first tab stays the first */
     page = fm_tab_page_new(path);
+    pcmanfm_timing("add tab: page new done");
     GtkWidget* gpage = GTK_WIDGET(page);
     FmTabLabel* label = page->tab_label;
     FmFolderView* folder_view = fm_tab_page_get_folder_view(page);
@@ -5983,9 +5988,12 @@ gint fm_main_win_add_tab(FmMainWin* win, FmPath* path)
 
     /* add the tab */
     ret = gtk_notebook_append_page(win->notebook, gpage, GTK_WIDGET(page->tab_label));
+    pcmanfm_timing("add tab: appended");
     gtk_widget_show_all(gpage);
+    pcmanfm_timing("add tab: shown");
     gtk_notebook_set_tab_reorderable(win->notebook, gpage, TRUE);
     gtk_notebook_set_current_page(win->notebook, ret);
+    pcmanfm_timing("add tab: current");
 
     return ret;
 }
@@ -6197,10 +6205,8 @@ static void show_shell_timed(FmMainWin* win)
     g_list_free(children);
 }
 
-static gboolean show_toolbar_idle(gpointer data)
+static void toolbar_show_now(FmMainWin* win)
 {
-    FmMainWin* win = FM_MAIN_WIN(data);
-
     if (!gtk_widget_in_destruction(GTK_WIDGET(win)) && app_config->tb.visible)
     {
         GtkWidget* wrap = gtk_widget_get_ancestor(GTK_WIDGET(win->toolbar),
@@ -6211,6 +6217,60 @@ static gboolean show_toolbar_idle(gpointer data)
         gtk_widget_show(GTK_WIDGET(win->toolbar));
         pcmanfm_timing("toolbar shown (deferred)");
     }
+}
+
+#define TOOLBAR_TAB_FRAME_KEY "fm-toolbar-tab-frame-pending"
+
+static void on_toolbar_after_tab_paint(GdkFrameClock* clock, gpointer data)
+{
+    FmMainWin* win = FM_MAIN_WIN(data);
+
+    g_object_set_data(G_OBJECT(win), TOOLBAR_TAB_FRAME_KEY, NULL);
+    toolbar_show_now(win);
+    /* disconnect last: it drops the ref show_toolbar_idle()
+     * transferred, via the closure destroy notify */
+    g_signal_handlers_disconnect_by_func(clock,
+        G_CALLBACK(on_toolbar_after_tab_paint), data);
+}
+
+static gboolean show_toolbar_idle(gpointer data)
+{
+    FmMainWin* win = FM_MAIN_WIN(data);
+    GdkFrameClock* clock;
+
+    /* the tab first, then the toolbar: under load the toolbar
+     * paint frame (icon renders) held the main loop for hundreds
+     * of ms and the first tab starved behind it. The shell has
+     * painted by now, which is all the deferral was for. */
+    if (!gtk_widget_in_destruction(GTK_WIDGET(win)))
+    {
+        pcmanfm_timing("toolbar show flushes first tab first");
+        pending_first_tab_flush(win);
+    }
+    if (g_object_get_data(G_OBJECT(win), TOOLBAR_TAB_FRAME_KEY))
+    {
+        g_object_unref(win); /* the after-paint handler owns the show */
+        return FALSE;
+    }
+    clock = gtk_widget_get_frame_clock(GTK_WIDGET(win));
+    if (clock && !gtk_widget_in_destruction(GTK_WIDGET(win))
+        && app_config->tb.visible
+        && !gtk_widget_get_visible(GTK_WIDGET(win->toolbar)))
+    {
+        /* the tab paints in the next frame; showing the toolbar
+         * now would put its icon renders in that same frame, and
+         * the file view would only present after the last icon.
+         * Hold the toolbar until the tab frame has painted. The
+         * strip's height is reserved, so nothing shifts. */
+        g_object_set_data(G_OBJECT(win), TOOLBAR_TAB_FRAME_KEY,
+                          GINT_TO_POINTER(1));
+        g_signal_connect_data(clock, "after-paint",
+            G_CALLBACK(on_toolbar_after_tab_paint), win,
+            (GClosureNotify)g_object_unref, 0);
+        pcmanfm_timing("toolbar held until tab frame paints");
+        return FALSE; /* the ref went to the handler */
+    }
+    toolbar_show_now(win);
     g_object_unref(win);
     return FALSE;
 }
@@ -6221,21 +6281,30 @@ static void on_toolbar_defer_after_paint(GdkFrameClock* clock, gpointer data)
 
     g_signal_handlers_disconnect_by_func(clock,
         G_CALLBACK(on_toolbar_defer_after_paint), data);
-    /* show it now: it paints in the next frame, before the tab */
+    /* show it now: the tab is built first, in show_toolbar_idle(),
+     * paints in the next frame, and the toolbar follows it */
     show_toolbar_idle(g_object_ref(win));
 }
 
-static gboolean window_icon_idle(gpointer data)
+/* main-loop heartbeat: log when the loop goes missing */
+static gboolean main_loop_heartbeat(gpointer data)
 {
-    FmMainWin* win = FM_MAIN_WIN(data);
+    static gint64 last = 0;
+    static int beats = 0;
+    gint64 now = g_get_monotonic_time();
 
-    if (!gtk_widget_in_destruction(GTK_WIDGET(win)))
+    (void)data;
+    if (last && now - last > 150000)
     {
-        gtk_window_set_icon_name(GTK_WINDOW(win), "folder");
-        pcmanfm_timing("window icon set (deferred)");
+        char* stage = g_strdup_printf(
+            "main loop heartbeat gap %lld ms",
+            (long long)((now - last) / 1000));
+
+        pcmanfm_timing(stage);
+        g_free(stage);
     }
-    g_object_unref(win);
-    return FALSE;
+    last = now;
+    return ++beats < 200;
 }
 
 FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
@@ -6341,10 +6410,7 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
     pcmanfm_timing("first tab deferred to an idle");
     gtk_window_present(GTK_WINDOW(win));
     pcmanfm_timing("window presented");
-    /* a timeout, not a low idle: low idles run while the frame
-     * clock waits for vsync, and setting the icon name pays the
-     * first icon-theme load, blocking the toolbar frame */
-    g_timeout_add(500, window_icon_idle, g_object_ref(win));
+    g_timeout_add(50, main_loop_heartbeat, NULL);
     /* set toolbar visibility and menu toggleables from config */
     act = gtk_ui_manager_get_action(win->ui, "/menubar/ViewMenu/Toolbar/ShowToolbar");
     gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(act), app_config->tb.visible);
@@ -6963,16 +7029,20 @@ static void on_notebook_switch_page(GtkNotebook* nb, gpointer* new_page, guint n
     on_folder_view_filter_changed(win->folder_view, win);
 #endif
 
-    /* update side pane state */
-    if(app_config->side_pane_mode & FM_SP_HIDE) /* hidden */
+    /* update side pane state; it may not be built yet, then the
+     * placeholder and side_pane_build() apply the same state */
+    if (win->side_pane)
     {
-        gtk_widget_hide(GTK_WIDGET(win->side_pane));
-    }
-    else
-    {
-        fm_side_pane_set_mode(win->side_pane,
-                              (app_config->side_pane_mode & FM_SP_MODE_MASK));
-        gtk_widget_show_all(GTK_WIDGET(win->side_pane));
+        if(app_config->side_pane_mode & FM_SP_HIDE) /* hidden */
+        {
+            gtk_widget_hide(GTK_WIDGET(win->side_pane));
+        }
+        else
+        {
+            fm_side_pane_set_mode(win->side_pane,
+                                  (app_config->side_pane_mode & FM_SP_MODE_MASK));
+            gtk_widget_show_all(GTK_WIDGET(win->side_pane));
+        }
     }
 
     fm_path_entry_set_path(win->location, fm_tab_page_get_cwd(page));
@@ -6988,6 +7058,26 @@ static void on_notebook_switch_page(GtkNotebook* nb, gpointer* new_page, guint n
     if(win->idle_handler == 0)
         win->idle_handler = gdk_threads_add_idle_full(G_PRIORITY_LOW,
                                                       idle_focus_view, win, NULL);
+}
+
+/* the tab's side pane is built after its file view has painted;
+ * connect to it when it arrives */
+static void on_tab_page_side_pane_built(FmTabPage* tab_page, FmMainWin* win)
+{
+    if (!tab_page->side_pane)
+        return;
+    g_signal_connect(tab_page->side_pane, "draw",
+        G_CALLBACK(on_shell_part_draw_begins),
+        g_strdup("side pane draw begins"));
+    g_signal_connect_after(tab_page->side_pane, "draw",
+        G_CALLBACK(on_shell_part_draw_done),
+        g_strdup("side pane draw done"));
+    g_signal_connect(tab_page->side_pane, "mode-changed",
+                     G_CALLBACK(on_side_pane_mode_changed), win);
+    g_signal_connect(tab_page->side_pane, "chdir",
+                     G_CALLBACK(on_side_pane_chdir), win);
+    if (tab_page == win->current_page)
+        win->side_pane = tab_page->side_pane;
 }
 
 static void on_notebook_page_added(GtkNotebook* nb, GtkWidget* page, guint num, FmMainWin* win)
@@ -7018,10 +7108,27 @@ static void on_notebook_page_added(GtkNotebook* nb, GtkWidget* page, guint num, 
 #endif
     g_signal_connect(tab_page->folder_view, "clicked",
                      G_CALLBACK(on_folder_view_clicked), win);
-    g_signal_connect(tab_page->side_pane, "mode-changed",
-                     G_CALLBACK(on_side_pane_mode_changed), win);
-    g_signal_connect(tab_page->side_pane, "chdir",
-                     G_CALLBACK(on_side_pane_chdir), win);
+    g_signal_connect(tab_page, "draw",
+        G_CALLBACK(on_shell_part_draw_begins),
+        g_strdup("tab page draw begins"));
+    g_signal_connect_after(tab_page, "draw",
+        G_CALLBACK(on_shell_part_draw_done),
+        g_strdup("tab page draw done"));
+    g_signal_connect(tab_page->folder_view, "draw",
+        G_CALLBACK(on_shell_part_draw_begins),
+        g_strdup("folder view draw begins"));
+    g_signal_connect_after(tab_page->folder_view, "draw",
+        G_CALLBACK(on_shell_part_draw_done),
+        g_strdup("folder view draw done"));
+    if (tab_page->side_pane)
+    {
+        g_signal_connect(tab_page->side_pane, "mode-changed",
+                         G_CALLBACK(on_side_pane_mode_changed), win);
+        g_signal_connect(tab_page->side_pane, "chdir",
+                         G_CALLBACK(on_side_pane_chdir), win);
+    }
+    g_signal_connect(tab_page, "side-pane-built",
+                     G_CALLBACK(on_tab_page_side_pane_built), win);
 
     /* create folder popup and apply shortcuts from it */
     fm_folder_view_add_popup(tab_page->folder_view, GTK_WINDOW(win), NULL);
@@ -7080,10 +7187,15 @@ static void on_notebook_page_removed(GtkNotebook* nb, GtkWidget* page, guint num
             gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(act), FALSE);
         }
     }
-    g_signal_handlers_disconnect_by_func(tab_page->side_pane,
-                                         on_side_pane_mode_changed, win);
-    g_signal_handlers_disconnect_by_func(tab_page->side_pane,
-                                         on_side_pane_chdir, win);
+    g_signal_handlers_disconnect_by_func(tab_page,
+                                         on_tab_page_side_pane_built, win);
+    if (tab_page->side_pane)
+    {
+        g_signal_handlers_disconnect_by_func(tab_page->side_pane,
+                                             on_side_pane_mode_changed, win);
+        g_signal_handlers_disconnect_by_func(tab_page->side_pane,
+                                             on_side_pane_chdir, win);
+    }
 
     if(tab_page == win->current_page)
     {
@@ -7302,15 +7414,19 @@ static void on_show_side_pane(GtkToggleAction* act, FmMainWin* win)
     gboolean active;
 
     active = gtk_toggle_action_get_active(act);
+    if (win->current_page)
+        win->side_pane = fm_tab_page_ensure_side_pane(win->current_page);
     if(active)
     {
         app_config->side_pane_mode &= ~FM_SP_HIDE;
-        gtk_widget_show_all(GTK_WIDGET(win->side_pane));
+        if (win->side_pane)
+            gtk_widget_show_all(GTK_WIDGET(win->side_pane));
     }
     else
     {
         app_config->side_pane_mode |= FM_SP_HIDE;
-        gtk_widget_hide(GTK_WIDGET(win->side_pane));
+        if (win->side_pane)
+            gtk_widget_hide(GTK_WIDGET(win->side_pane));
     }
     /* FIXME: propagate the event to other windows? */
     pcmanfm_save_config(FALSE);

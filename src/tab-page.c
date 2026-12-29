@@ -88,6 +88,7 @@ enum {
     STATUS,
     GOT_FOCUS,
     LOADED,
+    SIDE_PANE_BUILT,
     N_SIGNALS
 };
 
@@ -218,6 +219,15 @@ static void fm_tab_page_class_init(FmTabPageClass *klass)
                     G_TYPE_FROM_CLASS(klass),
                     G_SIGNAL_RUN_FIRST,
                     G_STRUCT_OFFSET (FmTabPageClass, loaded),
+                    NULL, NULL,
+                    g_cclosure_marshal_VOID__VOID,
+                    G_TYPE_NONE, 0);
+    /* the deferred side pane has been built */
+    signals[SIDE_PANE_BUILT] =
+        g_signal_new("side-pane-built",
+                    G_TYPE_FROM_CLASS(klass),
+                    G_SIGNAL_RUN_FIRST,
+                    G_STRUCT_OFFSET (FmTabPageClass, side_pane_built),
                     NULL, NULL,
                     g_cclosure_marshal_VOID__VOID,
                     G_TYPE_NONE, 0);
@@ -3811,7 +3821,8 @@ void fm_tab_page_destroy(GtkObject *object)
         g_signal_handlers_disconnect_by_func(page->folder_view, on_folder_view_columns_changed, page);
 #endif
 #if FM_CHECK_VERSION(1, 2, 0)
-        g_signal_handlers_disconnect_by_func(app_config, on_home_path_changed, page->side_pane);
+        if (page->side_pane)
+            g_signal_handlers_disconnect_by_func(app_config, on_home_path_changed, page->side_pane);
 #endif
         _disconnect_focus_in(page->folder_view, page);
         /* delayed unref, see folder_view_unref_later(); G_PRIORITY_LOW is
@@ -3831,10 +3842,13 @@ void fm_tab_page_destroy(GtkObject *object)
         g_source_remove(page->update_scroll_id);
         page->update_scroll_id = 0;
     }
-    g_signal_handlers_disconnect_by_func(page->side_pane, on_side_pane_mode_labels, page);
+    if (page->side_pane)
+    {
+        g_signal_handlers_disconnect_by_func(page->side_pane, on_side_pane_mode_labels, page);
 #if FM_CHECK_VERSION(1, 2, 0)
-    fm_side_pane_set_popup_updater(page->side_pane, NULL, NULL);
+        fm_side_pane_set_popup_updater(page->side_pane, NULL, NULL);
 #endif
+    }
     if (page->dd)
     {
         g_object_unref(page->dd);
@@ -6466,6 +6480,16 @@ static const char* side_special_dir_icon(FmPath* path)
 
 extern gint fm_side_pane_icon_size; /* app-config.c */
 
+/* rendered side pane icons, by theme dir, name, size, scale and
+ * the color they were recolored with; NULL value: no such icon */
+static GHashTable* side_icon_cache = NULL;
+
+static void side_icon_cache_free(gpointer pix)
+{
+    if (pix)
+        g_object_unref(pix);
+}
+
 static void side_icon_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
                                 GtkTreeModel* model, GtkTreeIter* it, gpointer data)
 {
@@ -6525,33 +6549,63 @@ static void side_icon_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
             name = names[i];
     if (!name)
         return;
-    symbolic = g_strconcat(name, "-symbolic", NULL);
-    /* painted here rather than by "icon-name": the size is then exact */
-    info = gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(), symbolic, px,
-                                      GTK_ICON_LOOKUP_FORCE_SIZE);
-    g_free(symbolic);
-    if (!info)
-        return;
-    if (g_strcmp0(category, "devices") == 0)
-        /* as drawn, blue outline and all; no symbolic recoloring */
-        pix = gtk_icon_info_load_icon(info, NULL);
-    else
+    /* this runs to measure every row and again to draw them, and
+     * on every redraw: look the icon up and render it once, then
+     * serve the pixbuf from the cache */
     {
-        style = gtk_widget_get_style_context(GTK_WIDGET(data));
-        state = gtk_widget_get_state_flags(GTK_WIDGET(data)) & ~GTK_STATE_FLAG_SELECTED;
-        if (gtk_tree_selection_iter_is_selected(
-                gtk_tree_view_get_selection(GTK_TREE_VIEW(data)), it))
-            state |= GTK_STATE_FLAG_SELECTED;
-        gtk_style_context_save(style);
-        gtk_style_context_set_state(style, state);
-        pix = gtk_icon_info_load_symbolic_for_context(info, style, NULL, NULL);
-        gtk_style_context_restore(style);
-    }
-    g_object_unref(info);
-    if (pix)
-    {
-        g_object_set(cell, "pixbuf", pix, NULL);
-        g_object_unref(pix);
+        gboolean devices = g_strcmp0(category, "devices") == 0;
+        GdkRGBA fg = { 0, 0, 0, 1 };
+        char* key;
+        gpointer cached;
+
+        style = NULL;
+        if (!devices)
+        {
+            style = gtk_widget_get_style_context(GTK_WIDGET(data));
+            state = gtk_widget_get_state_flags(GTK_WIDGET(data)) & ~GTK_STATE_FLAG_SELECTED;
+            if (gtk_tree_selection_iter_is_selected(
+                    gtk_tree_view_get_selection(GTK_TREE_VIEW(data)), it))
+                state |= GTK_STATE_FLAG_SELECTED;
+            gtk_style_context_save(style);
+            gtk_style_context_set_state(style, state);
+            gtk_style_context_get_color(style, state, &fg);
+        }
+        key = g_strdup_printf("%s|%s|%d|%d|%u,%u,%u,%u", dir, name, px,
+                              gtk_widget_get_scale_factor(GTK_WIDGET(data)),
+                              (guint)(fg.red * 65535), (guint)(fg.green * 65535),
+                              (guint)(fg.blue * 65535), (guint)(fg.alpha * 65535));
+        if (!side_icon_cache)
+            side_icon_cache = g_hash_table_new_full(g_str_hash, g_str_equal,
+                                                    g_free, side_icon_cache_free);
+        if (g_hash_table_lookup_extended(side_icon_cache, key, NULL, &cached))
+        {
+            g_free(key);
+            if (style)
+                gtk_style_context_restore(style);
+            if (cached)
+                g_object_set(cell, "pixbuf", cached, NULL);
+            return;
+        }
+        symbolic = g_strconcat(name, "-symbolic", NULL);
+        /* painted here rather than by "icon-name": the size is then exact */
+        info = gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(), symbolic, px,
+                                          GTK_ICON_LOOKUP_FORCE_SIZE);
+        g_free(symbolic);
+        pix = NULL;
+        if (info)
+        {
+            if (devices)
+                /* as drawn, blue outline and all; no symbolic recoloring */
+                pix = gtk_icon_info_load_icon(info, NULL);
+            else
+                pix = gtk_icon_info_load_symbolic_for_context(info, style, NULL, NULL);
+            g_object_unref(info);
+        }
+        if (style)
+            gtk_style_context_restore(style);
+        g_hash_table_insert(side_icon_cache, key, pix); /* cache owns it */
+        if (pix)
+            g_object_set(cell, "pixbuf", pix, NULL);
     }
 }
 
@@ -9140,6 +9194,111 @@ static void side_solid_scrollbar(GtkWidget* w, gpointer data)
 }
 #endif
 
+/* ---- the side pane, built after the file view has painted ----
+ * Creating it (places model, bookmarks, volumes, icons) was the
+ * biggest block in tab init under load, before the file view even
+ * existed. Init leaves a placeholder of the splitter width in the
+ * paned; the pane is built from the frame clock's after-paint once
+ * the page is mapped, or on the spot by fm_tab_page_ensure_side_pane().
+ * chdir and show-hidden skip a pane that is not built yet; the build
+ * applies the current folder and show-hidden state. */
+#define SIDE_PANE_PLACEHOLDER_KEY "fm-side-pane-placeholder"
+
+static void side_pane_build(FmTabPage* page)
+{
+    GtkWidget* placeholder;
+    GList* chain = NULL;
+    gint pos;
+    FmPath* cwd;
+
+    if (page->side_pane || gtk_widget_in_destruction(GTK_WIDGET(page)))
+        return;
+    pcmanfm_timing("side pane build begins");
+    page->side_pane = fm_side_pane_new();
+    pcmanfm_timing("side pane new done");
+    fm_side_pane_set_mode(page->side_pane,
+                          (app_config->side_pane_mode & FM_SP_MODE_MASK));
+    pcmanfm_timing("side pane mode set");
+    g_signal_connect(page->side_pane, "mode-changed",
+                     G_CALLBACK(on_side_pane_mode_labels), page);
+    side_pane_labels_update(page);
+    pcmanfm_timing("side pane labels done");
+#if GTK_CHECK_VERSION(3, 16, 0)
+    side_solid_scrollbar(GTK_WIDGET(page->side_pane), NULL);
+#endif
+#if FM_CHECK_VERSION(1, 2, 0)
+    fm_side_pane_set_popup_updater(page->side_pane, _update_sidepane_popup, page);
+    if (app_config->home_path && app_config->home_path[0])
+        fm_side_pane_set_home_dir(page->side_pane, app_config->home_path);
+    g_signal_connect(app_config, "changed::home_path",
+                     G_CALLBACK(on_home_path_changed), page->side_pane);
+    fm_side_pane_set_show_hidden(page->side_pane, page->show_hidden);
+#endif
+    cwd = fm_tab_page_get_cwd(page);
+    if (cwd)
+        fm_side_pane_chdir(page->side_pane, cwd);
+    pcmanfm_timing("side pane chdir done");
+
+    placeholder = g_object_steal_data(G_OBJECT(page),
+                                      SIDE_PANE_PLACEHOLDER_KEY);
+    pos = gtk_paned_get_position(GTK_PANED(page));
+    if (placeholder)
+        gtk_container_remove(GTK_CONTAINER(page), placeholder);
+    gtk_paned_add1(GTK_PANED(page), GTK_WIDGET(page->side_pane));
+    if (pos > 0)
+        gtk_paned_set_position(GTK_PANED(page), pos);
+    if (app_config->side_pane_mode & FM_SP_HIDE)
+        gtk_widget_hide(GTK_WIDGET(page->side_pane));
+    else
+        gtk_widget_show_all(GTK_WIDGET(page->side_pane));
+
+    /* focus chain as init meant it: folder view first, then the pane */
+    chain = g_list_prepend(chain, page->side_pane);
+    if (page->views)
+        chain = g_list_prepend(chain, page->views);
+    gtk_container_set_focus_chain(GTK_CONTAINER(page), chain);
+    g_list_free(chain);
+
+    pcmanfm_timing("side pane created and labelled");
+    g_signal_emit(page, signals[SIDE_PANE_BUILT], 0);
+}
+
+FmSidePane* fm_tab_page_ensure_side_pane(FmTabPage* page)
+{
+    side_pane_build(page);
+    return page->side_pane;
+}
+
+static gboolean side_pane_build_idle(gpointer data)
+{
+    FmTabPage* page = FM_TAB_PAGE(data);
+
+    side_pane_build(page);
+    g_object_unref(page);
+    return FALSE;
+}
+
+static void on_side_pane_defer_after_paint(GdkFrameClock* clock, gpointer data)
+{
+    g_signal_handlers_disconnect_by_func(clock,
+        G_CALLBACK(on_side_pane_defer_after_paint), data);
+    side_pane_build(FM_TAB_PAGE(data));
+}
+
+static void on_side_pane_defer_map(GtkWidget* widget, gpointer data)
+{
+    GdkFrameClock* clock = gtk_widget_get_frame_clock(widget);
+
+    g_signal_handlers_disconnect_by_func(widget,
+        G_CALLBACK(on_side_pane_defer_map), data);
+    /* after the file view's first frame, not merely after mapping */
+    if (clock)
+        g_signal_connect(clock, "after-paint",
+                         G_CALLBACK(on_side_pane_defer_after_paint), data);
+    else
+        g_idle_add(side_pane_build_idle, g_object_ref(data));
+}
+
 static void fm_tab_page_init(FmTabPage *page)
 {
     GtkPaned* paned = GTK_PANED(page);
@@ -9162,23 +9321,25 @@ static void fm_tab_page_init(FmTabPage *page)
     g_signal_connect(app_config, "changed::side_pane_font", G_CALLBACK(on_side_font_changed), page);
     g_signal_connect(app_config, "changed::side_pane_padding", G_CALLBACK(on_side_padding_changed), page);
     g_signal_connect(app_config, "changed::splitter_pos", G_CALLBACK(on_side_width_changed), page);
-    page->side_pane = fm_side_pane_new();
-    fm_side_pane_set_mode(page->side_pane, (mode & FM_SP_MODE_MASK));
-    g_signal_connect(page->side_pane, "mode-changed", G_CALLBACK(on_side_pane_mode_labels), page);
-    side_pane_labels_update(page);
-#if GTK_CHECK_VERSION(3, 16, 0)
-    side_solid_scrollbar(GTK_WIDGET(page->side_pane), NULL);
-#endif
-#if FM_CHECK_VERSION(1, 2, 0)
-    fm_side_pane_set_popup_updater(page->side_pane, _update_sidepane_popup, page);
-    if (app_config->home_path && app_config->home_path[0])
-        fm_side_pane_set_home_dir(page->side_pane, app_config->home_path);
-    g_signal_connect(app_config, "changed::home_path",
-                     G_CALLBACK(on_home_path_changed), page->side_pane);
-#endif
-    /* TODO: add a close button to side pane */
-    pcmanfm_timing("side pane created and labelled");
-    gtk_paned_add1(paned, GTK_WIDGET(page->side_pane));
+    /* the side pane is built here, in init; deferring it only
+     * moved its icon-theme cost behind the tab frame and made
+     * the complete shell finish later. The placeholder exists
+     * only so side_pane_build() swaps it out the same way. */
+    {
+        GtkWidget* placeholder = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+
+        g_object_set_data(G_OBJECT(page), SIDE_PANE_PLACEHOLDER_KEY,
+                          placeholder);
+        if (app_config->splitter_pos > 0)
+            gtk_widget_set_size_request(placeholder,
+                                        app_config->splitter_pos, -1);
+        gtk_paned_add1(paned, placeholder);
+        if (mode & FM_SP_HIDE)
+            gtk_widget_hide(placeholder);
+        else
+            gtk_widget_show(placeholder);
+    }
+    side_pane_build(page);
     focus_chain = g_list_prepend(focus_chain, page->side_pane);
 
     /* setup initial view mode for the tab from configuration */
@@ -9338,6 +9499,8 @@ static void fm_tab_page_chdir_without_history(FmTabPage* page, FmPath* path)
     free_folder(page);
 
     page->folder = fm_folder_from_path(path);
+    if (!gtk_widget_get_parent(GTK_WIDGET(page)))
+        pcmanfm_timing("chdir: folder created");
     g_signal_connect(page->folder, "start-loading", G_CALLBACK(on_folder_start_loading), page);
     g_signal_connect(page->folder, "finish-loading", G_CALLBACK(on_folder_finish_loading), page);
     g_signal_connect(page->folder, "error", G_CALLBACK(on_folder_error), page);
@@ -9367,9 +9530,12 @@ static void fm_tab_page_chdir_without_history(FmTabPage* page, FmPath* path)
     g_signal_handlers_block_matched(page->folder_view, G_SIGNAL_MATCH_DETAIL, 0,
                                     g_quark_try_string("filter-changed"), NULL, NULL, NULL);
     on_folder_start_loading(page->folder, page);
+    if (!gtk_widget_get_parent(GTK_WIDGET(page)))
+        pcmanfm_timing("chdir: start-loading done");
     fm_folder_view_set_show_hidden(page->folder_view, show_hidden);
 #if FM_CHECK_VERSION(1, 2, 0)
-    fm_side_pane_set_show_hidden(page->side_pane, show_hidden);
+    if (page->side_pane)
+        fm_side_pane_set_show_hidden(page->side_pane, show_hidden);
 #endif
     g_signal_handlers_unblock_matched(page->folder_view, G_SIGNAL_MATCH_DETAIL, 0,
                                       g_quark_try_string("filter-changed"), NULL, NULL, NULL);
@@ -9385,6 +9551,8 @@ static void fm_tab_page_chdir_without_history(FmTabPage* page, FmPath* path)
     /* correct the icon size now, in this main loop iteration, not 50 ms later in
        update_scroll(): no frame with the wrong size is painted in between */
     fm_tab_page_zoom_refresh(page);
+    if (!gtk_widget_get_parent(GTK_WIDGET(page)))
+        pcmanfm_timing("chdir: zoom done");
 #if FM_CHECK_VERSION(1, 0, 2)
     /* update columns from config */
     if (columns)
@@ -9431,7 +9599,8 @@ static void fm_tab_page_chdir_without_history(FmTabPage* page, FmPath* path)
     fm_folder_view_sort(page->folder_view, page->sort_type, page->sort_by);
 #endif
 
-    fm_side_pane_chdir(page->side_pane, path);
+    if (page->side_pane) /* else side_pane_build() applies the cwd */
+        fm_side_pane_chdir(page->side_pane, path);
 
     /* tell the world that our current working directory is changed */
     g_signal_emit(page, signals[CHDIR], 0, path);
@@ -9452,7 +9621,8 @@ void fm_tab_page_set_show_hidden(FmTabPage* page, gboolean show_hidden)
 {
     fm_folder_view_set_show_hidden(page->folder_view, show_hidden);
 #if FM_CHECK_VERSION(1, 2, 0)
-    fm_side_pane_set_show_hidden(page->side_pane, show_hidden);
+    if (page->side_pane)
+        fm_side_pane_set_show_hidden(page->side_pane, show_hidden);
 #endif
     /* update status text */
     g_free(page->status_text[FM_STATUS_TEXT_NORMAL]);
