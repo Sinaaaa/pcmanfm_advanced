@@ -1136,44 +1136,31 @@ void pcmanfm_timing(const char* stage)
  * loading cursor came out at the default size. Read just those
  * two back asynchronously, from an idle, and set them on
  * GtkSettings directly. The child must not inherit the memory
- * backend, or it reads the defaults back instead of dconf. */
-static void on_cursor_settings_read(GObject* source, GAsyncResult* res,
-                                    gpointer data)
+ * backend, or it reads the defaults back instead of dconf.
+ *
+ * The read starts early so it runs in parallel with startup,
+ * but the result is held: applying it as soon as gsettings
+ * answers lands in the middle of the first tab and the toolbar
+ * draw. The apply waits for a timeout started with the spawn,
+ * by which time the shell has settled; a slower read applies
+ * on arrival instead. */
+static char* cursor_theme_pending = NULL;
+static int cursor_size_pending = 0;
+static gboolean cursor_read_done = FALSE;
+static gboolean cursor_apply_due = FALSE;
+
+static void maybe_apply_cursor_settings(void)
 {
-    GSubprocess* proc = G_SUBPROCESS(source);
-    char* out = NULL;
-    char** lines;
-    char* theme = NULL;
-    int size = 0;
-    int i;
+    char* theme;
+    int size;
 
-    (void)data;
-    if (!g_subprocess_communicate_utf8_finish(proc, res, &out, NULL, NULL)
-        || !out)
-    {
-        g_free(out);
-        g_object_unref(proc);
+    if (!cursor_read_done || !cursor_apply_due)
         return;
-    }
-    lines = g_strsplit(out, "\n", -1);
-    for (i = 0; lines[i]; i++)
-    {
-        char* p = strstr(lines[i], " cursor-size ");
-
-        if (p)
-            size = atoi(p + strlen(" cursor-size "));
-        else if (strstr(lines[i], " cursor-theme "))
-        {
-            char* first = strchr(lines[i], '\'');
-            char* last = strrchr(lines[i], '\'');
-
-            if (first && first != last)
-            {
-                g_free(theme);
-                theme = g_strndup(first + 1, last - first - 1);
-            }
-        }
-    }
+    cursor_read_done = FALSE; /* apply once */
+    theme = cursor_theme_pending;
+    size = cursor_size_pending;
+    cursor_theme_pending = NULL;
+    cursor_size_pending = 0;
     if (theme && *theme)
         g_object_set(gtk_settings_get_default(),
                      "gtk-cursor-theme-name", theme, NULL);
@@ -1189,9 +1176,59 @@ static void on_cursor_settings_read(GObject* source, GAsyncResult* res,
         g_free(stage);
     }
     g_free(theme);
+}
+
+static gboolean cursor_apply_timeout(gpointer data)
+{
+    (void)data;
+    cursor_apply_due = TRUE;
+    maybe_apply_cursor_settings();
+    return FALSE;
+}
+
+static void on_cursor_settings_read(GObject* source, GAsyncResult* res,
+                                    gpointer data)
+{
+    GSubprocess* proc = G_SUBPROCESS(source);
+    char* out = NULL;
+    char** lines;
+    int i;
+
+    (void)data;
+    if (!g_subprocess_communicate_utf8_finish(proc, res, &out, NULL, NULL)
+        || !out)
+    {
+        g_free(out);
+        g_object_unref(proc);
+        cursor_read_done = TRUE;
+        maybe_apply_cursor_settings();
+        return;
+    }
+    lines = g_strsplit(out, "\n", -1);
+    for (i = 0; lines[i]; i++)
+    {
+        char* p = strstr(lines[i], " cursor-size ");
+
+        if (p)
+            cursor_size_pending = atoi(p + strlen(" cursor-size "));
+        else if (strstr(lines[i], " cursor-theme "))
+        {
+            char* first = strchr(lines[i], '\'');
+            char* last = strrchr(lines[i], '\'');
+
+            if (first && first != last)
+            {
+                g_free(cursor_theme_pending);
+                cursor_theme_pending =
+                    g_strndup(first + 1, last - first - 1);
+            }
+        }
+    }
     g_strfreev(lines);
     g_free(out);
     g_object_unref(proc);
+    cursor_read_done = TRUE;
+    maybe_apply_cursor_settings();
 }
 
 static gboolean restore_cursor_settings(gpointer data)
@@ -1209,8 +1246,14 @@ static gboolean restore_cursor_settings(gpointer data)
                                        NULL);
     g_object_unref(launcher);
     if (proc)
+    {
         g_subprocess_communicate_utf8_async(proc, NULL, NULL,
                                             on_cursor_settings_read, NULL);
+        /* hold the apply until startup has settled: after the
+         * first tab and the toolbar draw, around the deferred
+         * window icon */
+        g_timeout_add(450, cursor_apply_timeout, NULL);
+    }
     else
         g_warning("cursor settings: could not run gsettings");
     return FALSE;
@@ -1263,8 +1306,9 @@ int main(int argc, char** argv)
 
     pcmanfm_timing("gtk_init done");
 
-    /* with the memory backend, restore the cursor theme and size
-     * from dconf in an idle, off the startup path */
+    /* with the memory backend, read the cursor theme and size
+     * from dconf in an idle, off the startup path; the apply is
+     * held until startup has settled */
     if (g_strcmp0(g_getenv("GSETTINGS_BACKEND"), "memory") == 0)
         g_idle_add(restore_cursor_settings, NULL);
 
