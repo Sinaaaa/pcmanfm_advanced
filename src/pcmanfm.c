@@ -1485,6 +1485,34 @@ static gboolean reset_options(void)
     return TRUE;
 }
 
+/* Preferences > General: alternative location at app opening */
+extern gboolean fm_alternative_opening_location; /* app-config.c */
+extern char* fm_opening_location;
+
+/* The alternative opening location as a path (new reference), resolved
+ * the way the fixed new tab location is: ~/ expanded, URIs taken as
+ * they are. NULL when the option is off, or when an absolute folder
+ * is gone, so the caller falls back to the current directory. */
+static FmPath* alternative_opening_path(void)
+{
+    const char* loc = fm_opening_location && fm_opening_location[0]
+        ? fm_opening_location : "~/Downloads";
+    char* expanded;
+    FmPath* path = NULL;
+
+    if (!fm_alternative_opening_location)
+        return NULL;
+    if (strcmp(loc, "~") == 0)
+        return fm_path_ref(fm_path_get_home());
+    expanded = g_str_has_prefix(loc, "~/")
+        ? g_build_filename(fm_get_home_dir(), loc + 2, NULL)
+        : g_strdup(loc);
+    if (expanded[0] != '/' || g_file_test(expanded, G_FILE_TEST_IS_DIR))
+        path = fm_path_new_for_str(expanded);
+    g_free(expanded);
+    return path;
+}
+
 gboolean pcmanfm_run(gint screen_num)
 {
     FmMainWin *win = NULL;
@@ -1635,10 +1663,15 @@ gboolean pcmanfm_run(gint screen_num)
 #endif
         {
             /* If we're not in daemon mode, or pcmanfm_run() is called because another
-             * instance send signal to us, open cwd by default. */
-            FmPath* path;
-            char* cwd = ipc_cwd ? ipc_cwd : g_get_current_dir();
-            path = fm_path_new_for_path(cwd);
+             * instance send signal to us, open cwd by default, or the
+             * alternative opening location when that is enabled. */
+            FmPath* path = alternative_opening_path();
+            char* cwd = NULL;
+            if (!path)
+            {
+                cwd = ipc_cwd ? ipc_cwd : g_get_current_dir();
+                path = fm_path_new_for_path(cwd);
+            }
             win = fm_main_win_add_win(NULL, path);
             if(new_win && window_role)
                 gtk_window_set_role(GTK_WINDOW(win), window_role);

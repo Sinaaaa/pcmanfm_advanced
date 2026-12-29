@@ -53,6 +53,8 @@ gboolean fm_catfish_on_ctrl_f = FALSE; /* key catfish_ctrl_f: Ctrl+F opens Catfi
 gboolean fm_drop_rebuild_full = TRUE;  /* key drop_rebuild_view: make a new view widget (thumbnails kept) instead of the light refresh */
 gboolean fm_fixed_new_tab = TRUE; /* key fixed_new_tab: New Tab opens fm_new_tab_location instead of the current folder (main-win.c) */
 char* fm_new_tab_location = NULL; /* key new_tab_location: that folder; NULL or empty = the home folder, so the default needs no path in the config */
+gboolean fm_alternative_opening_location = FALSE; /* key alternative_opening_location: opening with no folder argument opens fm_opening_location instead of the current directory (pcmanfm.c) */
+char* fm_opening_location = NULL; /* key opening_location: that folder; NULL or empty = ~/Downloads, so the default needs no path in the config */
 
 /* Preferences > Display: icon pixel sizes of the S / M / XL / XXL buttons,
  * font ("Family Style Size", NULL = system font at 9 pt) and height in
@@ -631,6 +633,9 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_fixed_new_tab = TRUE;
     g_free(fm_new_tab_location);
     fm_new_tab_location = NULL; /* the home folder */
+    fm_alternative_opening_location = FALSE;
+    g_free(fm_opening_location);
+    fm_opening_location = NULL; /* ~/Downloads */
     fm_rubber_scroll_speed = 500;
     fm_search_strip_width = 18;
     fm_rubber_scroll_rate = 200;
@@ -898,6 +903,16 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     {
         g_free(fm_new_tab_location);
         fm_new_tab_location = tmp[0] ? tmp : NULL; /* empty = the home folder */
+        if (!tmp[0])
+            g_free(tmp);
+        tmp = NULL;
+    }
+    fm_key_file_get_bool(kf, "ui", "alternative_opening_location", &fm_alternative_opening_location);
+    tmp = g_key_file_get_string(kf, "ui", "opening_location", NULL);
+    if (tmp) /* a file without the key must not reset what an earlier file set */
+    {
+        g_free(fm_opening_location);
+        fm_opening_location = tmp[0] ? tmp : NULL; /* empty = ~/Downloads */
         if (!tmp[0])
             g_free(tmp);
         tmp = NULL;
@@ -1632,6 +1647,10 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         if (fm_new_tab_location && fm_new_tab_location[0]
             && strcmp(fm_new_tab_location, fm_get_home_dir()) != 0)
             g_string_append_printf(buf, "new_tab_location=%s\n", fm_new_tab_location);
+        g_string_append_printf(buf, "alternative_opening_location=%d\n", fm_alternative_opening_location);
+        if (fm_opening_location && fm_opening_location[0]
+            && strcmp(fm_opening_location, "~/Downloads") != 0)
+            g_string_append_printf(buf, "opening_location=%s\n", fm_opening_location);
         g_string_append_printf(buf, "rubber_scroll_speed=%d\nrubber_scroll_rate=%d\nrubber_scroll_sync=%d\n", fm_rubber_scroll_speed, fm_rubber_scroll_rate, fm_rubber_scroll_sync);
         g_string_append_printf(buf, "tame_thumbnailers=%d\n", fm_tame_thumbnailers);
         g_string_append_printf(buf, "search_strip_width=%d\n", fm_search_strip_width);

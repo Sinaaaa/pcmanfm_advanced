@@ -1523,9 +1523,13 @@ static void init_edit_desktop_row(GtkBuilder* builder)
 }
 
 /* "[x] Enable fixed new tab locations" and, indented under it,
- * "New tab location: [entry]" (General tab, below the other tab options) */
+ * "New tab location: [entry]", then "[ ] Enable alternative location
+ * at app opening" and, indented under it, "New default location:
+ * [entry]" (General tab, below the other tab options) */
 extern gboolean fm_fixed_new_tab; /* app-config.c */
 extern char* fm_new_tab_location;
+extern gboolean fm_alternative_opening_location;
+extern char* fm_opening_location;
 
 static void on_fixed_new_tab_toggled(GtkToggleButton* btn, gpointer sub_row)
 {
@@ -1547,6 +1551,30 @@ static void on_new_tab_location_changed(GtkEntry* entry, gpointer unused)
     fm_new_tab_location = (path[0] && strcmp(path, fm_get_home_dir()) != 0)
         ? path : NULL;
     if (!fm_new_tab_location)
+        g_free(path);
+}
+
+static void on_alternative_opening_toggled(GtkToggleButton* btn, gpointer sub_row)
+{
+    fm_alternative_opening_location = gtk_toggle_button_get_active(btn);
+    gtk_widget_set_sensitive(GTK_WIDGET(sub_row), fm_alternative_opening_location);
+}
+
+static void on_opening_location_changed(GtkEntry* entry, gpointer unused)
+{
+    const char* text = gtk_entry_get_text(entry);
+    char* path;
+
+    (void)unused;
+    while (*text == ' ' || *text == '\t')
+        text++;
+    path = g_strchomp(g_strdup(text));
+    g_free(fm_opening_location);
+    /* empty, or ~/Downloads itself, is stored as no location:
+     * ~/Downloads, without a user path in the config */
+    fm_opening_location = (path[0] && strcmp(path, "~/Downloads") != 0)
+        ? path : NULL;
+    if (!fm_opening_location)
         g_free(path);
 }
 
@@ -1593,6 +1621,35 @@ static void init_fixed_new_tab_row(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(box), sub, FALSE, FALSE, 0);
 
     g_signal_connect(check, "toggled", G_CALLBACK(on_fixed_new_tab_toggled), sub);
+
+    check = gtk_check_button_new_with_mnemonic(_("Enable _alternative location at app opening"));
+    gtk_widget_set_tooltip_text(check, _("On: opening the app with no folder argument opens "
+                                         "the folder below instead of the current directory. "
+                                         "Folders given on the command line are still opened "
+                                         "as given."));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_alternative_opening_location);
+    gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
+
+    sub = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new(_("New default location:"));
+    entry = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(entry), 36);
+    gtk_entry_set_text(GTK_ENTRY(entry),
+                       fm_opening_location && fm_opening_location[0]
+                           ? fm_opening_location : "~/Downloads");
+    gtk_widget_set_tooltip_text(entry, _("Folder the app opens in when no folder is given. "
+                                         "Empty, or ~/Downloads itself, means the Downloads "
+                                         "folder in the home folder. A leading ~/ means the "
+                                         "home folder too."));
+    gtk_widget_set_hexpand(entry, TRUE);
+    g_signal_connect(entry, "changed", G_CALLBACK(on_opening_location_changed), NULL);
+    gtk_box_pack_start(GTK_BOX(sub), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(sub), entry, TRUE, TRUE, 0);
+    gtk_widget_set_margin_start(sub, 18); /* under the check box label */
+    gtk_widget_set_sensitive(sub, fm_alternative_opening_location);
+    gtk_box_pack_start(GTK_BOX(box), sub, FALSE, FALSE, 0);
+
+    g_signal_connect(check, "toggled", G_CALLBACK(on_alternative_opening_toggled), sub);
     if (GTK_IS_GRID(parent))
         gtk_grid_insert_next_to(GTK_GRID(parent), anchor, GTK_POS_BOTTOM);
     if (GTK_IS_BOX(parent))
