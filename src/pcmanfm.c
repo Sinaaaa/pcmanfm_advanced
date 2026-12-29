@@ -1259,6 +1259,44 @@ static gboolean restore_cursor_settings(gpointer data)
     return FALSE;
 }
 
+
+/* gdk-pixbuf decodes png and svg through sandboxed glycin loader
+ * processes, spawned on first use per format and cached after.
+ * First use used to be side pane mode set, paying both spawns
+ * serially on the main thread under load. Decoding a 1x1 png and
+ * a tiny svg here, in a thread at main entry, spawns both loaders
+ * in parallel with the rest of startup. */
+static void warm_one_loader(const char* type, const guchar* data, gsize len)
+{
+    GdkPixbufLoader* loader = gdk_pixbuf_loader_new_with_type(type, NULL);
+    if (!loader)
+        return;
+    gdk_pixbuf_loader_write(loader, data, len, NULL);
+    gdk_pixbuf_loader_close(loader, NULL);
+    g_object_unref(loader);
+}
+
+static gpointer warm_glycin_loaders(gpointer unused)
+{
+    static const guchar png_1x1[] = {
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
+        0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00,
+        0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+    };
+    static const char svg_1x1[] =
+        "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'>"
+        "<rect width='1' height='1'/></svg>";
+    (void)unused;
+    warm_one_loader("png", png_1x1, sizeof(png_1x1));
+    warm_one_loader("svg", (const guchar*)svg_1x1, sizeof(svg_1x1) - 1);
+    pcmanfm_timing("glycin loaders warmed");
+    return NULL;
+}
+
 int main(int argc, char** argv)
 {
     FmConfig* config;
@@ -1275,6 +1313,7 @@ int main(int argc, char** argv)
 #endif
 
     pcmanfm_timing("main entered");
+    g_thread_unref(g_thread_new("glycin-warm", warm_glycin_loaders, NULL));
 
     /* an exported but blank GIO_USE_VFS makes GIO try to load a
      * module named "" during gtk_init; empty is never a valid
