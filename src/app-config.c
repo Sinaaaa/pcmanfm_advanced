@@ -54,7 +54,7 @@ gboolean fm_catfish_on_ctrl_f = FALSE; /* key catfish_ctrl_f: Ctrl+F opens Catfi
 gboolean fm_drop_rebuild_full = TRUE;  /* key drop_rebuild_view: make a new view widget (thumbnails kept) instead of the light refresh */
 gboolean fm_fixed_new_tab = TRUE; /* key fixed_new_tab: New Tab opens fm_new_tab_location instead of the current folder (main-win.c) */
 char* fm_new_tab_location = NULL; /* key new_tab_location: that folder; NULL or empty = the home folder, so the default needs no path in the config */
-gboolean fm_alternative_opening_location = FALSE; /* key alternative_opening_location: opening with no folder argument opens fm_opening_location instead of the current directory (pcmanfm.c) */
+gboolean fm_alternative_opening_location = FALSE; /* key alternative_opening_location: opening with no folder argument from the home folder opens fm_opening_location instead of home; from elsewhere, that folder (pcmanfm.c) */
 char* fm_opening_location = NULL; /* key opening_location: that folder; NULL or empty = ~/Downloads, so the default needs no path in the config */
 
 /* Preferences > Display: icon pixel sizes of the S / M / XL / XXL buttons,

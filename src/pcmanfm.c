@@ -1492,7 +1492,8 @@ extern char* fm_opening_location;
 /* The alternative opening location as a path (new reference), resolved
  * the way the fixed new tab location is: ~/ expanded, URIs taken as
  * they are. NULL when the option is off, or when an absolute folder
- * is gone, so the caller falls back to the current directory. */
+ * is gone, so the caller falls back to the home folder. It only ever
+ * replaces the home folder, see opening_cwd_is_home() below. */
 static FmPath* alternative_opening_path(void)
 {
     const char* loc = fm_opening_location && fm_opening_location[0]
@@ -1511,6 +1512,26 @@ static FmPath* alternative_opening_path(void)
         path = fm_path_new_for_str(expanded);
     g_free(expanded);
     return path;
+}
+
+/* Is @cwd the home folder? Compared resolved, so the home folder
+ * reached through a symlink counts, and a folder elsewhere does not
+ * become home by name. This is what a launcher (rofi drun and the
+ * like) produces: no folder argument, current directory home, which
+ * is a default rather than a choice, so the alternative location
+ * replaces it. From a terminal in another folder the current
+ * directory is a choice and is opened as it is. */
+static gboolean opening_cwd_is_home(const char* cwd)
+{
+    char* real_cwd = realpath(cwd, NULL);
+    char* real_home = realpath(fm_get_home_dir(), NULL);
+    gboolean is_home = (real_cwd && real_home)
+        ? strcmp(real_cwd, real_home) == 0
+        : strcmp(cwd, fm_get_home_dir()) == 0;
+
+    free(real_cwd);
+    free(real_home);
+    return is_home;
 }
 
 gboolean pcmanfm_run(gint screen_num)
@@ -1663,15 +1684,17 @@ gboolean pcmanfm_run(gint screen_num)
 #endif
         {
             /* If we're not in daemon mode, or pcmanfm_run() is called because another
-             * instance send signal to us, open cwd by default, or the
-             * alternative opening location when that is enabled. */
-            FmPath* path = alternative_opening_path();
-            char* cwd = NULL;
+             * instance send signal to us, open cwd by default. The alternative
+             * opening location, when enabled, replaces only the home folder:
+             * no folder argument and cwd home, as a launcher starts it, opens
+             * that folder instead, while a terminal in another folder opens
+             * that folder. ipc_cwd is the cwd of the instance that forwarded
+             * to us, so this holds for a running daemon too. */
+            char* cwd = ipc_cwd ? ipc_cwd : g_get_current_dir();
+            FmPath* path = opening_cwd_is_home(cwd)
+                ? alternative_opening_path() : NULL;
             if (!path)
-            {
-                cwd = ipc_cwd ? ipc_cwd : g_get_current_dir();
                 path = fm_path_new_for_path(cwd);
-            }
             win = fm_main_win_add_win(NULL, path);
             if(new_win && window_role)
                 gtk_window_set_role(GTK_WINDOW(win), window_role);

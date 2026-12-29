@@ -1680,10 +1680,12 @@ static void init_fixed_new_tab_row(GtkBuilder* builder)
     g_signal_connect(check, "toggled", G_CALLBACK(on_fixed_new_tab_toggled), sub);
 
     check = gtk_check_button_new_with_mnemonic(_("Enable _alternative location at app opening"));
-    gtk_widget_set_tooltip_text(check, _("On: opening the app with no folder argument opens "
-                                         "the folder below instead of the current directory. "
-                                         "Folders given on the command line are still opened "
-                                         "as given."));
+    gtk_widget_set_tooltip_text(check, _("On: opening the app with no folder argument from "
+                                         "the home folder, as a launcher such as rofi does, opens "
+                                         "the folder below instead of the home folder. Started "
+                                         "from a terminal in another folder, that folder is "
+                                         "opened, and folders given on the command line are "
+                                         "still opened as given."));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_alternative_opening_location);
     gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
 
@@ -1694,10 +1696,11 @@ static void init_fixed_new_tab_row(GtkBuilder* builder)
     gtk_entry_set_text(GTK_ENTRY(entry),
                        fm_opening_location && fm_opening_location[0]
                            ? fm_opening_location : "~/Downloads");
-    gtk_widget_set_tooltip_text(entry, _("Folder the app opens in when no folder is given. "
-                                         "Empty, or ~/Downloads itself, means the Downloads "
-                                         "folder in the home folder. A leading ~/ means the "
-                                         "home folder too."));
+    gtk_widget_set_tooltip_text(entry, _("Folder the app opens in instead of the home folder "
+                                         "when no folder is given and it is started from the "
+                                         "home folder. Empty, or ~/Downloads itself, means the "
+                                         "Downloads folder in the home folder. A leading ~/ "
+                                         "means the home folder too."));
     gtk_widget_set_hexpand(entry, TRUE);
     g_signal_connect(entry, "changed", G_CALLBACK(on_opening_location_changed), NULL);
     gtk_box_pack_start(GTK_BOX(sub), label, FALSE, FALSE, 0);
