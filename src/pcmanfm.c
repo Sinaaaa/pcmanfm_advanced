@@ -39,6 +39,8 @@
 #include <unistd.h> /* for getcwd */
 
 #include <libfm/fm-gtk.h>
+#include <dlfcn.h>
+#include <gdk/gdkx.h>
 #include "app-config.h"
 #include "main-win.h"
 #include "desktop.h"
@@ -47,7 +49,6 @@
 #include "pcmanfm.h"
 #include "single-inst.h"
 
-void pcmanfm_timing(const char* stage); /* below: PCMANFM_DEBUG_TIMING=1 */
 
 static int signal_pipe[2] = {-1, -1};
 static gboolean daemon_mode = FALSE;
@@ -573,7 +574,6 @@ gboolean pcmanfm_apply_theme(void)
                   bundled_dir ? bundled_dir : system_name);
         return FALSE;
     }
-    pcmanfm_timing("theme stylesheet found");
     theme_provider = gtk_css_provider_new();
     g_signal_connect(theme_provider, "parsing-error",
                      G_CALLBACK(on_theme_parsing_error), NULL);
@@ -592,7 +592,6 @@ gboolean pcmanfm_apply_theme(void)
     }
     g_clear_error(&err);
     g_object_unref(file);
-    pcmanfm_timing("theme stylesheet parsed");
     gtk_style_context_add_provider_for_screen(
         screen, GTK_STYLE_PROVIDER(theme_provider),
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -1098,56 +1097,159 @@ static void register_bundled_fonts(void)
         char* path = g_build_filename(PACKAGE_DATA_DIR, "fonts",
                                       fonts[i], NULL);
         FcConfigAppFontAddFile(config, (const FcChar8*)path);
-        pcmanfm_timing(fonts[i]);
         g_free(path);
     }
-}
-
-/* ---- startup timing: PCMANFM_DEBUG_TIMING=1 pcmanfm ----
- * One line per stage on stderr: the time since the first stage and since
- * the stage before it, so a slow opening can be blamed on a stage instead
- * of on the whole program. Off (and free, one cached getenv) unless the
- * variable is set. */
-void pcmanfm_timing(const char* stage)
-{
-    static int enabled = -1;
-    static gint64 t0 = 0, last = 0;
-    gint64 now;
-
-    if (enabled < 0)
-    {
-        const char* e = g_getenv("PCMANFM_DEBUG_TIMING");
-
-        enabled = e && e[0] && e[0] != '0';
-    }
-    if (!enabled)
-        return;
-    now = g_get_monotonic_time();
-    if (!t0)
-        t0 = last = now;
-    g_printerr("[timing %7.1f ms, +%6.1f] %s\n",
-               (now - t0) / 1000.0, (now - last) / 1000.0, stage);
-    last = now;
 }
 
 /* The memory GSettings backend skips the dconf round trip in
  * gtk_init, and dialogs no longer need the desktop theme under
  * them, but the cursor theme and size lived in dconf too, so the
- * loading cursor came out at the default size. Read just those
- * two back asynchronously, from an idle, and set them on
- * GtkSettings directly. The child must not inherit the memory
- * backend, or it reads the defaults back instead of dconf.
+ * loading cursor came out at the default size.
  *
- * The read starts early so it runs in parallel with startup,
- * but the result is held: applying it as soon as gsettings
- * answers lands in the middle of the first tab and the toolbar
- * draw. The apply waits for a timeout started with the spawn,
- * by which time the shell has settled; a slower read applies
- * on arrival instead. */
+ * Applying them on GtkSettings is main thread work, GDK loads
+ * the cursor theme synchronously in the g_object_set, and
+ * wherever that apply is parked in startup it lands inside the
+ * file view's opening fade and judders it. Cursor settings
+ * change about never, so the last read values are cached in
+ * the cache dir and applied right after the single-instance
+ * check, before the window and the animation exist. The
+ * gsettings read still runs asynchronously from an idle, the
+ * child must not inherit the memory backend or it reads the
+ * defaults back instead of dconf, and it refreshes the cache;
+ * if it matches what is already applied, the steady state,
+ * nothing is applied late. A first run with no cache, or an
+ * actual change, takes the deferred apply once and writes the
+ * cache for the next run. */
+static char* cursor_theme_applied = NULL;
+static int cursor_size_applied = 0;
 static char* cursor_theme_pending = NULL;
 static int cursor_size_pending = 0;
 static gboolean cursor_read_done = FALSE;
 static gboolean cursor_apply_due = FALSE;
+
+static char* cursor_cache_path(void)
+{
+    return g_build_filename(g_get_user_cache_dir(),
+                            PCMANFM_CONFIG_SUBDIR,
+                            "cursor-settings", NULL);
+}
+
+static void apply_cursor_settings(const char* theme, int size)
+{
+    /* Setting the GtkSettings properties separately reloads
+     * the cursor theme on each notify, two loads for one
+     * change, and the direct GDK call is private. So set both
+     * with their notify handlers blocked, then emit one notify
+     * by hand: the internal handler runs once, with both final
+     * values, and loads the theme once. */
+    if ((theme && *theme) || size > 0)
+    {
+        GtkSettings* settings = gtk_settings_get_default();
+        guint notify_id = g_signal_lookup("notify", G_TYPE_OBJECT);
+        GQuark theme_detail =
+            g_quark_from_static_string("gtk-cursor-theme-name");
+        GQuark size_detail =
+            g_quark_from_static_string("gtk-cursor-theme-size");
+        GSignalMatchType match =
+            G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_DETAIL;
+
+        g_signal_handlers_block_matched(settings, match, notify_id,
+                                        theme_detail, NULL, NULL, NULL);
+        g_signal_handlers_block_matched(settings, match, notify_id,
+                                        size_detail, NULL, NULL, NULL);
+        if (theme && *theme)
+            g_object_set(settings, "gtk-cursor-theme-name", theme, NULL);
+        if (size > 0)
+            g_object_set(settings, "gtk-cursor-theme-size", size, NULL);
+        g_signal_handlers_unblock_matched(settings, match, notify_id,
+                                          theme_detail, NULL, NULL, NULL);
+        g_signal_handlers_unblock_matched(settings, match, notify_id,
+                                          size_detail, NULL, NULL, NULL);
+        g_object_notify(G_OBJECT(settings), "gtk-cursor-theme-name");
+    }
+    g_free(cursor_theme_applied);
+    cursor_theme_applied = (theme && *theme) ? g_strdup(theme) : NULL;
+    cursor_size_applied = size;
+}
+
+static gboolean cursor_settings_match(const char* theme, int size)
+{
+    const char* applied = cursor_theme_applied ? cursor_theme_applied : "";
+    const char* pending = theme ? theme : "";
+
+    return size == cursor_size_applied
+        && g_strcmp0(applied, pending) == 0;
+}
+
+static void write_cursor_cache(const char* theme, int size)
+{
+    char* path = cursor_cache_path();
+    char* dir = g_path_get_dirname(path);
+    char* contents = g_strdup_printf("%s\n%d\n",
+                                     theme ? theme : "", size);
+
+    g_mkdir_with_parents(dir, 0700);
+    g_file_set_contents(path, contents, -1, NULL);
+    g_free(contents);
+    g_free(dir);
+    g_free(path);
+}
+
+/* Apply the values cached by the last run, before any window or
+ * animation exists.
+ *
+ * X11: hand them straight to libXcursor, which GDK loads its cursors
+ * through. These calls only record the theme and size, so each
+ * cursor is loaded when first used. Looked up at run time so that
+ * the build needs no new library.
+ *
+ * Elsewhere (Wayland): go through GtkSettings. That can make startup
+ * slower, which is preferred to a stall while the program is in use. */
+static void apply_cursor_settings_x11(const char* theme, int size)
+{
+    void* lib = dlopen("libXcursor.so.1", RTLD_LAZY);
+    int (*set_theme)(Display*, const char*) = NULL;
+    int (*set_size)(Display*, int) = NULL;
+    Display* dpy = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
+
+    if (lib)
+    {
+        *(void**)&set_theme = dlsym(lib, "XcursorSetTheme");
+        *(void**)&set_size = dlsym(lib, "XcursorSetDefaultSize");
+    }
+    if (!set_theme || !set_size)
+        return;
+    if (*theme)
+        set_theme(dpy, theme);
+    if (size > 0)
+        set_size(dpy, size);
+    /* so the dconf read finds nothing left to apply */
+    g_free(cursor_theme_applied);
+    cursor_theme_applied = *theme ? g_strdup(theme) : NULL;
+    cursor_size_applied = size;
+}
+
+static void apply_cached_cursor_settings(void)
+{
+    char* path = cursor_cache_path();
+    char* contents = NULL;
+
+    if (g_file_get_contents(path, &contents, NULL, NULL))
+    {
+        char** lines = g_strsplit(contents, "\n", 3);
+
+        if (lines[0] && lines[1])
+        {
+            if (GDK_IS_X11_DISPLAY(gdk_display_get_default()))
+                apply_cursor_settings_x11(lines[0], atoi(lines[1]));
+            else
+                apply_cursor_settings(lines[0], atoi(lines[1]));
+        }
+        g_strfreev(lines);
+        g_free(contents);
+    }
+    g_free(path);
+}
 
 static void maybe_apply_cursor_settings(void)
 {
@@ -1161,20 +1263,8 @@ static void maybe_apply_cursor_settings(void)
     size = cursor_size_pending;
     cursor_theme_pending = NULL;
     cursor_size_pending = 0;
-    if (theme && *theme)
-        g_object_set(gtk_settings_get_default(),
-                     "gtk-cursor-theme-name", theme, NULL);
-    if (size > 0)
-        g_object_set(gtk_settings_get_default(),
-                     "gtk-cursor-theme-size", size, NULL);
-    if (theme || size > 0)
-    {
-        char* stage = g_strdup_printf("cursor settings restored: %s %d",
-                                      theme ? theme : "?", size);
-
-        pcmanfm_timing(stage);
-        g_free(stage);
-    }
+    if (!cursor_settings_match(theme, size))
+        apply_cursor_settings(theme, size);
     g_free(theme);
 }
 
@@ -1227,6 +1317,9 @@ static void on_cursor_settings_read(GObject* source, GAsyncResult* res,
     g_strfreev(lines);
     g_free(out);
     g_object_unref(proc);
+    if (!cursor_settings_match(cursor_theme_pending,
+                               cursor_size_pending))
+        write_cursor_cache(cursor_theme_pending, cursor_size_pending);
     cursor_read_done = TRUE;
     maybe_apply_cursor_settings();
 }
@@ -1249,10 +1342,9 @@ static gboolean restore_cursor_settings(gpointer data)
     {
         g_subprocess_communicate_utf8_async(proc, NULL, NULL,
                                             on_cursor_settings_read, NULL);
-        /* hold the apply until startup has settled: after the
-         * first tab and the toolbar draw, around the deferred
-         * window icon */
-        g_timeout_add(450, cursor_apply_timeout, NULL);
+        /* only a first run or an actual change applies late;
+         * hold that apply until startup has settled */
+        g_timeout_add(500, cursor_apply_timeout, NULL);
     }
     else
         g_warning("cursor settings: could not run gsettings");
@@ -1274,7 +1366,6 @@ int main(int argc, char** argv)
     textdomain ( GETTEXT_PACKAGE );
 #endif
 
-    pcmanfm_timing("main entered");
 
     /* an exported but blank GIO_USE_VFS makes GIO try to load a
      * module named "" during gtk_init; empty is never a valid
@@ -1294,7 +1385,6 @@ int main(int argc, char** argv)
         g_setenv("GSETTINGS_BACKEND", "memory", TRUE);
 
     register_bundled_fonts();
-    pcmanfm_timing("bundled fonts registered");
 
     /* initialize GTK+ and parse the command line arguments */
     if(G_UNLIKELY(!gtk_init_with_args(&argc, &argv, " ", opt_entries, GETTEXT_PACKAGE, &err)))
@@ -1304,13 +1394,8 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    pcmanfm_timing("gtk_init done");
 
-    /* with the memory backend, read the cursor theme and size
-     * from dconf in an idle, off the startup path; the apply is
-     * held until startup has settled */
-    if (g_strcmp0(g_getenv("GSETTINGS_BACKEND"), "memory") == 0)
-        g_idle_add(restore_cursor_settings, NULL);
+
 
     /* ensure that there is only one instance of pcmanfm. */
     inst.prog_name = "pcmanfm";
@@ -1329,7 +1414,15 @@ int main(int argc, char** argv)
     case SINGLE_INST_SERVER: ; /* FIXME */
     }
 
-    pcmanfm_timing("single instance check done");
+
+    /* with the memory backend, read the cursor theme and size
+     * from dconf in an idle, off the startup path; the apply is
+     * held until startup has settled */
+    if (g_strcmp0(g_getenv("GSETTINGS_BACKEND"), "memory") == 0)
+    {
+        apply_cached_cursor_settings();
+        g_idle_add(restore_cursor_settings, NULL);
+    }
 
     if(pipe(signal_pipe) == 0)
     {
@@ -1346,12 +1439,9 @@ int main(int argc, char** argv)
     }
 
     config = fm_app_config_new(); /* this automatically load libfm config file. */
-    pcmanfm_timing("libfm config created");
 
     fm_gtk_init(config);
-    pcmanfm_timing("fm_gtk_init done");
     install_file_ops_watch();
-    pcmanfm_timing("file ops watch installed");
 
 #if FM_CHECK_VERSION(1, 2, 0)
     /* register our modules */
@@ -1370,19 +1460,13 @@ int main(int argc, char** argv)
 
     /* load pcmanfm-specific config file */
     fm_app_config_load_from_profile(FM_APP_CONFIG(config), profile);
-    pcmanfm_timing("profile config loaded");
     pcmanfm_apply_theme(); /* Preferences > Themes, before any window is made */
-    pcmanfm_timing("theme applied");
     pcmanfm_apply_fg_color();
-    pcmanfm_timing("foreground color applied");
     apply_dialog_colors();
-    pcmanfm_timing("dialog colors applied");
     pcmanfm_apply_icon_theme();
-    pcmanfm_timing("icon theme applied");
     g_signal_connect(config, "changed::saved_search", G_CALLBACK(on_config_changed), NULL);
 
     /* the main part */
-    pcmanfm_timing("entering pcmanfm_run");
     if(pcmanfm_run(gdk_screen_get_number(gdk_screen_get_default())))
     {
         first_run = FALSE;
@@ -1390,7 +1474,6 @@ int main(int argc, char** argv)
 #if !GTK_CHECK_VERSION(3, 6, 0)
         GDK_THREADS_ENTER();
 #endif
-        pcmanfm_timing("entering gtk_main (the window should be up)");
         gtk_main();
         /* g_debug("main loop ended"); */
 #if !GTK_CHECK_VERSION(3, 6, 0)

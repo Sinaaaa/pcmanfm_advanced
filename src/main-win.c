@@ -55,7 +55,6 @@
  * ("Family Style Size", NULL = system font at 9 pt) and height (0 = automatic) */
 extern gint fm_zoom_sizes[4];
 extern void fm_tab_page_veil_next(void); /* tab-page.c: veil the first tab of a new window */
-extern void pcmanfm_timing(const char* stage); /* pcmanfm.c: PCMANFM_DEBUG_TIMING=1 */
 extern void fm_tab_page_veil_view_change(FmTabPage* page, guint new_size); /* tab-page.c: hide + fade in the view while it is rebuilt */
 extern char* fm_statusbar_font;
 extern gint fm_statusbar_height;
@@ -3183,7 +3182,6 @@ static void ctx_menu_ensure(FmMainWin* win)
     ctx_menu_init(win, win->ui);
     fill_marks_menu(win->ui, "/menubar/ViewMenu/FolderMarks", win);
     fill_marks_menu(win->ui, "/FileViewPopup/FolderMarks", win);
-    pcmanfm_timing("context menu built (deferred)");
 }
 
 static gboolean ctx_menu_idle(gpointer data)
@@ -3443,7 +3441,6 @@ static void fm_main_win_init(FmMainWin *win)
 #endif
     GtkShadowType shadow_type;
 
-    pcmanfm_timing("main window init begins");
     pcmanfm_ref();
     all_wins = g_slist_prepend(all_wins, win);
 #if GTK_CHECK_VERSION(3, 0, 0)
@@ -3574,7 +3571,6 @@ static void fm_main_win_init(FmMainWin *win)
                                        G_N_ELEMENTS(main_win_path_bar_mode_actions),
                                        0, G_CALLBACK(on_path_bar_mode), win);
 
-    pcmanfm_timing("actions created");
     accel_grp = gtk_ui_manager_get_accel_group(ui);
     gtk_window_add_accel_group(GTK_WINDOW(win), accel_grp);
 
@@ -3614,7 +3610,6 @@ static void fm_main_win_init(FmMainWin *win)
      * frame, or on first use: see ctx_menu_ensure() */
     ctx_menu_defer(win);
     ctx_hook_install();
-    pcmanfm_timing("menus built (ui xml; context menu deferred)");
     act = gtk_ui_manager_get_action(ui, "/menubar/ViewMenu/SidePane/ShowSidePane");
     gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(act),
                                  (app_config->side_pane_mode & FM_SP_HIDE) == 0);
@@ -3686,7 +3681,6 @@ static void fm_main_win_init(FmMainWin *win)
 #if GTK_CHECK_VERSION(3, 0, 0)
     menubar_style_init(GTK_WIDGET(win));
     menubar_tag_init(menubar);
-    pcmanfm_timing("menu bar tagged");
     find_popup_hook_install();
     g_signal_connect(app_config, "changed::menubar_style", G_CALLBACK(on_menubar_style_changed), win);
 #endif
@@ -3694,7 +3688,6 @@ static void fm_main_win_init(FmMainWin *win)
 
     /* load bookmarks menu */
     load_bookmarks(win, ui);
-    pcmanfm_timing("bookmarks loaded");
 
     /* the location bar */
     win->location = fm_path_entry_new();
@@ -3768,7 +3761,6 @@ static void fm_main_win_init(FmMainWin *win)
     g_signal_connect(app_config, "changed::toolsbar",
                      G_CALLBACK(on_toolsbar_changed), win);
 
-    pcmanfm_timing("toolbar and location bar built");
     /* notebook - it contains both side pane and folder view(s) */
     win->notebook = (GtkNotebook*)gtk_notebook_new();
     gtk_notebook_set_scrollable(win->notebook, TRUE);
@@ -3838,7 +3830,6 @@ static void fm_main_win_init(FmMainWin *win)
     g_object_unref(relation);
 
     gtk_container_add(GTK_CONTAINER(win), GTK_WIDGET(vbox));
-    pcmanfm_timing("main window init done");
 }
 
 
@@ -6035,7 +6026,6 @@ static void pending_first_tab_flush(FmMainWin* win)
     pending->source = 0;
     fm_tab_page_veil_next(); /* startup veil, if enabled: for every new window */
     fm_main_win_add_tab(win, pending->path);
-    pcmanfm_timing("first tab built");
     pending_first_tab_free(pending);
 }
 
@@ -6057,7 +6047,6 @@ static gboolean pending_first_tab_idle(gpointer data)
     PendingFirstTab* pending = data;
 
     pending->source = 0; /* this source is running, do not remove it */
-    pcmanfm_timing("first tab idle runs");
     if (gtk_widget_in_destruction(GTK_WIDGET(pending->win)))
         pending_first_tab_cancel(pending->win);
     else
@@ -6088,95 +6077,15 @@ static void pending_first_tab_schedule(FmMainWin* win, FmPath* path)
     pending->source = g_timeout_add(40, pending_first_tab_idle, pending);
 }
 
-/* first-frame timing: where in the presented-to-tab-idle gap the
- * shell actually paints. Only the first window counts. */
-static gboolean on_first_window_draw(GtkWidget* widget, cairo_t* cr, gpointer data)
-{
-    static gboolean done = FALSE;
-
-    (void)widget; (void)cr; (void)data;
-    if (!done)
-    {
-        done = TRUE;
-        pcmanfm_timing("first window draw done");
-    }
-    return FALSE;
-}
-
-static gboolean on_first_window_draw_begins(GtkWidget* widget, cairo_t* cr, gpointer data)
-{
-    static gboolean done = FALSE;
-
-    (void)widget; (void)cr; (void)data;
-    if (!done)
-    {
-        done = TRUE;
-        pcmanfm_timing("first window draw begins");
-    }
-    return FALSE;
-}
-
-static gboolean on_first_window_map(GtkWidget* widget, GdkEvent* event, gpointer data)
-{
-    static gboolean done = FALSE;
-
-    (void)widget; (void)event; (void)data;
-    if (!done)
-    {
-        done = TRUE;
-        pcmanfm_timing("first window mapped");
-    }
-    return FALSE;
-}
-
-static gboolean on_shell_part_draw_begins(GtkWidget* widget, cairo_t* cr, gpointer data)
-{
-    (void)cr;
-    pcmanfm_timing((const char*)data);
-    g_signal_handlers_disconnect_by_func(widget,
-        G_CALLBACK(on_shell_part_draw_begins), data);
-    g_free(data);
-    return FALSE;
-}
-
-static gboolean on_shell_part_draw_done(GtkWidget* widget, cairo_t* cr, gpointer data)
-{
-    (void)cr;
-    pcmanfm_timing((const char*)data);
-    g_signal_handlers_disconnect_by_func(widget,
-        G_CALLBACK(on_shell_part_draw_done), data);
-    g_free(data);
-    return FALSE;
-}
-
-#define FIRST_FRAME_PHASE(name, label) \
-    static void name(GdkFrameClock* clock, gpointer data) \
-    { \
-        static gboolean done = FALSE; \
-        (void)clock; (void)data; \
-        if (!done) \
-        { \
-            done = TRUE; \
-            pcmanfm_timing(label); \
-        } \
-    }
-FIRST_FRAME_PHASE(on_first_frame_before_paint, "first frame before-paint")
-FIRST_FRAME_PHASE(on_first_frame_layout, "first frame layout")
-FIRST_FRAME_PHASE(on_first_frame_paint, "first frame paint")
-FIRST_FRAME_PHASE(on_first_frame_after_paint, "first frame after-paint")
-#undef FIRST_FRAME_PHASE
-
-/* gtk_widget_show_all() on the window, part by part, so the timing
- * says which part of the shell realizes slowly. Same end state. */
-static void show_shell_timed(FmMainWin* win)
+/* gtk_widget_show_all() on the window, the window itself first and
+ * then its parts one by one */
+static void show_shell(FmMainWin* win)
 {
     GtkWidget* vbox = gtk_bin_get_child(GTK_BIN(win));
-    GList* children = NULL;
+    GList* children;
     GList* l;
-    int i = 0;
 
     gtk_widget_show(GTK_WIDGET(win));
-    pcmanfm_timing("window shown empty");
     if (!vbox || !GTK_IS_CONTAINER(vbox))
     {
         gtk_widget_show_all(GTK_WIDGET(win));
@@ -6185,15 +6094,7 @@ static void show_shell_timed(FmMainWin* win)
     gtk_widget_show(vbox);
     children = gtk_container_get_children(GTK_CONTAINER(vbox));
     for (l = children; l; l = l->next)
-    {
-        GtkWidget* child = GTK_WIDGET(l->data);
-        char* stage = g_strdup_printf("shell part %d (%s) shown",
-                                      i++, G_OBJECT_TYPE_NAME(child));
-
-        gtk_widget_show_all(child);
-        pcmanfm_timing(stage);
-        g_free(stage);
-    }
+        gtk_widget_show_all(GTK_WIDGET(l->data));
     g_list_free(children);
 }
 
@@ -6209,7 +6110,6 @@ static gboolean show_toolbar_idle(gpointer data)
         if (wrap)
             gtk_widget_set_size_request(wrap, -1, -1);
         gtk_widget_show(GTK_WIDGET(win->toolbar));
-        pcmanfm_timing("toolbar shown (deferred)");
     }
     g_object_unref(win);
     return FALSE;
@@ -6232,7 +6132,6 @@ static gboolean window_icon_idle(gpointer data)
     if (!gtk_widget_in_destruction(GTK_WIDGET(win)))
     {
         gtk_window_set_icon_name(GTK_WINDOW(win), "folder");
-        pcmanfm_timing("window icon set (deferred)");
     }
     g_object_unref(win);
     return FALSE;
@@ -6243,7 +6142,6 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
     GtkAction *act;
 
     win = fm_main_win_new();
-    pcmanfm_timing("window created");
     gtk_window_set_default_size(GTK_WINDOW(win),
                                 app_config->win_width,
                                 app_config->win_height);
@@ -6264,83 +6162,10 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
             gtk_window_set_title(GTK_WINDOW(win), title);
         g_free(title);
     }
-    pcmanfm_timing("shell pre-filled");
-    g_signal_connect(win, "draw",
-                     G_CALLBACK(on_first_window_draw_begins), NULL);
-    g_signal_connect_after(win, "draw",
-                           G_CALLBACK(on_first_window_draw), NULL);
-    g_signal_connect(win, "map-event",
-                     G_CALLBACK(on_first_window_map), NULL);
-    {
-        GtkWidget* vbox = gtk_bin_get_child(GTK_BIN(win));
-        GList* children = (vbox && GTK_IS_CONTAINER(vbox))
-            ? gtk_container_get_children(GTK_CONTAINER(vbox)) : NULL;
-        GList* l;
-        int i = 0;
-
-        for (l = children; l; l = l->next, i++)
-        {
-            GtkWidget* child = GTK_WIDGET(l->data);
-
-            g_signal_connect(child, "draw",
-                G_CALLBACK(on_shell_part_draw_begins),
-                g_strdup_printf("shell part %d (%s) draw begins",
-                                i, G_OBJECT_TYPE_NAME(child)));
-            g_signal_connect_after(child, "draw",
-                G_CALLBACK(on_shell_part_draw_done),
-                g_strdup_printf("shell part %d (%s) draw done",
-                                i, G_OBJECT_TYPE_NAME(child)));
-        }
-        g_list_free(children);
-    }
-    {
-        GList* items = gtk_container_get_children(GTK_CONTAINER(win->toolbar));
-        GList* l;
-        int i = 0;
-
-        for (l = items; l; l = l->next, i++)
-        {
-            GtkWidget* item = GTK_WIDGET(l->data);
-            const char* name = GTK_IS_TOOL_BUTTON(item)
-                ? gtk_tool_button_get_icon_name(GTK_TOOL_BUTTON(item)) : NULL;
-
-            if (!name && GTK_IS_TOOL_BUTTON(item))
-                name = gtk_tool_button_get_label(GTK_TOOL_BUTTON(item));
-            g_signal_connect(item, "draw",
-                G_CALLBACK(on_shell_part_draw_begins),
-                g_strdup_printf("toolbar item %d (%s %s) draw begins",
-                                i, G_OBJECT_TYPE_NAME(item),
-                                name ? name : "-"));
-            g_signal_connect_after(item, "draw",
-                G_CALLBACK(on_shell_part_draw_done),
-                g_strdup_printf("toolbar item %d (%s %s) draw done",
-                                i, G_OBJECT_TYPE_NAME(item),
-                                name ? name : "-"));
-        }
-        g_list_free(items);
-    }
-    show_shell_timed(win);
-    {
-        GdkFrameClock* clock = gtk_widget_get_frame_clock(GTK_WIDGET(win));
-
-        if (clock)
-        {
-            g_signal_connect(clock, "before-paint",
-                             G_CALLBACK(on_first_frame_before_paint), NULL);
-            g_signal_connect(clock, "layout",
-                             G_CALLBACK(on_first_frame_layout), NULL);
-            g_signal_connect(clock, "paint",
-                             G_CALLBACK(on_first_frame_paint), NULL);
-            g_signal_connect(clock, "after-paint",
-                             G_CALLBACK(on_first_frame_after_paint), NULL);
-        }
-    }
-    pcmanfm_timing("window shown (still without a tab)");
+    show_shell(win);
     g_signal_connect(win, "window-state-event", G_CALLBACK(on_window_state_event), win);
     pending_first_tab_schedule(win, path);
-    pcmanfm_timing("first tab deferred to an idle");
     gtk_window_present(GTK_WINDOW(win));
-    pcmanfm_timing("window presented");
     /* a timeout, not a low idle: low idles run while the frame
      * clock waits for vsync, and setting the icon name pays the
      * first icon-theme load, blocking the toolbar frame */
@@ -6402,7 +6227,6 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
             else
                 g_timeout_add(10, show_toolbar_idle, g_object_ref(win));
         }
-        pcmanfm_timing("toolbar deferred past first frame");
     }
     return win;
 }
