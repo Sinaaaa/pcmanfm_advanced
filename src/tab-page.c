@@ -4540,6 +4540,7 @@ extern gboolean fm_startup_veil; /* app-config.c */
 extern gint fm_startup_veil_ms;   /* fade-in time, 0 = none */
 extern gint fm_startup_veil_settle_ms; /* quiet time before the fade starts */
 extern gboolean fm_folder_veil;
+extern gboolean fm_folder_veil_wait_settle; /* off = do not wait for the settle time */
 extern gint fm_folder_veil_ms;
 extern gint fm_folder_veil_settle_ms;
 
@@ -4565,7 +4566,11 @@ static gint veil_fade_ms(FmTabPage* page)
 
 static gint veil_settle_ms(FmTabPage* page)
 {
-    return g_object_get_data(G_OBJECT(page), VEIL_NAV_KEY) ? fm_folder_veil_settle_ms : fm_startup_veil_settle_ms;
+    if (!g_object_get_data(G_OBJECT(page), VEIL_NAV_KEY))
+        return fm_startup_veil_settle_ms;
+    /* "Wait for settle" unchecked in Preferences: fade in as soon as
+     * the folder is loaded, whatever the settle time is set to */
+    return fm_folder_veil_wait_settle ? fm_folder_veil_settle_ms : 0;
 }
 
 /* remove a pending timeout source that was stored under @key and drop its reference */

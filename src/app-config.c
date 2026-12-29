@@ -31,6 +31,7 @@
 gboolean fm_startup_veil = TRUE;
 gint fm_startup_veil_settle_ms = 10; /* quiet time before the veiled view is shown, ms */
 gboolean fm_folder_veil = TRUE;          /* hide + fade in the view on every folder change / reload */
+gboolean fm_folder_veil_wait_settle = TRUE; /* wait for the settle time; off = fade in as soon as loaded */
 gint fm_folder_veil_settle_ms = 0;
 gint fm_folder_veil_ms = 150;
 gint fm_startup_veil_ms = 300; /* fade-in time of the veiled view in ms; 0 = show it at once */
@@ -625,6 +626,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_startup_veil_ms = 300;
     fm_startup_veil_settle_ms = 10;
     fm_folder_veil = TRUE;
+    fm_folder_veil_wait_settle = TRUE;
     fm_folder_veil_ms = 150;
     fm_folder_veil_settle_ms = 0;
     fm_drop_rebuild = TRUE;
@@ -889,6 +891,7 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_int(kf, "ui", "startup_veil_settle_ms", &fm_startup_veil_settle_ms);
     fm_startup_veil_settle_ms = CLAMP(fm_startup_veil_settle_ms, 0, 2000);
     fm_key_file_get_bool(kf, "ui", "folder_veil", &fm_folder_veil);
+    fm_key_file_get_bool(kf, "ui", "folder_veil_wait_settle", &fm_folder_veil_wait_settle);
     fm_key_file_get_int(kf, "ui", "folder_veil_ms", &fm_folder_veil_ms);
     fm_folder_veil_ms = CLAMP(fm_folder_veil_ms, 0, 2000);
     fm_key_file_get_int(kf, "ui", "folder_veil_settle_ms", &fm_folder_veil_settle_ms);
@@ -1639,8 +1642,8 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
             g_string_append(buf, "maximized=1\n");
         g_string_append_printf(buf, "splitter_pos=%d\n", cfg->splitter_pos);
         g_string_append_printf(buf, "startup_veil=%d\nstartup_veil_ms=%d\nstartup_veil_settle_ms=%d\n", fm_startup_veil, fm_startup_veil_ms, fm_startup_veil_settle_ms);
-        g_string_append_printf(buf, "folder_veil=%d\nfolder_veil_ms=%d\nfolder_veil_settle_ms=%d\n",
-                               fm_folder_veil, fm_folder_veil_ms, fm_folder_veil_settle_ms);
+        g_string_append_printf(buf, "folder_veil=%d\nfolder_veil_wait_settle=%d\nfolder_veil_ms=%d\nfolder_veil_settle_ms=%d\n",
+                               fm_folder_veil, fm_folder_veil_wait_settle, fm_folder_veil_ms, fm_folder_veil_settle_ms);
         g_string_append_printf(buf, "drop_rebuild=%d\ndrop_rebuild_view=%d\ndrop_complete_failed=%d\n", fm_drop_rebuild, fm_drop_rebuild_full, fm_drop_complete_failed);
         g_string_append_printf(buf, "catfish_ctrl_f=%d\n", fm_catfish_on_ctrl_f);
         g_string_append_printf(buf, "fixed_new_tab=%d\n", fm_fixed_new_tab);

@@ -917,6 +917,7 @@ extern gboolean fm_startup_veil; /* app-config.c */
 extern gint fm_startup_veil_ms;   /* app-config.c */
 extern gint fm_startup_veil_settle_ms; /* app-config.c */
 extern gboolean fm_folder_veil;
+extern gboolean fm_folder_veil_wait_settle;
 extern gint fm_folder_veil_ms;
 extern gint fm_folder_veil_settle_ms;
 extern gint fm_zoom_sizes[4];
@@ -970,10 +971,28 @@ static void on_veil_toggled(GtkToggleButton* btn, gpointer speed_widgets)
 {
     gboolean on = gtk_toggle_button_get_active(btn);
     gboolean* flag = g_object_get_data(G_OBJECT(btn), "veil-flag");
+    GtkWidget* wait_btn = g_object_get_data(G_OBJECT(btn), "veil-wait-btn");
+    GtkWidget* settle_row = g_object_get_data(G_OBJECT(btn), "veil-settle-row");
 
     if (flag)
         *flag = on;
     gtk_widget_set_sensitive(GTK_WIDGET(speed_widgets), on);
+    if (wait_btn)
+        gtk_widget_set_sensitive(wait_btn, on);
+    if (settle_row) /* only while the animation and "Wait for settle" are on */
+        gtk_widget_set_sensitive(settle_row,
+                                 on && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(wait_btn)));
+}
+
+/* "Wait for settle": the settle spin under it follows it */
+static void on_veil_wait_toggled(GtkToggleButton* btn, gpointer settle_row)
+{
+    gboolean on = gtk_toggle_button_get_active(btn);
+    gboolean* flag = g_object_get_data(G_OBJECT(btn), "veil-wait-flag");
+
+    if (flag)
+        *flag = on;
+    gtk_widget_set_sensitive(GTK_WIDGET(settle_row), on);
 }
 
 static void on_veil_spin_set(GtkSpinButton* spin, gpointer var)
@@ -981,13 +1000,24 @@ static void on_veil_spin_set(GtkSpinButton* spin, gpointer var)
     *(gint*)var = gtk_spin_button_get_value_as_int(spin);
 }
 
-/* one animation setting on two lines: the check box, and under it,
- * indented, "Fade-in: [ ] ms  Settle: [ ] ms". On one line the check
- * label plus both spins is wider than the page. */
+/* one animation setting: the check box, and under it, indented,
+ * "Fade-in: [ ] ms  Settle: [ ] ms". On one line the check label plus
+ * both spins is wider than the page. With @wait_flag (the folder
+ * change animation) Settle gets a line of its own under a "Wait for
+ * settle" check box, indented twice as far as Fade-in, and can only
+ * be changed while that is checked:
+ *     Folder change animation
+ *         Fade-in: [ ] ms
+ *         [x] Wait for settle
+ *             Settle: [ ] ms
+ * Unchecked, the fade-in starts as soon as the folder is loaded and
+ * the settle time is kept but not used. */
 static void add_veil_row(GtkWidget* box, const char* text, const char* tip,
-                         gboolean* flag, gint* fade_ms, gint* settle_ms, int margin_top)
+                         gboolean* flag, gint* fade_ms, gint* settle_ms,
+                         gboolean* wait_flag, int margin_top)
 {
     GtkWidget *row, *btn, *speed, *label, *spin;
+    GtkWidget *wait_btn = NULL, *settle_row = NULL;
 
     row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     btn = gtk_check_button_new_with_mnemonic(text);
@@ -1007,8 +1037,24 @@ static void add_veil_row(GtkWidget* box, const char* text, const char* tip,
     gtk_box_pack_start(GTK_BOX(speed), spin, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(speed), gtk_label_new(_("ms")), FALSE, FALSE, 0);
 
+    if (wait_flag)
+    {
+        wait_btn = gtk_check_button_new_with_mnemonic(_("Wait for settle"));
+        gtk_widget_set_tooltip_text(wait_btn, _("Wait for the view to stay unchanged (no rebuild, no resize) "
+                                                "before fading it in. Unchecked, the fade-in starts as soon "
+                                                "as the folder has loaded, whatever Settle is set to."));
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(wait_btn), *wait_flag);
+        g_object_set_data(G_OBJECT(wait_btn), "veil-wait-flag", wait_flag);
+        gtk_widget_set_sensitive(wait_btn, *flag);
+        gtk_widget_set_margin_start(wait_btn, 18); /* the same inset as Fade-in */
+        settle_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    }
+    else
+        settle_row = speed; /* Settle stays on the Fade-in line */
+
     label = gtk_label_new(_("Settle:"));
-    gtk_widget_set_margin_left(label, 6);
+    if (!wait_flag)
+        gtk_widget_set_margin_left(label, 6);
     spin = gtk_spin_button_new_with_range(0, 2000, 10);
     gtk_entry_set_width_chars(GTK_ENTRY(spin), 5);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin), *settle_ms);
@@ -1016,12 +1062,22 @@ static void add_veil_row(GtkWidget* box, const char* text, const char* tip,
                                         "before the fade-in starts, in milliseconds. Longer is safer "
                                         "against flicker, shorter shows the view sooner."));
     g_signal_connect(spin, "value-changed", G_CALLBACK(on_veil_spin_set), settle_ms);
-    gtk_box_pack_start(GTK_BOX(speed), label, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(speed), spin, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(speed), gtk_label_new(_("ms")), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(settle_row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(settle_row), spin, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(settle_row), gtk_label_new(_("ms")), FALSE, FALSE, 0);
     gtk_widget_set_sensitive(speed, *flag);
     gtk_widget_set_margin_start(speed, 18); /* under the check box label */
     gtk_box_pack_start(GTK_BOX(row), speed, FALSE, FALSE, 0);
+    if (wait_flag)
+    {
+        gtk_box_pack_start(GTK_BOX(row), wait_btn, FALSE, FALSE, 0);
+        gtk_widget_set_sensitive(settle_row, *flag && *wait_flag);
+        gtk_widget_set_margin_start(settle_row, 36); /* twice the inset: under Wait for settle */
+        gtk_box_pack_start(GTK_BOX(row), settle_row, FALSE, FALSE, 0);
+        g_object_set_data(G_OBJECT(btn), "veil-wait-btn", wait_btn);
+        g_object_set_data(G_OBJECT(btn), "veil-settle-row", settle_row);
+        g_signal_connect(wait_btn, "toggled", G_CALLBACK(on_veil_wait_toggled), settle_row);
+    }
 
     g_signal_connect(btn, "toggled", G_CALLBACK(on_veil_toggled), speed);
     gtk_widget_set_margin_start(row, 6); /* same inset as the frame items */
@@ -1055,11 +1111,12 @@ static void init_startup_veil_row(GtkBuilder* builder)
     add_veil_row(box, _("Startup _flicker mitigating animation"),
                  _("Keep the first file view of every new window hidden until it has settled, "
                    "then fade it in. Takes effect for windows opened afterwards."),
-                 &fm_startup_veil, &fm_startup_veil_ms, &fm_startup_veil_settle_ms, 6);
+                 &fm_startup_veil, &fm_startup_veil_ms, &fm_startup_veil_settle_ms, NULL, 6);
     add_veil_row(box, _("Folder _change animation"),
                  _("Keep the file view hidden while a folder is loading or reloading, "
                    "and fade it in once it has settled. Not used for search results."),
-                 &fm_folder_veil, &fm_folder_veil_ms, &fm_folder_veil_settle_ms, 2);
+                 &fm_folder_veil, &fm_folder_veil_ms, &fm_folder_veil_settle_ms,
+                 &fm_folder_veil_wait_settle, 2);
 }
 
 
