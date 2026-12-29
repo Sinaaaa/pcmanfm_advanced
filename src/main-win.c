@@ -148,6 +148,8 @@ static void on_change_mode(GtkRadioAction* act, GtkRadioAction *cur, FmMainWin* 
 static void on_sort_by(GtkRadioAction* act, GtkRadioAction *cur, FmMainWin* win);
 static void on_sort_type(GtkRadioAction* act, GtkRadioAction *cur, FmMainWin* win);
 static void on_side_pane_mode(GtkRadioAction* act, GtkRadioAction *cur, FmMainWin* win);
+static void on_show_places(GtkToggleAction* act, FmMainWin* win);
+static void update_show_places(FmMainWin* win, int mode);
 static void on_about(GtkAction* act, FmMainWin* win);
 static void on_key_nav_list(GtkAction* act, FmMainWin* win);
 static void on_open_in_terminal(GtkAction* act, FmMainWin* win);
@@ -3482,7 +3484,7 @@ static void fm_main_win_init(FmMainWin *win)
     radio_group = NULL;
     is_first = TRUE;
     str = g_string_new("ViewMode:");
-    xml = g_string_new("<menubar><menu action='ViewMenu'>");
+    xml = g_string_new("<ui>");
     accel_str[6] = '1';
     for(i = 0; i < fm_standard_view_get_n_modes(); i++)
     {
@@ -3534,7 +3536,6 @@ static void fm_main_win_init(FmMainWin *win)
     radio_group = NULL;
     is_first = TRUE;
     g_string_assign(str, "SidePaneMode:");
-    g_string_append(xml, "<menu action='SidePane'><placeholder name='SidePaneModes'>");
     accel_str[6] = '6';
     for(i = 1; i <= fm_side_pane_get_n_modes(); i++)
     {
@@ -3558,14 +3559,16 @@ static void fm_main_win_init(FmMainWin *win)
             }
             is_first = FALSE;
             g_object_unref(mode_action);
-            g_string_append_printf(xml, "<menuitem action='%s'/>", str->str);
+            /* no menu item (View > Show Places... is the switch), this
+             * only keeps <Ctrl>6 / <Ctrl>7 working */
+            g_string_append_printf(xml, "<accelerator action='%s'/>", str->str);
             accel_str[6]++; /* <Ctrl>7 and so on */
             g_string_truncate(str, 13); /* reset it to just "SidePaneMode:" */
         }
     }
     gtk_radio_action_set_current_value(win->first_side_pane_mode,
                                        (app_config->side_pane_mode & FM_SP_MODE_MASK));
-    g_string_append(xml, "</placeholder></menu></menu></menubar>");
+    g_string_append(xml, "</ui>");
     g_string_free(str, TRUE);
 #else
     gtk_action_group_add_radio_actions(act_grp, main_win_side_bar_mode_actions,
@@ -3590,7 +3593,9 @@ static void fm_main_win_init(FmMainWin *win)
 #else
     act = gtk_ui_manager_get_action(ui, "/menubar/ViewMenu/FolderView/IconView");
     win->first_view_mode = GTK_RADIO_ACTION(act);
-    act = gtk_ui_manager_get_action(ui, "/menubar/ViewMenu/SidePane/Places");
+    gtk_ui_manager_add_ui_from_string(ui, "<ui><accelerator action='Places'/>"
+                                      "<accelerator action='DirTree'/></ui>", -1, NULL);
+    act = gtk_action_group_get_action(act_grp, "Places");
     win->first_side_pane_mode = GTK_RADIO_ACTION(act);
 #endif
 #if !FM_CHECK_VERSION(1, 0, 2)
@@ -3621,6 +3626,7 @@ static void fm_main_win_init(FmMainWin *win)
     act = gtk_ui_manager_get_action(ui, "/menubar/ViewMenu/SidePane/ShowSidePane");
     gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(act),
                                  (app_config->side_pane_mode & FM_SP_HIDE) == 0);
+    update_show_places(win, app_config->side_pane_mode & FM_SP_MODE_MASK);
 
 #if FM_CHECK_VERSION(1, 2, 0)
     /* disable "Find Files" button if module isn't available */
@@ -5698,15 +5704,34 @@ static void on_save_per_folder(GtkToggleAction* act, FmMainWin* win)
     }
 }
 
+/* check mark of View > Show Places Instead of Directory Tree */
+static void update_show_places(FmMainWin* win, int mode)
+{
+    GtkAction* act = gtk_ui_manager_get_action(win->ui, "/menubar/ViewMenu/ShowPlaces");
+
+    if (act)
+        gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(act), mode == FM_SP_PLACES);
+}
+
+/* View > Show Places Instead of Directory Tree. The mode radio actions stay
+ * the state behind it: setting them switches the pane and saves the choice. */
+static void on_show_places(GtkToggleAction* act, FmMainWin* win)
+{
+    gtk_radio_action_set_current_value(win->first_side_pane_mode,
+                                       gtk_toggle_action_get_active(act)
+                                       ? FM_SP_PLACES : FM_SP_DIR_TREE);
+}
+
 static void on_side_pane_mode(GtkRadioAction* act, GtkRadioAction *cur, FmMainWin* win)
 {
     FmTabPage* cur_page = win->current_page;
     FmSidePane* sp;
+    int val = gtk_radio_action_get_current_value(cur);
 
+    update_show_places(win, val);
     if (cur_page == NULL) /* it can be NULL if we are in FmMainWin setup */
         return;
     sp = fm_tab_page_ensure_side_pane(cur_page);
-    int val = gtk_radio_action_get_current_value(cur);
     if (sp)
         fm_side_pane_set_mode(sp, val);
 }
@@ -7044,6 +7069,7 @@ static void on_notebook_switch_page(GtkNotebook* nb, gpointer* new_page, guint n
             gtk_widget_show_all(GTK_WIDGET(win->side_pane));
         }
     }
+    update_show_places(win, app_config->side_pane_mode & FM_SP_MODE_MASK);
 
     fm_path_entry_set_path(win->location, fm_tab_page_get_cwd(page));
     fm_path_bar_set_path(win->path_bar, fm_tab_page_get_cwd(page));

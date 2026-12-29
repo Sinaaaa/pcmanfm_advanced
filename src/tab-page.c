@@ -6378,43 +6378,6 @@ static GtkTreeView* side_pane_view(FmTabPage* page)
     return found ? GTK_TREE_VIEW(found) : NULL;
 }
 
-/* the "Places" / "Directory Tree" label of the pane's title bar: the first
- * label outside of the scrolled window */
-static void side_find_title_label(GtkWidget* w, gpointer data)
-{
-    GtkWidget** found = data;
-
-    if (*found || GTK_IS_SCROLLED_WINDOW(w) || GTK_IS_TREE_VIEW(w))
-        return;
-    if (GTK_IS_LABEL(w))
-    {
-        *found = w;
-        return;
-    }
-    if (GTK_IS_CONTAINER(w))
-        gtk_container_forall(GTK_CONTAINER(w), side_find_title_label, data);
-}
-
-#define SIDE_TITLE_ATTACHED "fm-side-title-font"
-
-/* give the title the font of the side pane rows (the provider is shared, so a
- * change of the setting restyles it, too) */
-static void side_title_font_attach(FmTabPage* page)
-{
-    GtkWidget* label = NULL;
-
-    if (!page->side_pane)
-        return;
-    side_find_title_label(GTK_WIDGET(page->side_pane), &label);
-    if (!label || g_object_get_data(G_OBJECT(label), SIDE_TITLE_ATTACHED))
-        return;
-    side_font_reload();
-    g_object_set_data(G_OBJECT(label), SIDE_TITLE_ATTACHED, GINT_TO_POINTER(1));
-    gtk_style_context_add_provider(gtk_widget_get_style_context(label),
-                                   GTK_STYLE_PROVIDER(side_font_provider),
-                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-}
-
 /* Symbolic icons in the side pane: while the bundled icon theme is
  * the one chosen in Preferences > Themes, a row whose icon has a file in
  * the theme's symbolic/places or symbolic/devices shows that one instead of
@@ -7377,7 +7340,6 @@ static void side_pane_labels_update(FmTabPage* page)
     GList* cols, *l;
     gboolean hooked = FALSE;
 
-    side_title_font_attach(page);
     if (!view)
         return;
     /* No drags out of the side pane. libfm makes the places view a model
@@ -7488,7 +7450,6 @@ static void on_side_font_changed(FmAppConfig* cfg, FmTabPage* page)
     GtkTreeView* view = side_pane_view(page);
 
     side_font_reload();
-    side_title_font_attach(page);
     if (!view)
         return;
     side_pane_labels_update(page); /* attaches the provider if this view did not have it yet */
@@ -9216,6 +9177,14 @@ static void side_pane_build(FmTabPage* page)
     pcmanfm_timing("side pane build begins");
     page->side_pane = fm_side_pane_new();
     pcmanfm_timing("side pane new done");
+    /* no Places / Directory Tree switch above the list, it is in the View
+     * menu; no_show_all, so that the show_all calls on the pane keep it off */
+    {
+        GtkWidget* title = fm_side_pane_get_title_bar(page->side_pane);
+
+        gtk_widget_set_no_show_all(title, TRUE);
+        gtk_widget_hide(title);
+    }
     fm_side_pane_set_mode(page->side_pane,
                           (app_config->side_pane_mode & FM_SP_MODE_MASK));
     pcmanfm_timing("side pane mode set");
