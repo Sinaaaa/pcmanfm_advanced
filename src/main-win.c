@@ -2395,7 +2395,7 @@ static char *tabs_error_color(FmMainWin *win)
  * puts on the box and the labels inside the tab are taken away
  * with it, so the four settings are the whole room around the
  * label and the X. Freed by the caller. */
-static char *tabs_side_spacing(void)
+static char *tabs_side_spacing(int shrink)
 {
     return g_strdup_printf(".fm-main-tabs tab {"
                            "  padding-left: %dpx;"
@@ -2407,9 +2407,13 @@ static char *tabs_side_spacing(void)
                            "  margin-top: %dpx;"
                            "  margin-bottom: %dpx;"
                            "}"
-                           ".fm-main-tabs tab box,"
-                           ".fm-main-tabs tab label {"
+                           ".fm-main-tabs tab box {"
                            "  margin: 0px;"
+                           "  padding: 0px;"
+                           "  min-width: 0px;"
+                           "}"
+                           ".fm-main-tabs tab label {"
+                           "  margin: %dpx 0px %dpx 0px;"
                            "  padding: 0px;"
                            "  min-width: 0px;"
                            "}",
@@ -2420,7 +2424,8 @@ static char *tabs_side_spacing(void)
                            MIN(0, fm_tab_pad_left),
                            MIN(0, fm_tab_pad_right),
                            MIN(0, fm_tab_pad_top),
-                           MIN(0, fm_tab_pad_bottom));
+                           MIN(0, fm_tab_pad_bottom),
+                           -(shrink / 2), -(shrink - shrink / 2));
 }
 
 static void tabs_style_reload(FmMainWin *win)
@@ -2429,6 +2434,7 @@ static void tabs_style_reload(FmMainWin *win)
     char *font, *height = NULL, *css, *menu_bg, *menu_fg, *menu_surface,
          *error_color, *spacing;
     int tab_overlap = 2; /* how far the checked tab extends past the rest */
+    int shrink = 0; /* set height under the label's natural height */
 
     if (!tabs_provider)
         return;
@@ -2442,6 +2448,40 @@ static void tabs_style_reload(FmMainWin *win)
                                  "  margin: 0px;"
                                  "  min-width: 0px;"
                                  "  min-height: 0px;"
+                                 "}"
+                                 ".fm-main-tabs {"
+                                 "  padding-top: 0px;"
+                                 "  padding-bottom: 0px;"
+                                 "  border-top-width: 0px;"
+                                 "  border-bottom-width: 0px;"
+                                 "  min-height: 0px;"
+                                 "}"
+                                 ".fm-main-tabs header,"
+                                 ".fm-main-tabs header tabs {"
+                                 "  min-height: 0px;"
+                                 "  padding-top: 0px;"
+                                 "  padding-bottom: 0px;"
+                                 "  margin-top: 0px;"
+                                 "  margin-bottom: 0px;"
+                                 "}"
+                                 ".fm-main-tabs header tabs arrow {"
+                                 "  min-height: 0px;"
+                                 "  min-width: 0px;"
+                                 "  padding: 0px;"
+                                 "  border-width: 0px;"
+                                 "  margin-top: -16px;"
+                                 "  margin-bottom: -16px;"
+                                 "}"
+                                 ".fm-main-tabs tab box,"
+                                 ".fm-main-tabs tab label,"
+                                 ".fm-main-tabs tab eventbox {"
+                                 "  min-height: 0px;"
+                                 "}"
+                                 ".fm-main-tabs tab eventbox {"
+                                 "  padding-top: 0px;"
+                                 "  padding-bottom: 0px;"
+                                 "  margin-top: 0px;"
+                                 "  margin-bottom: 0px;"
                                  "}",
                                  MAX(0, fm_tab_height
                                         - MAX(0, fm_tab_pad_top)
@@ -2452,7 +2492,30 @@ static void tabs_style_reload(FmMainWin *win)
         gtk_widget_style_get(GTK_WIDGET(win->notebook),
                              "tab-overlap", &tab_overlap, NULL);
     tab_overlap = CLAMP(tab_overlap, 0, 10);
-    spacing = tabs_side_spacing();
+    if (fm_tab_height > 0 && win && win->notebook)
+    {
+        int i, natural = 0;
+
+        for (i = 0; i < gtk_notebook_get_n_pages(win->notebook); i++)
+        {
+            GtkWidget *page = gtk_notebook_get_nth_page(win->notebook, i);
+            GtkWidget *tab_label = page
+                ? gtk_notebook_get_tab_label(win->notebook, page) : NULL;
+            int min_h, nat_h;
+
+            if (tab_label && FM_IS_TAB_LABEL(tab_label))
+            {
+                gtk_widget_get_preferred_height(
+                    GTK_WIDGET(FM_TAB_LABEL(tab_label)->label),
+                    &min_h, &nat_h);
+                natural = MAX(natural, nat_h);
+            }
+        }
+        if (natural > 0)
+            shrink = MAX(0, natural + fm_tab_pad_top
+                            + fm_tab_pad_bottom - fm_tab_height);
+    }
+    spacing = tabs_side_spacing(shrink);
     css = g_strdup_printf(".fm-main-tabs tab, .fm-main-tabs tab label {%s}%s%s"
                           ".fm-main-tabs header,"
                           ".fm-main-tabs header tabs {"
@@ -6592,6 +6655,7 @@ gint fm_main_win_add_tab(FmMainWin* win, FmPath* path)
      * This first call only emits the signal: GtkNotebook refuses
      * to switch to an invisible child, so nothing is mapped yet. */
     gtk_widget_show_all(gpage);
+    tabs_style_reload(win); /* measure this tab for the height setting */
     pcmanfm_timing("add tab: shown");
     gtk_notebook_set_tab_reorderable(win->notebook, gpage, TRUE);
     gtk_notebook_set_current_page(win->notebook, ret);
