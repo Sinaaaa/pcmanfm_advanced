@@ -26,6 +26,7 @@
 #include <libfm/fm-gtk.h>
 #include <glib/gi18n.h>
 
+#include "pcmanfm.h"
 #include "app-config.h"
 #include "main-win.h"
 #include "tab-page.h"
@@ -651,7 +652,7 @@ void fm_scrollbar_style(GtkWidget* bar, GtkWidget* sw)
         /* above the user's gtk.css and the rules of the Preferences dialog */
         gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
                                                   GTK_STYLE_PROVIDER(css),
-                                                  GTK_STYLE_PROVIDER_PRIORITY_USER + 2);
+                                                  FM_CSS_PRIORITY_APP + 2);
     }
     gtk_style_context_add_class(gtk_widget_get_style_context(bar), BAR_CLASS);
     if (gtk_orientable_get_orientation(GTK_ORIENTABLE(bar)) != GTK_ORIENTATION_VERTICAL)
@@ -6246,7 +6247,7 @@ static void view_font_apply(FmTabPage* page)
     g_object_set_data(G_OBJECT(inner), VIEW_FONT_ATTACHED, GINT_TO_POINTER(1));
     gtk_style_context_add_provider(gtk_widget_get_style_context(inner),
                                    GTK_STYLE_PROVIDER(view_font_provider),
-                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+                                   FM_CSS_PRIORITY_APP);
     if (view_font_loaded) /* a custom font: the rows were measured with the old one */
     {
         if (labels_for_new_view) /* a new view has measured nothing yet: re-layout is enough, no signal for every row */
@@ -7434,7 +7435,7 @@ static void side_pane_labels_update(FmTabPage* page)
         g_object_set_data(G_OBJECT(view), SIDE_FONT_ATTACHED, GINT_TO_POINTER(1));
         gtk_style_context_add_provider(gtk_widget_get_style_context(GTK_WIDGET(view)),
                                        GTK_STYLE_PROVIDER(side_font_provider),
-                                       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+                                       FM_CSS_PRIORITY_APP);
         hooked = TRUE; /* redraw below */
     }
     cols = gtk_tree_view_get_columns(view);
@@ -9132,7 +9133,7 @@ static void paned_style_divider(GtkWidget* paned)
             -1, NULL);
         /* above the user's gtk.css, too */
         gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(paned),
-            GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+            GTK_STYLE_PROVIDER(css), FM_CSS_PRIORITY_APP + 1);
         g_object_unref(css);
         added = TRUE;
     }
@@ -9207,7 +9208,7 @@ static void side_scrollbar_no_border(GtkWidget* bar)
     }
     /* above the user's gtk.css, too */
     gtk_style_context_add_provider(gtk_widget_get_style_context(bar), GTK_STYLE_PROVIDER(css),
-                                   GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+                                   FM_CSS_PRIORITY_APP + 1);
 }
 
 static void side_solid_scrollbar(GtkWidget* w, gpointer data)

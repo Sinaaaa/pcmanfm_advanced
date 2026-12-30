@@ -1154,7 +1154,7 @@ static void apply_compact_statusbar_recursive(GtkWidget *widget, gpointer data)
     gtk_style_context_add_provider(
         gtk_widget_get_style_context(widget),
         GTK_STYLE_PROVIDER(provider),
-        GTK_STYLE_PROVIDER_PRIORITY_USER);
+        FM_CSS_PRIORITY_APP);
 
     if (GTK_IS_CONTAINER(widget))
     {
@@ -1774,7 +1774,7 @@ static void menubar_style_init(GtkWidget *win)
         gtk_style_context_add_provider_for_screen(
             screen,
             GTK_STYLE_PROVIDER(menubar_provider),
-            GTK_STYLE_PROVIDER_PRIORITY_USER + 1); /* above the user's own gtk.css */
+            FM_CSS_PRIORITY_APP + 1);
     }
     menubar_style_reload();
 }
@@ -1997,7 +1997,7 @@ static void toolbar_style_init(FmMainWin *win)
         gtk_style_context_add_provider_for_screen(
             screen,
             GTK_STYLE_PROVIDER(toolbar_provider),
-            GTK_STYLE_PROVIDER_PRIORITY_USER);
+            FM_CSS_PRIORITY_APP);
 
         /* the selected icon size (S M L H) gets the background of the file view:
          * the theme's own color for it can be hard to see. Hover is the theme's. */
@@ -2009,7 +2009,7 @@ static void toolbar_style_init(FmMainWin *win)
                 " background-color: @theme_base_color; background-image: none; }", -1, NULL);
             /* above the user's gtk.css, too */
             gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(zoom),
-                                                      GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+                                                      FM_CSS_PRIORITY_APP + 1);
             g_object_unref(zoom);
         }
     }
@@ -2634,7 +2634,7 @@ static void tabs_style_init(FmMainWin *win)
         gtk_style_context_add_provider_for_screen(
             screen,
             GTK_STYLE_PROVIDER(tabs_provider),
-            GTK_STYLE_PROVIDER_PRIORITY_USER);
+            FM_CSS_PRIORITY_APP);
     }
     gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(win->notebook)), "fm-main-tabs");
     g_signal_connect(win->notebook, "style-updated",
@@ -2692,7 +2692,7 @@ static void shrink_statusbar_now(FmMainWin *win)
         gtk_style_context_add_provider_for_screen(
             screen,
             GTK_STYLE_PROVIDER(statusbar_screen_provider),
-            GTK_STYLE_PROVIDER_PRIORITY_USER);
+            FM_CSS_PRIORITY_APP);
     }
     statusbar_style_reload();
 
@@ -2714,7 +2714,7 @@ static void shrink_statusbar_now(FmMainWin *win)
         gtk_style_context_add_provider(
             gtk_widget_get_style_context(parent),
             GTK_STYLE_PROVIDER(provider),
-            GTK_STYLE_PROVIDER_PRIORITY_USER);
+            FM_CSS_PRIORITY_APP);
     }
     statusbar_apply_height(win);
 }
@@ -2768,7 +2768,7 @@ static void keep_active_look_setup(FmMainWin *win)
         css_done = TRUE;
         if (screen && gtk_css_provider_load_from_data(provider, css, -1, NULL))
             gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(provider),
-                                                      GTK_STYLE_PROVIDER_PRIORITY_USER);
+                                                      FM_CSS_PRIORITY_APP);
         g_object_unref(provider);
     }
     g_signal_connect_after(win, "window-state-event", G_CALLBACK(on_win_state_keep_look), NULL);
@@ -2798,7 +2798,7 @@ static void no_scroll_overshoot_setup(void)
         done = TRUE;
         if (screen && gtk_css_provider_load_from_data(provider, css, -1, NULL))
             gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(provider),
-                                                      GTK_STYLE_PROVIDER_PRIORITY_USER);
+                                                      FM_CSS_PRIORITY_APP);
         g_object_unref(provider);
     }
 }
@@ -3669,7 +3669,7 @@ static void ctx_menu_init(FmMainWin* win, GtkUIManager* ui)
     {
         ctxmenu_provider = gtk_css_provider_new();
         gtk_style_context_add_provider_for_screen(screen, GTK_STYLE_PROVIDER(ctxmenu_provider),
-                                                  GTK_STYLE_PROVIDER_PRIORITY_USER + 1); /* above the user's own gtk.css */
+                                                  FM_CSS_PRIORITY_APP + 1);
     }
     ctxmenu_style_reload();
     tabs_style_reload(win); /* the menu exists now: its colors for the tab */

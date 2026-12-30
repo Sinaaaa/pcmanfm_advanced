@@ -52,6 +52,16 @@ void pcmanfm_save_config(gboolean immediate);
  * when a theme was asked for but its stylesheet was not found. */
 gboolean pcmanfm_apply_theme(void);
 const char* pcmanfm_theme_css_path(void); /* stylesheet in use, or NULL */
+/* gtk-theme-name as the desktop set it, also while a bundled theme
+ * has replaced it. Owned by pcmanfm.c. */
+const char* pcmanfm_system_theme_name(void);
+
+/* CSS provider priorities, lowest first. All are above the user's
+ * gtk.css, which would otherwise make a bundled theme look different
+ * from one computer to the next. */
+#define FM_CSS_PRIORITY_BASE  (GTK_STYLE_PROVIDER_PRIORITY_USER + 1) /* colors derived from a bundled theme */
+#define FM_CSS_PRIORITY_THEME (GTK_STYLE_PROVIDER_PRIORITY_USER + 2) /* the bundled theme itself */
+#define FM_CSS_PRIORITY_APP   (GTK_STYLE_PROVIDER_PRIORITY_USER + 3) /* this program's own rules, +1, +2 */
 /* Preferences > Themes > White-ish foreground color: apply fm_fg_mode and
  * fm_fg_rgb (app-config.c) */
 void pcmanfm_apply_fg_color(void);

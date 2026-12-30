@@ -4915,7 +4915,7 @@ static void fm_desktop_init(FmDesktop *self)
     self->css = gtk_css_provider_new();
     gtk_style_context_add_provider(gtk_widget_get_style_context((GtkWidget*)self),
                                    GTK_STYLE_PROVIDER(self->css),
-                                   GTK_STYLE_PROVIDER_PRIORITY_USER);
+                                   FM_CSS_PRIORITY_APP);
 #else
     GtkStyle *style = g_object_new(FM_DESKTOP_TYPE_STYLE, NULL);
     gtk_widget_set_style((GtkWidget*)self, style);

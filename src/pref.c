@@ -2914,7 +2914,7 @@ extern char* fm_icon_theme_name; /* app-config.c:
 
 static void themes_tab_append_fixed(GtkWidget* combo)
 {
-    char* system_name = NULL;
+    const char* system_name;
     char* system_label;
 
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "nordic",
@@ -2925,8 +2925,7 @@ static void themes_tab_append_fixed(GtkWidget* combo)
                               _("Breeze (built in)"));
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "breeze-dark",
                               _("Breeze Dark (built in)"));
-    g_object_get(gtk_settings_get_default(), "gtk-theme-name",
-                 &system_name, NULL);
+    system_name = pcmanfm_system_theme_name();
     system_label = system_name && *system_name
                    ? g_strdup_printf(_("System GTK theme (%s)"),
                                      system_name)
@@ -2934,7 +2933,6 @@ static void themes_tab_append_fixed(GtkWidget* combo)
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), "system",
                               system_label);
     g_free(system_label);
-    g_free(system_name);
 }
 
 /* A row with no id is the separator above the installed themes. */
@@ -4067,7 +4065,7 @@ static void pref_compact(GtkWidget* dlg)
         }
         gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
                                                   GTK_STYLE_PROVIDER(provider),
-                                                  GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+                                                  FM_CSS_PRIORITY_APP + 1);
         g_free(css);
     }
     gtk_style_context_add_class(gtk_widget_get_style_context(dlg), "fm-pref-compact");

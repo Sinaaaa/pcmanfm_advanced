@@ -293,11 +293,10 @@ static gboolean fm_module_callback_tab_page_status(const char *name, gpointer in
  * "breeze" and "breeze-dark" load the bundled
  * themes/<name>/gtk-3.0/gtk.css, and "gtk:<name>"
  * loads an installed GTK3 theme of that name from the usual theme
- * folders, all as a screen-wide CSS provider at application
- * priority: above the system GTK theme, below the user's
- * ~/.config/gtk-3.0/gtk.css and this program's own providers,
- * which are at user priority. So a chosen theme overlays the
- * desktop theme rather than replacing it. "system" removes the
+ * folders, as a screen-wide CSS provider. An installed theme
+ * overlays the desktop theme, below this program's own providers. A
+ * bundled one does not depend on the desktop theme at all, see
+ * "making the bundled themes self-contained" below. "system" removes the
  * provider again, so the system theme, including later changes
  * to it, shows through. Only widget styling comes from the
  * chosen theme; the icons come from the separate Icon theme
@@ -528,6 +527,197 @@ static void on_theme_parsing_error(GtkCssProvider* provider,
         g_warning("theme: %s", error ? error->message : "CSS parsing error");
 }
 
+/* ---- making the bundled themes self-contained ----
+ *
+ * A bundled stylesheet styles only part of GTK. Whatever it leaves
+ * out used to come from the desktop theme, so the same theme looked
+ * different on every computer. While a bundled theme is chosen the
+ * layers are now, bottom to top:
+ *   1. Adwaita, built into GTK, in place of the desktop theme: the
+ *      same sizes, borders and check marks everywhere;
+ *   2. theme_base_css: repaints Adwaita's fixed colors with colors
+ *      derived from the named colors of the bundled theme;
+ *   3. the bundled stylesheet.
+ * "system" and "gtk:<name>" keep the desktop theme underneath. */
+
+#define BG      "@theme_bg_color"
+#define FG      "@theme_fg_color"
+#define BASE    "@theme_base_color"
+#define TEXT    "@theme_text_color"
+#define SEL     "@theme_selected_bg_color"
+#define SEL_FG  "@theme_selected_fg_color"
+#define SHADE(a)     "mix(" BG ", " FG ", " a ")"
+#define LINE         "alpha(" FG ", 0.2)"
+#define FLAT_PAINT   "background-image: none; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none;"
+
+/* Colors only, no sizes. Within this sheet the usual CSS order
+ * applies, so a state comes after the rule it changes. */
+static const char theme_base_css[] =
+    /* surfaces */
+    "window.background, dialog.background, popover.background, .dialog-action-area,"
+    "toolbar, .toolbar, menubar, .menubar, statusbar, actionbar > revealer > box, placessidebar"
+    " { background-color: " BG "; color: " FG "; " FLAT_PAINT " border-color: " LINE "; }"
+    "headerbar, .titlebar"
+    " { background-color: " BG "; color: " FG "; " FLAT_PAINT " border-color: " LINE "; }"
+    ".view, iconview, textview text, treeview.view, list"
+    " { background-color: " BASE "; color: " TEXT "; }"
+    ".view:selected, iconview:selected, treeview.view:selected, list row:selected,"
+    "placessidebar row:selected, textview text selection, entry selection, label selection"
+    " { background-color: " SEL "; color: " SEL_FG "; }"
+    /* menus and tooltips */
+    "menu, .menu, .context-menu"
+    " { background-color: " BG "; color: " FG "; border-color: " LINE "; }"
+    "menu menuitem, menubar > menuitem { color: " FG "; text-shadow: none; }"
+    "menu menuitem:hover, menubar > menuitem:hover"
+    " { background-color: " SEL "; background-image: none; color: " SEL_FG "; }"
+    "menu menuitem:disabled, menubar > menuitem:disabled { color: alpha(" FG ", 0.45); }"
+    "tooltip.background { background-color: " BASE "; color: " TEXT "; border: 1px solid " LINE "; }"
+    "tooltip.background label { color: inherit; }"
+    /* buttons */
+    "button { background-color: " SHADE("0.06") "; color: " FG "; border-color: alpha(" FG ", 0.25); " FLAT_PAINT " }"
+    "button:hover { background-color: " SHADE("0.12") "; }"
+    "button:active, button:checked { background-color: mix(" BG ", " SEL ", 0.45); }"
+    "button:disabled { background-color: " SHADE("0.03") "; color: alpha(" FG ", 0.45); border-color: alpha(" FG ", 0.15); }"
+    "button.flat, button.link, toolbar button, notebook > header button, scrollbar button, placessidebar button"
+    " { background-color: transparent; border-color: transparent; }"
+    "button.flat:hover, toolbar button:hover { background-color: " SHADE("0.12") "; }"
+    "toolbar button:active, toolbar button:checked { background-color: mix(" BG ", " SEL ", 0.45); }"
+    "button.suggested-action { background-color: " SEL "; color: " SEL_FG "; border-color: " SEL "; }"
+    "button.destructive-action { background-color: mix(@error_color, " BG ", 0.15); color: " SEL_FG "; border-color: @error_color; }"
+    "button label, button image, button arrow { color: inherit; }"
+    "treeview.view header button { background-color: " BG "; color: " FG "; border-color: " LINE "; }"
+    "*:link, button.link label { color: mix(" SEL ", " FG ", 0.25); }"
+    /* entries */
+    "entry, spinbutton { background-color: " BASE "; color: " TEXT "; border-color: alpha(" FG ", 0.25); caret-color: " TEXT "; " FLAT_PAINT " }"
+    "entry:focus, spinbutton:focus { border-color: " SEL "; }"
+    "entry:disabled, spinbutton:disabled { background-color: mix(" BASE ", " BG ", 0.5); color: alpha(" TEXT ", 0.45); }"
+    "entry image { color: alpha(" TEXT ", 0.6); }"
+    "spinbutton entry, spinbutton text { background-color: transparent; color: inherit; }"
+    "spinbutton button { background-color: transparent; color: " FG "; }"
+    "spinbutton button:hover { background-color: mix(" BASE ", " FG ", 0.1); }"
+    /* check boxes, switches, ranges */
+    "check, radio { background-color: " BASE "; color: " TEXT "; border-color: alpha(" FG ", 0.35); " FLAT_PAINT " }"
+    "check:checked, radio:checked, check:indeterminate, radio:indeterminate"
+    " { background-color: " SEL "; background-image: none; color: " SEL_FG "; border-color: " SEL "; }"
+    "check:disabled, radio:disabled { background-color: mix(" BASE ", " BG ", 0.5); color: alpha(" TEXT ", 0.45); }"
+    "switch { background-color: " SHADE("0.15") "; color: " FG "; border-color: alpha(" FG ", 0.25); " FLAT_PAINT " }"
+    "switch:checked { background-color: " SEL "; color: " SEL_FG "; }"
+    "switch slider, scale slider { background-color: " SHADE("0.1") "; border-color: alpha(" FG ", 0.3); " FLAT_PAINT " }"
+    "scale slider:hover { background-color: " SHADE("0.18") "; }"
+    "progressbar trough, scale trough, scale fill, levelbar trough"
+    " { background-color: " SHADE("0.15") "; background-image: none; border-color: " LINE "; }"
+    "progressbar progress, scale highlight, levelbar block.filled"
+    " { background-color: " SEL "; background-image: none; border-color: " SEL "; }"
+    /* scroll bars */
+    "scrollbar { background-color: " BASE "; background-image: none; border-color: " LINE "; }"
+    "scrollbar slider { background-color: alpha(" FG ", 0.35); }"
+    "scrollbar slider:hover { background-color: alpha(" FG ", 0.5); }"
+    "scrollbar slider:active { background-color: alpha(" FG ", 0.65); }"
+    /* tabs */
+    "notebook { background-color: " BASE "; }"
+    "notebook.frame { border-color: " LINE "; }"
+    "notebook > header { background-color: " BG "; border-color: " LINE "; }"
+    "notebook > header tab { color: alpha(" FG ", 0.7); background-color: " SHADE("0.04") "; border-color: " LINE "; }"
+    "notebook > header tab:checked { color: " FG "; background-color: " BASE "; }"
+    "notebook > header tab label { color: inherit; }"
+    /* lines and the rest */
+    "separator, paned > separator { background-color: " LINE "; background-image: none; }"
+    "frame > border, scrolledwindow.frame, viewport.frame { border-color: " LINE "; }"
+    "rubberband, .rubberband { background-color: alpha(" SEL ", 0.25); border-color: " SEL "; }"
+    "infobar > revealer > box { background-color: " SHADE("0.08") "; color: " FG "; border-color: " LINE "; }";
+
+#undef BG
+#undef FG
+#undef BASE
+#undef TEXT
+#undef SEL
+#undef SEL_FG
+#undef SHADE
+#undef LINE
+#undef FLAT_PAINT
+
+static GtkCssProvider* base_provider = NULL;
+static char* system_theme_name = NULL;
+static gboolean theme_settings_pinned = FALSE;
+
+/* Make GtkSettings reload its theme while GTK_THEME, which would
+ * override the setting, is out of the way. It is put back at once,
+ * so programs started from here still inherit it. */
+static void theme_reload_without_env(GtkSettings* settings)
+{
+    char* env = g_strdup(g_getenv("GTK_THEME"));
+
+    if (env)
+        g_unsetenv("GTK_THEME");
+    g_object_notify(G_OBJECT(settings), "gtk-theme-name");
+    if (env)
+        g_setenv("GTK_THEME", env, TRUE);
+    g_free(env);
+}
+
+/* Undo theme_pin(): back to what the desktop says, and following its
+ * later changes again. */
+static void theme_unpin(void)
+{
+    GtkSettings* settings = gtk_settings_get_default();
+    GdkScreen* screen = gdk_screen_get_default();
+
+    if (base_provider)
+    {
+        if (screen)
+            gtk_style_context_remove_provider_for_screen(
+                screen, GTK_STYLE_PROVIDER(base_provider));
+        g_clear_object(&base_provider);
+    }
+    if (!theme_settings_pinned || !settings)
+        return;
+    theme_settings_pinned = FALSE;
+    /* a reset alone would not bring back a value from settings.ini,
+     * so write the old one first; XSETTINGS still wins after the reset */
+    g_object_set(settings, "gtk-theme-name", system_theme_name, NULL);
+    gtk_settings_reset_property(settings, "gtk-theme-name");
+    gtk_settings_reset_property(settings, "gtk-application-prefer-dark-theme");
+    g_object_notify(G_OBJECT(settings), "gtk-theme-name");
+}
+
+/* Put Adwaita and the derived colors under the bundled theme @name. */
+static void theme_pin(GdkScreen* screen, const char* name)
+{
+    GtkSettings* settings = gtk_settings_get_default();
+    GError* err = NULL;
+
+    g_free(system_theme_name);
+    g_object_get(settings, "gtk-theme-name", &system_theme_name, NULL);
+    theme_settings_pinned = TRUE;
+    g_object_set(settings,
+                 "gtk-theme-name", "Adwaita",
+                 "gtk-application-prefer-dark-theme",
+                 (gboolean)(strcmp(name, "breeze") != 0),
+                 NULL);
+    theme_reload_without_env(settings);
+
+    base_provider = gtk_css_provider_new();
+    if (!gtk_css_provider_load_from_data(base_provider, theme_base_css, -1, &err))
+        g_warning("theme base CSS: %s", err ? err->message : "?");
+    g_clear_error(&err);
+    gtk_style_context_add_provider_for_screen(
+        screen, GTK_STYLE_PROVIDER(base_provider), FM_CSS_PRIORITY_BASE);
+}
+
+const char* pcmanfm_system_theme_name(void)
+{
+    static char* current = NULL;
+    const char* env = g_getenv("GTK_THEME");
+
+    if (env && *env)
+        return env;
+    if (theme_settings_pinned)
+        return system_theme_name;
+    g_free(current);
+    g_object_get(gtk_settings_get_default(), "gtk-theme-name", &current, NULL);
+    return current;
+}
+
 gboolean pcmanfm_apply_theme(void)
 {
     GdkScreen* screen = gdk_screen_get_default();
@@ -552,6 +742,8 @@ gboolean pcmanfm_apply_theme(void)
         g_clear_object(&theme_provider);
     }
     g_clear_pointer(&theme_css_path, g_free);
+    /* before anything reads prefer-dark to pick a "gtk:" variant */
+    theme_unpin();
 
     if (fm_theme_name && g_strcmp0(fm_theme_name, "system") == 0)
         return TRUE;
@@ -595,7 +787,10 @@ gboolean pcmanfm_apply_theme(void)
     pcmanfm_timing("theme stylesheet parsed");
     gtk_style_context_add_provider_for_screen(
         screen, GTK_STYLE_PROVIDER(theme_provider),
-        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        bundled_dir ? FM_CSS_PRIORITY_THEME
+                    : GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    if (bundled_dir)
+        theme_pin(screen, bundled_dir);
     theme_css_path = path;
     return TRUE;
 }
@@ -717,7 +912,7 @@ void pcmanfm_apply_fg_color(void)
         provider = gtk_css_provider_new();
         gtk_style_context_add_provider_for_screen(screen,
                 GTK_STYLE_PROVIDER(provider),
-                GTK_STYLE_PROVIDER_PRIORITY_USER + 2);
+                FM_CSS_PRIORITY_APP + 2);
     }
     css = g_strdup_printf(
         /* inherited by whatever has no color of its own */
@@ -859,7 +1054,7 @@ static void apply_dialog_colors(void)
     g_clear_error(&err);
     gtk_style_context_add_provider_for_screen(
         screen, GTK_STYLE_PROVIDER(provider),
-        GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
+        FM_CSS_PRIORITY_APP + 1);
 }
 
 /* ---- icon theme (Preferences > Themes > Icon theme) ----
@@ -1028,6 +1223,11 @@ const char* pcmanfm_system_icon_theme_name(void)
 gboolean pcmanfm_apply_theme(void)
 {
     return TRUE;
+}
+
+const char* pcmanfm_system_theme_name(void)
+{
+    return NULL;
 }
 
 const char* pcmanfm_theme_css_path(void)
