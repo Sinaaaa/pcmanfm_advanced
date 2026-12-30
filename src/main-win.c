@@ -2181,11 +2181,20 @@ static void find_popup_hook_install(void)
                                find_popup_map_hook, NULL, NULL);
 }
 
-/* ---- tabs: font of the labels and height of the tabs ----
+/* ---- tabs: font of the labels, height and colors of the tabs ----
  *
  * The notebook of the window carries the class "fm-main-tabs". A height above
  * 0 takes the vertical padding of the tabs and of their close buttons away
- * and sets the height of the tab instead; the font can make it taller still. */
+ * and sets the height of the tab instead; the font can make it taller still.
+ * The colors are here too: with nothing coloring the tabs, the line under
+ * the active one and the line under a hovered one came from whatever sat
+ * underneath the chosen theme, the same blue and black in both Breeze and
+ * both Nordic themes. The active tab now takes the background and
+ * foreground a right-click menu gets from the theme (@theme_bg_color and
+ * @theme_fg_color; the foreground color setting still wins over the
+ * latter, as it does for menu entries) and no line under it, and a hovered
+ * inactive tab keeps its line in the theme's selection color muted toward
+ * the background. Named colors follow a theme change on their own. */
 static GtkCssProvider *tabs_provider = NULL;
 
 static void tabs_style_reload(void)
@@ -2210,7 +2219,38 @@ static void tabs_style_reload(void)
                                  "  min-width: 0px;"
                                  "  min-height: 0px;"
                                  "}", fm_tab_height);
-    css = g_strdup_printf(".fm-main-tabs tab, .fm-main-tabs tab label {%s}%s", font, height ? height : "");
+    css = g_strdup_printf(".fm-main-tabs tab, .fm-main-tabs tab label {%s}%s"
+                          ".fm-main-tabs tab {"
+                          "  box-shadow: none;"
+                          "  border-bottom-color: transparent;"
+                          "}"
+                          ".fm-main-tabs tab:hover:not(:checked) {"
+                          "  border-bottom-color: mix(@theme_selected_bg_color, @theme_bg_color, 0.4);"
+                          "  box-shadow: inset 0 -3px mix(@theme_selected_bg_color, @theme_bg_color, 0.4);"
+                          "}"
+                          ".fm-main-tabs tab:checked {"
+                          "  background-color: @theme_bg_color;"
+                          "  background-image: none;"
+                          "  color: @theme_fg_color;"
+                          "  border-color: alpha(@theme_fg_color, 0.2);"
+                          "  border-bottom-color: @theme_bg_color;"
+                          "  box-shadow: none;"
+                          "}"
+                          ".fm-main-tabs tab:checked label,"
+                          ".fm-main-tabs tab:checked box {"
+                          "  color: inherit;"
+                          "  background-color: transparent;"
+                          "  background-image: none;"
+                          "  box-shadow: none;"
+                          "}"
+                          ".fm-main-tabs tab:checked button:not(:hover) {"
+                          "  color: inherit;"
+                          "  background-color: transparent;"
+                          "  background-image: none;"
+                          "  box-shadow: none;"
+                          "  border-color: transparent;"
+                          "}",
+                          font, height ? height : "");
     css_provider_load_cached(tabs_provider, &loaded, css);
     g_free(css);
     g_free(font);
