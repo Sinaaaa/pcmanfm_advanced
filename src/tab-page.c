@@ -43,6 +43,7 @@
 #include <glib/gstdio.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef GDK_WINDOWING_X11
@@ -1389,12 +1390,25 @@ static gpointer thumb_real(const char* name)
     return dlsym(h, name);
 }
 
-/* called before decoding: TRUE on a thread other than the main one */
+/* TRUE only on libfm's thumbnail thread, which it names "loader". "Not the main
+ * thread" is not enough: GTK and GIO worker threads decode pictures too. And
+ * g_main_context_is_owner() cannot even tell the main thread: it is FALSE there
+ * until gtk_main() runs, so the whole program ended up at nice 19. */
+static gboolean thumb_thread(void)
+{
+    char name[16] = "";
+
+    if ((pid_t)syscall(SYS_gettid) == getpid())
+        return FALSE; /* the main thread, in or out of its main loop */
+    return prctl(PR_GET_NAME, name, 0, 0, 0) == 0 && strcmp(name, "loader") == 0;
+}
+
+/* called before decoding: TRUE on the thumbnail thread */
 static gboolean thumb_gate(void)
 {
     int i;
 
-    if (g_main_context_is_owner(g_main_context_default()))
+    if (!thumb_thread())
         return FALSE;
     /* bounded, so that nothing can hang on a flag left set */
     for (i = 0; i < 1200 && fm_tame_thumbnailers && g_atomic_int_get(&thumb_hold); i++)
