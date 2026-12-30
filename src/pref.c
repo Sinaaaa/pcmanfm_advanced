@@ -797,6 +797,213 @@ static void on_view_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
     fm_config_emit_changed(fm_config, "view_font");
 }
 
+/* ---- Display tab categories ----
+ *
+ * The rows built in this file are all packed into the box that pref.ui
+ * calls User Interface. Each is tagged with its category as it is made,
+ * and pref_categorize_display() then moves it under that heading. A row
+ * with no tag stays where it is, under Miscellaneous. */
+enum {
+    PREF_CAT_MISC,
+    PREF_CAT_ICONS, /* these two have their own places, see below */
+    PREF_CAT_LABELS,
+    PREF_CAT_MENUS,
+    PREF_CAT_TOOLBAR,
+    PREF_CAT_TABS,
+    PREF_CAT_SIDE,
+    PREF_CAT_STATUS,
+    PREF_N_CATS
+};
+#define PREF_CAT_KEY "fm-pref-category"
+
+/* tags every child of @box that has no category yet with @cat */
+static void pref_group(GtkWidget* box, int cat)
+{
+    GList *kids = gtk_container_get_children(GTK_CONTAINER(box)), *l;
+
+    for (l = kids; l; l = l->next)
+        if (!g_object_get_data(G_OBJECT(l->data), PREF_CAT_KEY))
+            g_object_set_data(G_OBJECT(l->data), PREF_CAT_KEY, GINT_TO_POINTER(cat + 1));
+    g_list_free(kids);
+}
+
+static void pref_set_category(GtkBuilder* builder, const char* name, int cat)
+{
+    GObject* w = gtk_builder_get_object(builder, name);
+
+    if (w)
+        g_object_set_data(w, PREF_CAT_KEY, GINT_TO_POINTER(cat + 1));
+}
+
+/* Rough relative luminance and contrast, gamma 2 */
+static double pref_luminance(double r, double g, double b)
+{
+    return 0.2126 * r * r + 0.7152 * g * g + 0.0722 * b * b;
+}
+
+static double pref_contrast(double a, double b)
+{
+    return (MAX(a, b) + 0.05) / (MIN(a, b) + 0.05);
+}
+
+/* The heading color: the hue of the theme's selection color, made
+ * saturated, then lightened or darkened until it reads well on the
+ * theme's background. A theme with a gray selection color has no hue
+ * to work with, so its headings keep the foreground color. */
+static void pref_update_heading_color(GtkWidget* dlg)
+{
+    static GtkCssProvider* provider = NULL;
+    static char* loaded = NULL;
+    GtkStyleContext* ctx = gtk_widget_get_style_context(dlg);
+    GdkRGBA sel, bg;
+    char* color = NULL;
+    char* css;
+
+    if (gtk_style_context_lookup_color(ctx, "theme_selected_bg_color", &sel)
+        && gtk_style_context_lookup_color(ctx, "theme_bg_color", &bg))
+    {
+        double h, sat, v, r, g, b;
+        double back = pref_luminance(bg.red, bg.green, bg.blue);
+        gboolean dark = back < 0.18;
+        int i;
+
+        gtk_rgb_to_hsv(sel.red, sel.green, sel.blue, &h, &sat, &v);
+        if (sat >= 0.15)
+        {
+            sat = MAX(sat, 0.8);
+            v = dark ? 1.0 : MIN(v, 0.85);
+            for (i = 0; i < 20; i++)
+            {
+                gtk_hsv_to_rgb(h, sat, v, &r, &g, &b);
+                if (pref_contrast(pref_luminance(r, g, b), back) >= 4.5)
+                    break;
+                if (dark)
+                    sat = MAX(sat - 0.05, 0.0);
+                else
+                    v = MAX(v - 0.05, 0.0);
+            }
+            color = g_strdup_printf("#%02X%02X%02X", (int)(r * 255 + 0.5),
+                                    (int)(g * 255 + 0.5), (int)(b * 255 + 0.5));
+        }
+    }
+    css = g_strdup_printf(".fm-pref-compact label.fm-pref-heading"
+                          " { color: %s; font-weight: bold; }",
+                          color ? color : "@theme_fg_color");
+    g_free(color);
+    /* loading restyles the dialog and so comes back here: only on a change */
+    if (g_strcmp0(css, loaded) == 0)
+    {
+        g_free(css);
+        return;
+    }
+    if (!provider)
+    {
+        provider = gtk_css_provider_new();
+        /* above the foreground color setting, which colors all labels */
+        gtk_style_context_add_provider_for_screen(gtk_widget_get_screen(dlg),
+                GTK_STYLE_PROVIDER(provider), FM_CSS_PRIORITY_APP + 3);
+    }
+    g_free(loaded);
+    loaded = css;
+    gtk_css_provider_load_from_data(provider, css, -1, NULL);
+}
+
+static void pref_style_heading(GtkWidget* label, const char* text)
+{
+    gtk_label_set_text(GTK_LABEL(label), text); /* drops the markup of pref.ui */
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    gtk_style_context_add_class(gtk_widget_get_style_context(label), "fm-pref-heading");
+}
+
+/* the first label that is a direct child of @box */
+static GtkWidget* pref_find_heading(GtkWidget* box)
+{
+    GList *kids = gtk_container_get_children(GTK_CONTAINER(box)), *l;
+    GtkWidget* found = NULL;
+
+    for (l = kids; l && !found; l = l->next)
+        if (GTK_IS_LABEL(l->data))
+            found = l->data;
+    g_list_free(kids);
+    return found;
+}
+
+static void pref_categorize_display(GtkBuilder* builder)
+{
+    static const char* const titles[PREF_N_CATS] = {
+        NULL, NULL, N_("Icon Labels"), N_("Menus"), N_("Toolbar and Location Bar"),
+        N_("Tabs"), N_("Side Pane"), N_("Status Bar")
+    };
+    GObject* si = gtk_builder_get_object(builder, "si_unit");
+    GObject* thumbs = gtk_builder_get_object(builder, "show_thumbnail");
+    GtkWidget *misc, *icons, *misc_section, *icon_section, *page, *w;
+    GtkWidget* content[PREF_N_CATS] = { NULL };
+    GList *kids, *l;
+    int cat, pos = 0;
+
+    if (!si || !thumbs)
+        return;
+    misc = gtk_widget_get_parent(GTK_WIDGET(si));
+    icons = gtk_widget_get_parent(GTK_WIDGET(thumbs));
+    /* the page is the first box that holds both sections */
+    for (misc_section = misc; (page = gtk_widget_get_parent(misc_section)); misc_section = page)
+        if (gtk_widget_is_ancestor(icons, page))
+            break;
+    for (icon_section = icons; icon_section && gtk_widget_get_parent(icon_section) != page; )
+        icon_section = gtk_widget_get_parent(icon_section);
+    if (!page || !GTK_IS_BOX(page) || !icon_section || !GTK_IS_BOX(misc) || !GTK_IS_BOX(icons))
+    {
+        g_warning("pref: unexpected layout, Display tab left as it is");
+        return;
+    }
+
+    gtk_container_child_get(GTK_CONTAINER(page), misc_section, "position", &pos, NULL);
+    for (cat = PREF_CAT_LABELS; cat < PREF_N_CATS; cat++)
+    {
+        GtkWidget* section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        GtkWidget* heading = gtk_label_new(NULL);
+
+        content[cat] = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_widget_set_margin_start(content[cat], 12);
+        gtk_widget_set_margin_top(section, 8);
+        pref_style_heading(heading, _(titles[cat]));
+        gtk_box_pack_start(GTK_BOX(section), heading, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(section), content[cat], FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(page), section, FALSE, FALSE, 0);
+        gtk_box_reorder_child(GTK_BOX(page), section, pos++);
+        gtk_widget_show_all(section);
+    }
+    content[PREF_CAT_ICONS] = icons;
+
+    kids = gtk_container_get_children(GTK_CONTAINER(misc));
+    for (l = kids; l; l = l->next)
+    {
+        w = l->data;
+        cat = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), PREF_CAT_KEY)) - 1;
+        if (cat <= PREF_CAT_MISC)
+            continue;
+        g_object_ref(w);
+        gtk_container_remove(GTK_CONTAINER(misc), w);
+        gtk_box_pack_start(GTK_BOX(content[cat]), w, FALSE, FALSE, 0);
+        g_object_unref(w);
+    }
+    g_list_free(kids);
+    /* the font first, then the rest of the labels' options */
+    if ((w = GTK_WIDGET(gtk_builder_get_object(builder, "show_full_names")))
+        && gtk_widget_get_parent(w) == content[PREF_CAT_LABELS])
+        gtk_box_reorder_child(GTK_BOX(content[PREF_CAT_LABELS]), w, 1);
+
+    if ((w = pref_find_heading(icon_section)))
+        pref_style_heading(w, _("Icons"));
+    if ((w = pref_find_heading(misc_section)))
+        pref_style_heading(w, _("Miscellaneous User Interface"));
+    gtk_widget_set_margin_top(misc_section, 8);
+
+    w = gtk_widget_get_toplevel(page);
+    g_signal_connect(w, "style-updated", G_CALLBACK(pref_update_heading_color), NULL);
+    pref_update_heading_color(w);
+}
+
 static GtkSizeGroup* font_label_group = NULL; /* aligns the two font rows; only used while the dialog is built */
 
 static void init_view_font_row(GtkBuilder* builder)
@@ -816,6 +1023,10 @@ static void init_view_font_row(GtkBuilder* builder)
         g_warning("pref: no place found for the file view font option");
         return;
     }
+
+    pref_set_category(builder, "shadow_hidden", PREF_CAT_ICONS);
+    pref_set_category(builder, "show_full_names", PREF_CAT_LABELS);
+    pref_group(box, PREF_CAT_MISC);
 
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new_with_mnemonic(_("File view _font:"));
@@ -848,6 +1059,7 @@ static void init_view_font_row(GtkBuilder* builder)
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
+    pref_group(box, PREF_CAT_LABELS);
 }
 /* Font of the side pane labels (places and directory tree), the row below the
  * file view font. Same as above, for app_config->side_pane_font. */
@@ -1298,6 +1510,7 @@ static void init_search_strip_width_row(GtkBuilder* builder)
     gtk_widget_set_margin_top(row, 3);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
+    pref_group(box, PREF_CAT_MISC);
 }
 
 /* "Rubber band autoscroll speed: [30] pixels per second" (0: none) */
@@ -2336,6 +2549,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
 
+    pref_group(box, PREF_CAT_MENUS);
+
     /* status bar font */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new_with_mnemonic(_("Status _bar font:"));
@@ -2377,6 +2592,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
+
+    pref_group(box, PREF_CAT_STATUS);
 
     /* font of the location bar */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -2440,6 +2657,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
+
+    pref_group(box, PREF_CAT_TOOLBAR);
 
     /* font of the tab labels */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -2564,6 +2783,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
 
+    pref_group(box, PREF_CAT_TABS);
+
     /* font of the right click menu of the file view */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new_with_mnemonic(_("_Right click menu font:"));
@@ -2606,6 +2827,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
 
+    pref_group(box, PREF_CAT_MENUS);
+
     /* size of the toolbar icons (new tab, back, up, go, ...) and of the S/M/L/H buttons */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new_with_mnemonic(_("_Toolbar icon size (px):"));
@@ -2620,6 +2843,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
+
+    pref_group(box, PREF_CAT_TOOLBAR);
 
     /* icon sizes of the four size buttons in the toolbar */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -2642,6 +2867,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
 
     add_view_gap_row(box, _("Extra space between _columns (px):"), &fm_view_column_gap);
     add_view_gap_row(box, _("Extra space between ro_ws (px):"), &fm_view_row_gap);
+
+    pref_group(box, PREF_CAT_ICONS);
 
     check = gtk_check_button_new_with_mnemonic(_("Extra _video information labels"));
     gtk_widget_set_tooltip_text(check, _("On wide video thumbnails, show the episode number "
@@ -2672,6 +2899,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     g_signal_connect(check, "toggled", G_CALLBACK(on_video_labels_toggled), row);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
+
+    pref_group(box, PREF_CAT_LABELS);
 
     check = gtk_check_button_new_with_mnemonic(_("Make icons s_quare"));
     gtk_widget_set_tooltip_text(check, _("Every icon and thumbnail is drawn on a square "
@@ -2714,6 +2943,8 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_widget_show(square_rows);
     gtk_widget_show_all(row);
     g_signal_connect(check, "toggled", G_CALLBACK(on_square_icons_toggled), square_rows);
+
+    pref_group(box, PREF_CAT_ICONS);
 
     label_check = gtk_check_button_new_with_mnemonic(_("_Icon label background"));
     gtk_widget_set_tooltip_text(label_check, _("Show a background under the label of every icon, "
@@ -2770,6 +3001,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(box), label_rows, FALSE, FALSE, 0);
     gtk_widget_show_all(label_rows);
     g_signal_connect(label_check, "toggled", G_CALLBACK(on_icon_label_bg_toggled), label_rows);
+    pref_group(box, PREF_CAT_LABELS);
 }
 
 static void init_side_font_row(GtkBuilder* builder)
@@ -2881,6 +3113,7 @@ static void init_side_font_row(GtkBuilder* builder)
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
+    pref_group(box, PREF_CAT_SIDE);
 }
 
 /* Label color of cut files (Display tab): files that were cut (Ctrl+X, Cut in
@@ -2953,6 +3186,7 @@ static void init_cut_color_row(GtkBuilder* builder)
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
+    pref_group(box, PREF_CAT_LABELS);
 }
 
 /* ---- Themes tab: bundled themes, System, installed GTK3 themes ----
@@ -4414,6 +4648,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         init_classic_context_menu_row(builder);
         init_sel_size_staged_row(builder);
         init_status_and_zoom_rows(builder);
+        pref_categorize_display(builder); /* after every Display row is made */
 
         /* 'Layout' tab */
         INIT_BOOL(builder, FmAppConfig, hide_close_btn, NULL);
