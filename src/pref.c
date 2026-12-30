@@ -949,6 +949,8 @@ extern gint fm_tab_pad_top;
 extern gint fm_tab_pad_bottom;
 extern gint fm_tab_close_pad_left;
 extern gint fm_menu_item_gap;
+extern gint fm_menubar_pad_top, fm_menubar_pad_bottom;
+extern gint fm_menubar_pad_left, fm_menubar_pad_right;
 extern gint fm_mark_strip_width;
 extern char* fm_location_font;
 extern gint fm_toolbar_icon_size;
@@ -1944,6 +1946,13 @@ static void on_menu_item_gap_set(GtkSpinButton* spin, gpointer unused)
     fm_config_emit_changed(fm_config, "ctxmenu_style");
 }
 
+/* room around the menu bar titles: the spin button carries the variable */
+static void on_menubar_pad_set(GtkSpinButton* spin, gint* pad)
+{
+    *pad = gtk_spin_button_get_value_as_int(spin);
+    fm_config_emit_changed(fm_config, "menubar_style");
+}
+
 /* width of the color strips in View > Marks */
 static void on_mark_strip_width_set(GtkSpinButton* spin, gpointer unused)
 {
@@ -2250,6 +2259,83 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
 
+    /* room around each title of the menu bar */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new(_("Menu bar top padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(0, 30, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_menubar_pad_top);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room above the text of each title of the menu bar"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_menubar_pad_set),
+                     &fm_menubar_pad_top);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new(_("Menu bar bottom padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(0, 30, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_menubar_pad_bottom);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room below the text of each title of the menu bar"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_menubar_pad_set),
+                     &fm_menubar_pad_bottom);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new(_("Menu bar left padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(0, 30, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_menubar_pad_left);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room to the left of the text of each title of the menu bar"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_menubar_pad_set),
+                     &fm_menubar_pad_left);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new(_("Menu bar right padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(0, 30, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_menubar_pad_right);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room to the right of the text of each title of the menu bar"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_menubar_pad_set),
+                     &fm_menubar_pad_right);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    /* space between the entries of the popup menus */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Space between _menu entries (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(0, 20, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_menu_item_gap);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("The room above and below the text of each entry of the menus of the menu bar "
+                                       "and of the right click menu, in total"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_menu_item_gap_set), NULL);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
     /* status bar font */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new_with_mnemonic(_("Status _bar font:"));
@@ -2501,22 +2587,6 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), btn, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
-    gtk_widget_set_margin_top(row, 6);
-    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
-    gtk_widget_show_all(row);
-
-    /* space between the entries of the popup menus */
-    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    label = gtk_label_new_with_mnemonic(_("Space between _menu entries (px):"));
-    gtk_widget_set_halign(label, GTK_ALIGN_START);
-    btn = gtk_spin_button_new_with_range(0, 20, 1);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_menu_item_gap);
-    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
-    gtk_widget_set_tooltip_text(btn, _("The room above and below the text of each entry of the menus of the menu bar "
-                                       "and of the right click menu, in total"));
-    g_signal_connect(btn, "value-changed", G_CALLBACK(on_menu_item_gap_set), NULL);
-    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
     gtk_widget_set_margin_top(row, 6);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);

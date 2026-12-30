@@ -68,6 +68,8 @@ extern gint fm_tab_pad_top;
 extern gint fm_tab_pad_bottom;
 extern gint fm_tab_close_pad_left;
 extern gint fm_menu_item_gap; /* app-config.c: Preferences > Display */
+extern gint fm_menubar_pad_top, fm_menubar_pad_bottom; /* the same */
+extern gint fm_menubar_pad_left, fm_menubar_pad_right;
 extern gint fm_mark_strip_width; /* app-config.c: Preferences > Display */
 extern char* fm_location_font;
 extern gint fm_toolbar_icon_size;
@@ -1272,7 +1274,7 @@ static void statusbar_apply_height(FmMainWin *win)
 /* ---- menu bar: font of the titles and as little space around them as possible ----
  *
  * Only the titles of the bar are matched; the popup menus are windows of their
- * own and are not touched. The bar gets 2px above and below the text. */
+ * own and are not touched. The room around each title is set in Preferences > Display. */
 static GtkCssProvider *menubar_provider = NULL;
 
 /* ---- compact menus: the menus of the menu bar and the right click menu of the file view ----
@@ -1592,8 +1594,10 @@ static void menubar_style_reload(void)
                           "  min-height: 0px;"
                           "}"
                           "menubar > menuitem {"
-                          "  padding-top: 2px;"
-                          "  padding-bottom: 2px;"
+                          "  padding: %dpx %dpx %dpx %dpx;"
+                          "  margin-left: 0px;"
+                          "  margin-right: 0px;"
+                          "  min-width: 0px;"
                           "  margin-top: 0px;"
                           "  margin-bottom: 0px;"
                           "  border-top-width: 0px;"
@@ -1615,7 +1619,10 @@ static void menubar_style_reload(void)
                           ".fm-menubar-menu menuitem label {"
                           "%s"
                           "}"
-                          "%s", font, font, font, compact);
+                          "%s",
+                          fm_menubar_pad_top, fm_menubar_pad_right,
+                          fm_menubar_pad_bottom, fm_menubar_pad_left,
+                          font, font, font, compact);
     css_provider_load_cached(menubar_provider, &loaded, css);
     g_free(css);
     g_free(compact);
