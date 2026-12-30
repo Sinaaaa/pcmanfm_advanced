@@ -1456,7 +1456,7 @@ static void menu_fit_toggle_column(GtkWidget *menu)
     GList *kids, *l;
     int menu_min, menu_nat, widest = 0, keys = 0, toggle, old;
     gboolean was_visible = gtk_widget_get_visible(menu);
-    gboolean first = !g_object_get_data(G_OBJECT(menu), "fm-fit-measured");
+    gboolean fresh = !gtk_widget_get_mapped(menu); /* not on screen: about to open */
     char name[24];
 
     if (g_object_get_data(G_OBJECT(menu), "fm-fit-busy")) /* our own show below */
@@ -1467,26 +1467,17 @@ static void menu_fit_toggle_column(GtkWidget *menu)
         g_object_set_data(G_OBJECT(menu), "fm-fit-busy", GINT_TO_POINTER(1));
         gtk_widget_show(menu);
     }
-    if (first)
+    if (fresh)
     {
-        /* The class that makes the menu compact was only just put on it
-         * (menubar_tag_menu(), on the "select" of its title), and the
-         * size the entries ask for is still the one from before it: the
-         * theme's padding and font, cached. Measuring that, and GTK
-         * sizing the window of the menu from it as it opens, gives a
-         * window as tall and as wide as the uncompacted menu, with the
-         * entries, compact by then, at its top and the rest empty. It
-         * found itself on the next opening, when the cache was the
-         * compact one. So the first time a menu is measured, throw the
-         * cached sizes away first, the labels' too, they cache theirs
-         * on their own: what is measured below, and the height after
-         * it, is then the compact size. Menus with a column of check
-         * marks did this already, below, when their fm-fit class
-         * changed; the ones without (Bookmarks, File, Go, Help) never
-         * did, their toggle staying 0. */
-        g_object_set_data(G_OBJECT(menu), "fm-fit-measured",
-                          GINT_TO_POINTER(1));
-        /* Realize it first: measured unrealized, the entries still ask
+        /* A menu that is not on screen keeps the sizes it last asked
+         * for, its entries and their labels too, while the style under
+         * them changes: the compact class on a first opening, later the
+         * space between entries, a font or the theme. Its window would
+         * be sized from that old cache, leaving empty room at the end,
+         * or scroll arrows, until the next opening. So throw the cached
+         * sizes away each time it is about to open: what is measured
+         * below, and the height after it, is then the current size.
+         * Realize it first: measured unrealized, the entries still ask
          * for the theme's size, reset_style and queue_resize
          * notwithstanding, and GTK only realizes the menu inside the
          * popup, after this measurement has filled the cache that the
@@ -1543,7 +1534,7 @@ static void menu_fit_toggle_column(GtkWidget *menu)
         }
         g_list_free(kids);
     }
-    if (first)
+    if (fresh)
     {
         /* and the height, which nothing above asks for: the window is
          * sized from it as the menu opens, from the cache if there is
