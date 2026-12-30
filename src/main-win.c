@@ -62,6 +62,11 @@ extern gint fm_statusbar_height;
 extern char* fm_menubar_font;
 extern char* fm_tabs_font;
 extern gint fm_tab_height;
+extern gint fm_tab_pad_left; /* app-config.c: Preferences > Display */
+extern gint fm_tab_pad_right;
+extern gint fm_tab_pad_top;
+extern gint fm_tab_pad_bottom;
+extern gint fm_tab_close_pad_left;
 extern gint fm_menu_item_gap; /* app-config.c: Preferences > Display */
 extern gint fm_mark_strip_width; /* app-config.c: Preferences > Display */
 extern char* fm_location_font;
@@ -2196,11 +2201,12 @@ static void find_popup_hook_install(void)
  * copied by name. No line under the active tab, and a hovered inactive
  * tab keeps its line in the theme's selection color muted toward the
  * background. The notebook's style-updated signal reloads this, so a
- * theme change re-copies the highlight colors. The side padding and
- * margins of the checked tab are likewise read and given to every
- * tab: the Breeze themes give the unchecked ones more of both, so
- * their background sits further inside the tab than the selected
- * one's does. */
+ * theme change re-copies the highlight colors. The side padding of
+ * the handles is the two settings in Preferences > Display, the
+ * themes giving far more of it than is wanted. The close button of
+ * a tab is a plain X in the tab label font (tab_close_x_setup()),
+ * with the menu's normal background behind it while it is hovered,
+ * a small rectangle only. */
 static GtkCssProvider *tabs_provider = NULL;
 
 /* The background of @ctx painted as the theme would, color or image,
@@ -2251,7 +2257,8 @@ static char *tabs_rendered_bg(GtkStyleContext *ctx, GtkStateFlags state)
  * the background class on the menu: themes style .background with
  * @theme_bg_color and a class outranks their menu rule. Both
  * strings are freed by the caller. */
-static void tabs_menu_colors(FmMainWin *win, char **bg, char **fg)
+static void tabs_menu_colors(FmMainWin *win, char **bg, char **fg,
+                             char **surface)
 {
     GtkWidget *menu = win ? g_object_get_data(G_OBJECT(win), "fm-ctx-menu")
                           : NULL;
@@ -2262,13 +2269,23 @@ static void tabs_menu_colors(FmMainWin *win, char **bg, char **fg)
 
     *bg = NULL;
     *fg = NULL;
+    *surface = NULL;
     if (menu && GTK_IS_MENU(menu))
     {
         GList *children, *l;
+        GtkStyleContext *menu_ctx = gtk_widget_get_style_context(menu);
 
         /* the class ctx_tag_menu() puts on it when it is shown */
-        gtk_style_context_add_class(gtk_widget_get_style_context(menu),
-                                    "fm-ctx-menu");
+        gtk_style_context_add_class(menu_ctx, "fm-ctx-menu");
+        /* the menu's normal background, behind its entries: the
+         * hover rectangle of the close X of a tab */
+        gtk_style_context_get_background_color(menu_ctx,
+                                               GTK_STATE_FLAG_NORMAL,
+                                               &color);
+        if (color.alpha > 0.0)
+            *surface = gdk_rgba_to_string(&color);
+        else
+            *surface = tabs_rendered_bg(menu_ctx, GTK_STATE_FLAG_NORMAL);
         children = gtk_container_get_children(GTK_CONTAINER(menu));
         for (l = children; l && !*bg; l = l->next)
             if (GTK_IS_MENU_ITEM(l->data))
@@ -2295,7 +2312,7 @@ static void tabs_menu_colors(FmMainWin *win, char **bg, char **fg)
             }
         g_list_free(children);
     }
-    if (!*bg || !*fg)
+    if (!*bg || !*fg || !*surface)
     {
         GtkWidgetPath *path = gtk_widget_path_new();
         GtkStyleContext *ctx = gtk_style_context_new();
@@ -2309,9 +2326,20 @@ static void tabs_menu_colors(FmMainWin *win, char **bg, char **fg)
         gtk_widget_path_iter_add_class(path, -1, "menu");
         gtk_widget_path_iter_add_class(path, -1, "context-menu");
         gtk_widget_path_iter_add_class(path, -1, "fm-ctx-menu");
+        gtk_style_context_set_screen(ctx, gdk_screen_get_default());
+        gtk_style_context_set_path(ctx, path);
+        if (!*surface)
+        {
+            gtk_style_context_get_background_color(ctx,
+                                                   GTK_STATE_FLAG_NORMAL,
+                                                   &color);
+            if (color.alpha > 0.0)
+                *surface = gdk_rgba_to_string(&color);
+            else
+                *surface = tabs_rendered_bg(ctx, GTK_STATE_FLAG_NORMAL);
+        }
         gtk_widget_path_append_type(path, GTK_TYPE_MENU_ITEM);
         gtk_widget_path_iter_set_object_name(path, -1, "menuitem");
-        gtk_style_context_set_screen(ctx, gdk_screen_get_default());
         gtk_style_context_set_path(ctx, path);
         for (i = 0; i < G_N_ELEMENTS(states) && !*bg; i++)
         {
@@ -2335,67 +2363,78 @@ static void tabs_menu_colors(FmMainWin *win, char **bg, char **fg)
         *bg = g_strdup("@theme_selected_bg_color");
     if (!*fg)
         *fg = g_strdup("@theme_selected_fg_color");
+    if (!*surface)
+        *surface = g_strdup("@theme_bg_color");
 }
 
-/* The side padding and margins the theme gives the checked tab, as
- * a rule giving them to every tab, or an empty string when there is
- * no notebook to read them from. A tab node is built under the real
- * notebook the way GTK presents it (header, then tabs, then the tab
- * itself in the checked state) and its spacing is read from that.
- * Freed by the caller. */
-static char *tabs_checked_spacing(FmMainWin *win)
+/* The theme's own red, for the close X while it is hovered: the
+ * error color the theme defines, or its destructive color, looked
+ * up by name. A theme with neither gives "inherit", the X keeps
+ * its normal color rather than one chosen here. Freed by the
+ * caller. */
+static char *tabs_error_color(FmMainWin *win)
 {
-    GtkWidget *notebook = win ? GTK_WIDGET(win->notebook) : NULL;
-    GtkWidgetPath *path;
-    GtkStyleContext *ctx;
-    GtkBorder padding, margin;
-    char *css;
+    static const char *names[] = { "error_color", "destructive_color" };
+    GtkStyleContext *ctx = win && win->notebook
+        ? gtk_widget_get_style_context(GTK_WIDGET(win->notebook)) : NULL;
+    GdkRGBA color;
+    guint i;
 
-    if (!notebook)
-        return g_strdup("");
-    path = gtk_widget_path_copy(gtk_widget_get_path(notebook));
-    gtk_widget_path_append_type(path, G_TYPE_NONE);
-    gtk_widget_path_iter_set_object_name(path, -1, "header");
-    gtk_widget_path_iter_add_class(path, -1, "top");
-    gtk_widget_path_append_type(path, G_TYPE_NONE);
-    gtk_widget_path_iter_set_object_name(path, -1, "tabs");
-    gtk_widget_path_append_type(path, G_TYPE_NONE);
-    gtk_widget_path_iter_set_object_name(path, -1, "tab");
-    gtk_widget_path_iter_set_state(path, -1, GTK_STATE_FLAG_CHECKED);
-    ctx = gtk_style_context_new();
-    gtk_style_context_set_screen(ctx, gtk_widget_get_screen(notebook));
-    gtk_style_context_set_path(ctx, path);
-    gtk_style_context_set_parent(ctx,
-                                 gtk_widget_get_style_context(notebook));
-    gtk_style_context_get_padding(ctx, GTK_STATE_FLAG_CHECKED, &padding);
-    gtk_style_context_get_margin(ctx, GTK_STATE_FLAG_CHECKED, &margin);
-    css = g_strdup_printf(".fm-main-tabs tab {"
-                          "  padding-left: %dpx;"
-                          "  padding-right: %dpx;"
-                          "  margin-left: %dpx;"
-                          "  margin-right: %dpx;"
-                          "}",
-                          padding.left, padding.right,
-                          margin.left, margin.right);
-    g_object_unref(ctx);
-    gtk_widget_path_unref(path);
-    return css;
+    if (ctx)
+        for (i = 0; i < G_N_ELEMENTS(names); i++)
+            if (gtk_style_context_lookup_color(ctx, names[i], &color)
+                && color.alpha > 0.0)
+                return gdk_rgba_to_string(&color);
+    return g_strdup("inherit");
+}
+
+/* The padding of the tab handles, from Preferences > Display, as a
+ * rule for every tab. CSS padding cannot be negative, so a
+ * negative setting is written as a negative margin, pulling that
+ * edge in past where 0 stops. The margins and padding the theme
+ * puts on the box and the labels inside the tab are taken away
+ * with it, so the four settings are the whole room around the
+ * label and the X. Freed by the caller. */
+static char *tabs_side_spacing(void)
+{
+    return g_strdup_printf(".fm-main-tabs tab {"
+                           "  padding-left: %dpx;"
+                           "  padding-right: %dpx;"
+                           "  padding-top: %dpx;"
+                           "  padding-bottom: %dpx;"
+                           "  margin-left: %dpx;"
+                           "  margin-right: %dpx;"
+                           "  margin-top: %dpx;"
+                           "  margin-bottom: %dpx;"
+                           "}"
+                           ".fm-main-tabs tab box,"
+                           ".fm-main-tabs tab label {"
+                           "  margin: 0px;"
+                           "  padding: 0px;"
+                           "  min-width: 0px;"
+                           "}",
+                           MAX(0, fm_tab_pad_left),
+                           MAX(0, fm_tab_pad_right),
+                           MAX(0, fm_tab_pad_top),
+                           MAX(0, fm_tab_pad_bottom),
+                           MIN(0, fm_tab_pad_left),
+                           MIN(0, fm_tab_pad_right),
+                           MIN(0, fm_tab_pad_top),
+                           MIN(0, fm_tab_pad_bottom));
 }
 
 static void tabs_style_reload(FmMainWin *win)
 {
     static char *loaded = NULL; /* the CSS the provider already carries */
-    char *font, *height = NULL, *css, *menu_bg, *menu_fg, *spacing;
+    char *font, *height = NULL, *css, *menu_bg, *menu_fg, *menu_surface,
+         *error_color, *spacing;
+    int tab_overlap = 2; /* how far the checked tab extends past the rest */
 
     if (!tabs_provider)
         return;
     font = font_to_css(fm_tabs_font, 0, TRUE); /* no font set: the theme's */
     if (fm_tab_height > 0)
         height = g_strdup_printf(".fm-main-tabs tab {"
-                                 "  padding-top: 0px;"
-                                 "  padding-bottom: 0px;"
-                                 "  margin-top: 0px;"
-                                 "  margin-bottom: 0px;"
                                  "  min-height: %dpx;"
                                  "}"
                                  ".fm-main-tabs tab button {"
@@ -2403,25 +2442,36 @@ static void tabs_style_reload(FmMainWin *win)
                                  "  margin: 0px;"
                                  "  min-width: 0px;"
                                  "  min-height: 0px;"
-                                 "}", fm_tab_height);
-    tabs_menu_colors(win, &menu_bg, &menu_fg);
-    spacing = tabs_checked_spacing(win);
+                                 "}",
+                                 MAX(0, fm_tab_height
+                                        - MAX(0, fm_tab_pad_top)
+                                        - MAX(0, fm_tab_pad_bottom)));
+    tabs_menu_colors(win, &menu_bg, &menu_fg, &menu_surface);
+    error_color = tabs_error_color(win);
+    if (win && win->notebook)
+        gtk_widget_style_get(GTK_WIDGET(win->notebook),
+                             "tab-overlap", &tab_overlap, NULL);
+    tab_overlap = CLAMP(tab_overlap, 0, 10);
+    spacing = tabs_side_spacing();
     css = g_strdup_printf(".fm-main-tabs tab, .fm-main-tabs tab label {%s}%s%s"
                           ".fm-main-tabs tab {"
                           "  box-shadow: none;"
-                          "  border-bottom-color: transparent;"
+                          "  border-width: 0px;"
+                          "  min-width: 0px;"
                           "}"
                           ".fm-main-tabs tab:hover:not(:checked) {"
-                          "  border-bottom-color: mix(@theme_selected_bg_color, @theme_bg_color, 0.4);"
                           "  box-shadow: inset 0 -3px mix(@theme_selected_bg_color, @theme_bg_color, 0.4);"
                           "}"
                           ".fm-main-tabs tab:checked {"
-                          "  background-color: %s;"
-                          "  background-image: none;"
+                          "  background-color: transparent;"
+                          "  background-image: linear-gradient(to bottom, %s, %s);"
+                          "  background-size: 100%% calc(100%% - %dpx);"
+                          "  background-repeat: no-repeat;"
+                          "  background-position: top left;"
+                          "  background-origin: border-box;"
+                          "  background-clip: border-box;"
                           "  color: %s;"
-                          "  border-color: alpha(@theme_fg_color, 0.2);"
-                          "  border-bottom-color: %s;"
-                          "  box-shadow: none;"
+                          "  box-shadow: inset 0 1px alpha(@theme_fg_color, 0.2);"
                           "}"
                           ".fm-main-tabs tab:checked label,"
                           ".fm-main-tabs tab:checked box {"
@@ -2436,9 +2486,40 @@ static void tabs_style_reload(FmMainWin *win)
                           "  background-image: none;"
                           "  box-shadow: none;"
                           "  border-color: transparent;"
+                          "}"
+                          ".fm-main-tabs tab button.fm-tab-close {"
+                          "  color: inherit;"
+                          "  background-color: transparent;"
+                          "  background-image: none;"
+                          "  box-shadow: none;"
+                          "  border-width: 0px;"
+                          "  border-radius: 0px;"
+                          "  padding: 0px;"
+                          "  padding-left: %dpx;"
+                          "  margin: 0px;"
+                          "  margin-left: %dpx;"
+                          "  min-width: 0px;"
+                          "  min-height: 0px;"
+                          "}"
+                          ".fm-main-tabs tab button.fm-tab-close label {"
+                          "  font-size: calc(1em - 2px);"
+                          "  color: inherit;"
+                          "  background-color: transparent;"
+                          "  padding: 0px;"
+                          "  margin: 0px;"
+                          "  min-width: 0px;"
+                          "  min-height: 0px;"
+                          "}"
+                          ".fm-main-tabs tab button.fm-tab-close:hover {"
+                          "  color: %s;"
+                          "  background-color: transparent;"
+                          "  background-image: none;"
+                          "  box-shadow: none;"
                           "}",
                           font, height ? height : "", spacing,
-                          menu_bg, menu_fg, menu_bg);
+                          menu_bg, menu_bg, tab_overlap,
+                          menu_fg, MAX(0, fm_tab_close_pad_left),
+                          MIN(0, fm_tab_close_pad_left), error_color);
     css_provider_load_cached(tabs_provider, &loaded, css);
     g_free(css);
     g_free(font);
@@ -2446,6 +2527,8 @@ static void tabs_style_reload(FmMainWin *win)
     g_free(spacing);
     g_free(menu_bg);
     g_free(menu_fg);
+    g_free(menu_surface);
+    g_free(error_color);
 }
 
 static void on_tabs_notebook_style_updated(GtkWidget *notebook,
@@ -6299,6 +6382,101 @@ static void tab_label_report_pointer(GtkWidget* w)
     g_signal_connect(w, "leave-notify-event", G_CALLBACK(on_tab_label_crossing), NULL);
 }
 
+/* No location string popup on a tab handle. Libfm sets that
+ * tooltip on the label inside the handle and sets it again when
+ * the folder changes, and setting a tooltip text turns
+ * has-tooltip back on, so turn it back off whenever that
+ * happens. */
+static void on_tab_tooltip_has_notify(GObject* obj, GParamSpec* pspec,
+                                      gpointer data)
+{
+    (void)pspec;
+    (void)data;
+    if (gtk_widget_get_has_tooltip(GTK_WIDGET(obj)))
+        gtk_widget_set_has_tooltip(GTK_WIDGET(obj), FALSE);
+}
+
+static void tab_label_no_tooltip(FmTabLabel* label)
+{
+    GtkWidget* widgets[] = { GTK_WIDGET(label->label),
+                             GTK_WIDGET(label) };
+    guint i;
+
+    /* libfm's own query-tooltip handler on the label */
+    g_signal_handlers_disconnect_matched(
+        label->label, G_SIGNAL_MATCH_ID,
+        g_signal_lookup("query-tooltip", GTK_TYPE_WIDGET),
+        0, NULL, NULL, NULL);
+    for (i = 0; i < G_N_ELEMENTS(widgets); i++)
+    {
+        g_signal_connect(widgets[i], "notify::has-tooltip",
+                         G_CALLBACK(on_tab_tooltip_has_notify), NULL);
+        gtk_widget_set_tooltip_text(widgets[i], NULL);
+        gtk_widget_set_has_tooltip(widgets[i], FALSE);
+    }
+}
+
+/* The close button of a tab handle is libfm's, with a bitmap icon
+ * from the host theme. Replace it with a plain X, centered in the
+ * button: the tab CSS gives every label in a tab the tab label
+ * font, this one included, and the fm-tab-close class gives it its
+ * tight padding and its hover rectangle (tabs_style_reload()). */
+static void tab_close_x_setup(GtkWidget* btn)
+{
+    GtkWidget* child = gtk_bin_get_child(GTK_BIN(btn));
+    GtkWidget* x;
+
+    gtk_style_context_add_class(gtk_widget_get_style_context(btn),
+                                "fm-tab-close");
+    gtk_widget_set_tooltip_text(btn, NULL); /* no text popup on the X */
+    gtk_widget_set_has_tooltip(btn, FALSE);
+    /* libfm's style-set handler sizes the button for an icon
+     * again on every style change; without it the clear below
+     * sticks and the button is as wide as the X */
+    g_signal_handlers_disconnect_matched(
+        btn, G_SIGNAL_MATCH_ID,
+        g_signal_lookup("style-set", GTK_TYPE_WIDGET),
+        0, NULL, NULL, NULL);
+    gtk_widget_set_size_request(btn, -1, -1);
+    gtk_widget_set_hexpand(btn, FALSE);
+    /* libfm packs the label with 4px of padding on both sides:
+     * none of it, for the label or the button, and no spacing */
+    if (GTK_IS_BOX(gtk_widget_get_parent(btn)))
+    {
+        GtkBox* box = GTK_BOX(gtk_widget_get_parent(btn));
+        GList* children = gtk_container_get_children(GTK_CONTAINER(box));
+        GList* l;
+
+        gtk_box_set_spacing(box, 0);
+        for (l = children; l; l = l->next)
+            gtk_box_set_child_packing(box, GTK_WIDGET(l->data),
+                                      FALSE, FALSE, 0,
+                                      l->data == btn ? GTK_PACK_END
+                                                     : GTK_PACK_START);
+        g_list_free(children);
+    }
+    if (child && GTK_IS_LABEL(child)
+        && g_strcmp0(gtk_label_get_text(GTK_LABEL(child)), "X") == 0)
+        return; /* already done */
+    if (child)
+        gtk_container_remove(GTK_CONTAINER(btn), child);
+    x = gtk_label_new("X");
+    gtk_label_set_xalign(GTK_LABEL(x), 0.5);
+    gtk_label_set_yalign(GTK_LABEL(x), 0.5);
+    gtk_widget_set_halign(x, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(x, GTK_ALIGN_CENTER);
+    gtk_container_add(GTK_CONTAINER(btn), x);
+    gtk_widget_show(x);
+    gtk_button_set_relief(GTK_BUTTON(btn), GTK_RELIEF_NONE);
+    gtk_widget_set_focus_on_click(btn, FALSE);
+    gtk_widget_set_halign(btn, GTK_ALIGN_END);
+    gtk_widget_set_valign(btn, GTK_ALIGN_CENTER);
+    /* the box holding the label and this button, whatever it is:
+     * no spacing of its own between the string and the X */
+    if (GTK_IS_BOX(gtk_widget_get_parent(btn)))
+        gtk_box_set_spacing(GTK_BOX(gtk_widget_get_parent(btn)), 0);
+}
+
 static gboolean on_tab_label_button_pressed(GtkWidget* tab_label, GdkEventButton* evt, FmTabPage* tab_page)
 {
     if(evt->button == 2) /* middle click */
@@ -6364,6 +6542,13 @@ gint fm_main_win_add_tab(FmMainWin* win, FmPath* path)
 
     g_signal_connect(folder_view, "key-press-event", G_CALLBACK(on_view_key_press_event), win);
 
+    tab_close_x_setup(GTK_WIDGET(label->close_btn));
+    tab_label_no_tooltip(label); /* no location string popup */
+    /* the text centered in the handle, the hover underline being
+     * an overlay that reserves no room of its own */
+    gtk_label_set_yalign(label->label, 0.5);
+    gtk_widget_set_valign(GTK_WIDGET(label->label), GTK_ALIGN_CENTER);
+    gtk_widget_set_hexpand(GTK_WIDGET(label->label), FALSE);
     g_signal_connect_swapped(label->close_btn, "clicked", G_CALLBACK(gtk_widget_destroy), page);
     g_signal_connect(label, "button-press-event", G_CALLBACK(on_tab_label_button_pressed), page);
     tab_label_report_pointer(GTK_WIDGET(label));

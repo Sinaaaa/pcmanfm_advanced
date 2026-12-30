@@ -943,6 +943,11 @@ extern char* fm_tabs_font;
 extern char* fm_ctxmenu_font;
 extern const int fm_ctxmenu_default_pt;
 extern gint fm_tab_height;
+extern gint fm_tab_pad_left;
+extern gint fm_tab_pad_right;
+extern gint fm_tab_pad_top;
+extern gint fm_tab_pad_bottom;
+extern gint fm_tab_close_pad_left;
 extern gint fm_menu_item_gap;
 extern gint fm_mark_strip_width;
 extern char* fm_location_font;
@@ -1951,6 +1956,13 @@ static void on_tab_height_set(GtkSpinButton* spin, gpointer unused)
     fm_config_emit_changed(fm_config, "tabs_style");
 }
 
+/* side padding of the tab handles: the spin button carries the variable */
+static void on_tab_pad_set(GtkSpinButton* spin, gint* pad)
+{
+    *pad = gtk_spin_button_get_value_as_int(spin);
+    fm_config_emit_changed(fm_config, "tabs_style");
+}
+
 static void on_toolbar_icon_size_set(GtkSpinButton* spin, gpointer unused)
 {
     fm_toolbar_icon_size = gtk_spin_button_get_value_as_int(spin);
@@ -2370,6 +2382,102 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     gtk_widget_show_all(row);
 
+    /* padding of the tab handles */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Tab _left padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(-10, 30, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_tab_pad_left);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room between the left edge of a tab and its label; negative pulls the edge in"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_tab_pad_set),
+                     &fm_tab_pad_left);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Tab _right padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(-10, 30, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_tab_pad_right);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room between the close X of a tab and its right edge; negative pulls the edge in"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_tab_pad_set),
+                     &fm_tab_pad_right);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Tab _close button left padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(-10, 30, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_tab_close_pad_left);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room between the label of a tab and its close X; negative pulls the X in"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_tab_pad_set),
+                     &fm_tab_close_pad_left);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Tab _top padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(-10, 30, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_tab_pad_top);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room above the label of a tab; negative pulls the edge in"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_tab_pad_set),
+                     &fm_tab_pad_top);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Tab _bottom padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(-10, 30, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_tab_pad_bottom);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room below the label of a tab; negative pulls the edge in"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_tab_pad_set),
+                     &fm_tab_pad_bottom);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    /* height of the tabs */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Tab _height (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(0, 100, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_tab_height);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("0: the height of the theme"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_tab_height_set), NULL);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
     /* font of the right click menu of the file view */
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new_with_mnemonic(_("_Right click menu font:"));
@@ -2422,21 +2530,6 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
     gtk_widget_set_tooltip_text(btn, _("Width of the color strips in View > Marks and in the file view's right-click menu"));
     g_signal_connect(btn, "value-changed", G_CALLBACK(on_mark_strip_width_set), NULL);
-    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
-    gtk_widget_set_margin_top(row, 6);
-    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
-    gtk_widget_show_all(row);
-
-    /* height of the tabs */
-    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    label = gtk_label_new_with_mnemonic(_("Tab _height (px):"));
-    gtk_widget_set_halign(label, GTK_ALIGN_START);
-    btn = gtk_spin_button_new_with_range(0, 100, 1);
-    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_tab_height);
-    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
-    gtk_widget_set_tooltip_text(btn, _("0: the height of the theme"));
-    g_signal_connect(btn, "value-changed", G_CALLBACK(on_tab_height_set), NULL);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
     gtk_widget_set_margin_top(row, 6);

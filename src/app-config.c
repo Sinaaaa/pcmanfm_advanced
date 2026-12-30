@@ -117,6 +117,11 @@ char* fm_tabs_font = NULL; /* font of the tab labels; NULL = the theme's */
 gint fm_menu_item_gap = 2; /* space between the entries of the popup menus, in pixels (main-win.c) */
 gint fm_mark_strip_width = 132; /* width of the color strips in View > Marks, in pixels (main-win.c) */
 gint fm_tab_height = 0; /* height of the tabs in pixels; 0 = the theme's */
+gint fm_tab_pad_left = 6; /* padding of the tab handles in pixels (main-win.c) */
+gint fm_tab_pad_right = 3;
+gint fm_tab_pad_top = 2;
+gint fm_tab_pad_bottom = 2;
+gint fm_tab_close_pad_left = 0; /* room between a tab label and its close X */
 char* fm_ctxmenu_font = NULL; /* font of the right click menu of the file view; NULL = the theme's font, at fm_ctxmenu_default_pt */
 const int fm_ctxmenu_default_pt = 8; /* the size of that menu while no font is chosen */
 char* fm_menubar_font = NULL; /* font of the menu titles (File, Edit, ...); NULL = the theme's */
@@ -683,6 +688,11 @@ static void fm_app_config_init(FmAppConfig *cfg)
     g_free(fm_tabs_font);
     fm_tabs_font = g_strdup(fm_default_tab_font);
     fm_tab_height = 0;
+    fm_tab_pad_left = 6;
+    fm_tab_pad_right = 3;
+    fm_tab_pad_top = 2;
+    fm_tab_pad_bottom = 2;
+    fm_tab_close_pad_left = 0;
     fm_menu_item_gap = 2;
     fm_mark_strip_width = 132;
     fm_cut_label_rgb = 0x000000;
@@ -1014,6 +1024,16 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
         }
         fm_key_file_get_int(kf, "ui", "tab_height", &fm_tab_height);
         fm_tab_height = CLAMP(fm_tab_height, 0, 100);
+        fm_key_file_get_int(kf, "ui", "tab_pad_left", &fm_tab_pad_left);
+        fm_tab_pad_left = CLAMP(fm_tab_pad_left, -10, 30);
+        fm_key_file_get_int(kf, "ui", "tab_pad_right", &fm_tab_pad_right);
+        fm_tab_pad_right = CLAMP(fm_tab_pad_right, -10, 30);
+        fm_key_file_get_int(kf, "ui", "tab_pad_top", &fm_tab_pad_top);
+        fm_tab_pad_top = CLAMP(fm_tab_pad_top, -10, 30);
+        fm_key_file_get_int(kf, "ui", "tab_pad_bottom", &fm_tab_pad_bottom);
+        fm_tab_pad_bottom = CLAMP(fm_tab_pad_bottom, -10, 30);
+        fm_key_file_get_int(kf, "ui", "tab_close_pad_left", &fm_tab_close_pad_left);
+        fm_tab_close_pad_left = CLAMP(fm_tab_close_pad_left, -10, 30);
         fm_key_file_get_int(kf, "ui", "menu_item_gap", &fm_menu_item_gap);
         fm_menu_item_gap = CLAMP(fm_menu_item_gap, 0, 20);
         fm_key_file_get_int(kf, "ui", "mark_strip_width", &fm_mark_strip_width);
@@ -1696,8 +1716,14 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
             g_string_append_printf(buf, "statusbar_font=%s\n", fm_statusbar_font);
         if (fm_tabs_font && fm_tabs_font[0])
             g_string_append_printf(buf, "tab_font=%s\n", fm_tabs_font);
-        g_string_append_printf(buf, "tab_height=%d\nmenu_item_gap=%d\nmark_strip_width=%d\n",
-                               fm_tab_height, fm_menu_item_gap, fm_mark_strip_width);
+        g_string_append_printf(buf, "tab_height=%d\ntab_pad_left=%d\ntab_pad_right=%d\n"
+                                    "tab_pad_top=%d\ntab_pad_bottom=%d\n"
+                                    "tab_close_pad_left=%d\n"
+                                    "menu_item_gap=%d\nmark_strip_width=%d\n",
+                               fm_tab_height, fm_tab_pad_left, fm_tab_pad_right,
+                               fm_tab_pad_top, fm_tab_pad_bottom,
+                               fm_tab_close_pad_left,
+                               fm_menu_item_gap, fm_mark_strip_width);
         if (fm_location_font && fm_location_font[0])
             g_string_append_printf(buf, "location_font=%s\n", fm_location_font);
         g_string_append_printf(buf, "toolbar_icon_size=%d\n", fm_toolbar_icon_size);
