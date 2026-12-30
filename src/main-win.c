@@ -6031,6 +6031,30 @@ static void close_btn_style_set(GtkWidget *btn, GtkRcStyle *prev, gpointer data)
 }
 #endif
 
+/* The notebook finds the hovered tab from pointer events on a window of its
+ * own. A tab label and its close button lay input windows over that one, so
+ * over the label the notebook heard nothing: the hover came late, or stayed
+ * after the pointer had gone. Motion reaches the notebook by itself once those
+ * widgets ask for it (see tab_label_report_pointer()); entering and leaving are not
+ * propagated to parents, so hand those on. */
+static gboolean on_tab_label_crossing(GtkWidget* widget, GdkEventCrossing* evt,
+                                      gpointer unused)
+{
+    GtkWidget* notebook = gtk_widget_get_ancestor(widget, GTK_TYPE_NOTEBOOK);
+
+    if (notebook)
+        gtk_widget_event(notebook, (GdkEvent*)evt);
+    return FALSE;
+}
+
+static void tab_label_report_pointer(GtkWidget* w)
+{
+    gtk_widget_add_events(w, GDK_POINTER_MOTION_MASK
+                          | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
+    g_signal_connect(w, "enter-notify-event", G_CALLBACK(on_tab_label_crossing), NULL);
+    g_signal_connect(w, "leave-notify-event", G_CALLBACK(on_tab_label_crossing), NULL);
+}
+
 static gboolean on_tab_label_button_pressed(GtkWidget* tab_label, GdkEventButton* evt, FmTabPage* tab_page)
 {
     if(evt->button == 2) /* middle click */
@@ -6098,10 +6122,23 @@ gint fm_main_win_add_tab(FmMainWin* win, FmPath* path)
 
     g_signal_connect_swapped(label->close_btn, "clicked", G_CALLBACK(gtk_widget_destroy), page);
     g_signal_connect(label, "button-press-event", G_CALLBACK(on_tab_label_button_pressed), page);
+    tab_label_report_pointer(GTK_WIDGET(label));
+    tab_label_report_pointer(GTK_WIDGET(label->close_btn)); /* a window of its own, too */
 
     /* add the tab */
     ret = gtk_notebook_append_page(win->notebook, gpage, GTK_WIDGET(page->tab_label));
     pcmanfm_timing("add tab: appended");
+    /* Construct the new page the way the first tab is constructed.
+     * Appending to an empty notebook emits switch-page before the
+     * page is shown, so on_notebook_switch_page() applies the side
+     * pane mode and activates the view while the page is still
+     * invisible; the set_current_page() after show_all() then
+     * completes the switch. Later tabs never got that first pass:
+     * they were shown while not current, and the notebook mapped
+     * them before our switch handler ran, so the first paint used
+     * a half-applied page until a switch away and back repaired it.
+     * This first call only emits the signal: GtkNotebook refuses
+     * to switch to an invisible child, so nothing is mapped yet. */
     gtk_widget_show_all(gpage);
     pcmanfm_timing("add tab: shown");
     gtk_notebook_set_tab_reorderable(win->notebook, gpage, TRUE);

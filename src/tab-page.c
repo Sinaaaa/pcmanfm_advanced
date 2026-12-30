@@ -7371,6 +7371,22 @@ static void side_pane_labels_update(FmTabPage* page)
 
     if (!view)
         return;
+    /* libfm.conf is written with pane_icon_size at the libfm default
+     * 24 (the real setting is ours, in pcmanfm.conf, mirrored into
+     * fm_config at load), and libfm's file monitor reloads that file
+     * after a save, putting 24 back into fm_config. A places view built
+     * after that gets an icon renderer with a fixed height of 24, so
+     * its rows are taller than the first tab's, whose renderer was
+     * built before the first save. Put our size back and tell libfm,
+     * so every renderer takes it. */
+    if (fm_config->pane_icon_size != fm_side_pane_icon_size)
+    {
+        g_message("side pane: fm_config pane_icon_size is %d, restoring %d",
+                  fm_config->pane_icon_size, fm_side_pane_icon_size);
+        fm_config->pane_icon_size = fm_side_pane_icon_size;
+        fm_config_emit_changed(fm_config, "pane_icon_size");
+        hooked = TRUE;
+    }
     /* No drags out of the side pane. libfm makes the places view a model
      * drag source so that bookmarks can be reordered by dragging (only
      * bookmarks, the model refuses the drives and the other places), and
@@ -7443,6 +7459,26 @@ static void side_pane_labels_update(FmTabPage* page)
                 hooked = TRUE;
                 continue;
             }
+            if (GTK_IS_CELL_RENDERER_PIXBUF(r) && side_renderer_has_content(col, r))
+            {
+                /* the row icon: its fixed size is the row height, and
+                 * libfm took it from fm_config->pane_icon_size when the
+                 * view was built, which can read 24 (see above) */
+                gint fw = 0, fh = 0;
+
+                gtk_cell_renderer_get_fixed_size(r, &fw, &fh);
+                if (fw != fm_side_pane_icon_size || fh != fm_side_pane_icon_size)
+                {
+                    if (FM_IS_CELL_RENDERER_PIXBUF(r))
+                        fm_cell_renderer_pixbuf_set_fixed_size(
+                            FM_CELL_RENDERER_PIXBUF(r),
+                            fm_side_pane_icon_size, fm_side_pane_icon_size);
+                    else
+                        gtk_cell_renderer_set_fixed_size(r, fm_side_pane_icon_size,
+                                                         fm_side_pane_icon_size);
+                    hooked = TRUE; /* side pane icon renderer fixed size */
+                }
+            }
             if (side_renderer_padding_apply(r)) /* icon and text renderer alike */
                 hooked = TRUE;
             if (GTK_IS_CELL_RENDERER_PIXBUF(r) && side_renderer_has_content(col, r)
@@ -7463,7 +7499,13 @@ static void side_pane_labels_update(FmTabPage* page)
     }
     g_list_free(cols);
     if (hooked)
+    {
+        /* row heights may have been measured before the hooks above
+         * landed; throw the cached heights away and measure again */
+        gtk_tree_view_columns_autosize(view);
+        gtk_widget_queue_resize(GTK_WIDGET(view));
         gtk_widget_queue_draw(GTK_WIDGET(view));
+    }
 }
 
 static void on_side_pane_mode_labels(FmSidePane* sp, FmTabPage* page)
