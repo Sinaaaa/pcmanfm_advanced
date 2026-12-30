@@ -5477,6 +5477,41 @@ guint fm_icon_auto_preview_rgb(gboolean label)
     return rgb;
 }
 
+/* GTK clips every cell renderer to its cell, and cairo cannot give back the
+ * clip from before that. So the icon view's draw function is wrapped, and its
+ * clip is kept here while it draws: the area that really is being redrawn,
+ * which is what a label background reaching past its cell may paint in. */
+static gboolean (*label_view_draw_orig)(GtkWidget*, cairo_t*);
+static cairo_rectangle_list_t* label_view_clip;
+static cairo_matrix_t label_view_matrix; /* the coordinates of that list */
+
+static gboolean label_view_draw(GtkWidget* view, cairo_t* cr)
+{
+    cairo_rectangle_list_t* outer_clip = label_view_clip;
+    cairo_matrix_t outer_matrix = label_view_matrix;
+    gboolean handled;
+
+    label_view_clip = cairo_copy_clip_rectangle_list(cr);
+    cairo_get_matrix(cr, &label_view_matrix);
+    handled = label_view_draw_orig(view, cr);
+    cairo_rectangle_list_destroy(label_view_clip);
+    label_view_clip = outer_clip;
+    label_view_matrix = outer_matrix;
+    return handled;
+}
+
+/* once per program; TRUE if it was just done */
+static gboolean label_view_draw_hook(GtkWidget* view)
+{
+    GtkWidgetClass* k = GTK_WIDGET_GET_CLASS(view);
+
+    if (label_view_draw_orig || !k->draw)
+        return FALSE;
+    label_view_draw_orig = k->draw;
+    k->draw = label_view_draw;
+    return TRUE;
+}
+
 static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* widget,
                               const GdkRectangle* background_area, const GdkRectangle* cell_area,
                               GtkCellRendererState flags)
@@ -5528,64 +5563,39 @@ static void label_cell_render(GtkCellRenderer* cell, cairo_t* cr, GtkWidget* wid
             cairo_set_source_rgb(cr, ((label_rgb >> 16) & 0xff) / 255.0,
                                      ((label_rgb >> 8) & 0xff) / 255.0,
                                      (label_rgb & 0xff) / 255.0);
-            cairo_rectangle(cr, cell_area->x + x - fm_icon_label_bg_ext_left,
-                            cell_area->y + y - fm_icon_label_bg_ext_top,
-                            w + fm_icon_label_bg_ext_left + fm_icon_label_bg_ext_right,
-                            h + fm_icon_label_bg_ext_top + fm_icon_label_bg_ext_bottom);
-            cairo_fill(cr);
+            /* A positive extension reaches past the cell, which is all that
+             * the clip lets through here: swap it for the view's own clip.
+             * Rectangle by rectangle, not their extents: during a rubber
+             * band scroll the dirty area can be L-shaped, and painting
+             * between its parts would cover labels that are not redrawn. */
             if (fm_icon_label_bg_ext_left > 0 || fm_icon_label_bg_ext_right > 0 ||
                 fm_icon_label_bg_ext_top > 0 || fm_icon_label_bg_ext_bottom > 0)
             {
-                /* The cell rendering is clipped to the cell, so a
-                 * positive extension would be cut off at its edge,
-                 * however much room there is around it; a negative
-                 * one only shrinks the rectangle inside the clip.
-                 * Paint it again in the strips just outside the
-                 * cell, and nowhere else outside the clip: the clip
-                 * can be the dirty strips of the rubber band edge,
-                 * re-rendered into the scroll cache, and painting
-                 * outside them, or between them, would cover the
-                 * label where it is not redrawn, leaving bars or an
-                 * empty rectangle of background color in the cache.
-                 * cairo_restore() puts the clip back. The reset
-                 * also throws away the clip that keeps painting
-                 * inside the view, so the strips are bounded by
-                 * the original clip's extents first: a bottom row
-                 * half below the viewport would otherwise paint
-                 * its left and bottom strips into the status bar. */
+                if (label_view_draw_hook(widget))
+                    gtk_widget_queue_draw(widget); /* this frame started unhooked */
+                else if (label_view_clip && label_view_clip->status == CAIRO_STATUS_SUCCESS)
                 {
-                    double cx1, cy1, cx2, cy2;
+                    cairo_matrix_t cell_matrix;
+                    int i;
 
-                    cairo_clip_extents(cr, &cx1, &cy1, &cx2, &cy2);
+                    cairo_get_matrix(cr, &cell_matrix);
                     cairo_reset_clip(cr);
-                    cairo_rectangle(cr, cx1, cy1, cx2 - cx1, cy2 - cy1);
+                    cairo_set_matrix(cr, &label_view_matrix);
+                    for (i = 0; i < label_view_clip->num_rectangles; i++)
+                    {
+                        const cairo_rectangle_t* r = &label_view_clip->rectangles[i];
+
+                        cairo_rectangle(cr, r->x, r->y, r->width, r->height);
+                    }
                     cairo_clip(cr);
+                    cairo_set_matrix(cr, &cell_matrix);
                 }
-                if (fm_icon_label_bg_ext_left > 0)
-                    cairo_rectangle(cr, cell_area->x - fm_icon_label_bg_ext_left,
-                                    cell_area->y - MAX(fm_icon_label_bg_ext_top, 0),
-                                    fm_icon_label_bg_ext_left,
-                                    cell_area->height + MAX(fm_icon_label_bg_ext_top, 0)
-                                                      + MAX(fm_icon_label_bg_ext_bottom, 0));
-                if (fm_icon_label_bg_ext_right > 0)
-                    cairo_rectangle(cr, cell_area->x + cell_area->width,
-                                    cell_area->y - MAX(fm_icon_label_bg_ext_top, 0),
-                                    fm_icon_label_bg_ext_right,
-                                    cell_area->height + MAX(fm_icon_label_bg_ext_top, 0)
-                                                      + MAX(fm_icon_label_bg_ext_bottom, 0));
-                if (fm_icon_label_bg_ext_top > 0)
-                    cairo_rectangle(cr, cell_area->x, cell_area->y - fm_icon_label_bg_ext_top,
-                                    cell_area->width, fm_icon_label_bg_ext_top);
-                if (fm_icon_label_bg_ext_bottom > 0)
-                    cairo_rectangle(cr, cell_area->x, cell_area->y + cell_area->height,
-                                    cell_area->width, fm_icon_label_bg_ext_bottom);
-                cairo_clip(cr);
+            }
             cairo_rectangle(cr, cell_area->x + x - fm_icon_label_bg_ext_left,
                             cell_area->y + y - fm_icon_label_bg_ext_top,
                             w + fm_icon_label_bg_ext_left + fm_icon_label_bg_ext_right,
                             h + fm_icon_label_bg_ext_top + fm_icon_label_bg_ext_bottom);
             cairo_fill(cr);
-            }
             cairo_restore(cr);
         }
     }
