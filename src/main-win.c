@@ -5875,6 +5875,9 @@ static void on_new_tab(GtkAction* act, FmMainWin* win)
         fm_path_unref(fixed);
     /* FR #1967725: focus location bar for newly created tab */
     gtk_window_set_focus(GTK_WINDOW(win), GTK_WIDGET(win->location));
+    /* focusing an entry selects all its text; a new tab is not a
+     * request to retype the path, so leave the cursor at the end */
+    gtk_editable_select_region(GTK_EDITABLE(win->location), -1, -1);
     if (win->idle_handler)
     {
         /* it will steal focus so cancel it */
