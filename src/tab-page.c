@@ -7381,8 +7381,6 @@ static void side_pane_labels_update(FmTabPage* page)
      * so every renderer takes it. */
     if (fm_config->pane_icon_size != fm_side_pane_icon_size)
     {
-        g_message("side pane: fm_config pane_icon_size is %d, restoring %d",
-                  fm_config->pane_icon_size, fm_side_pane_icon_size);
         fm_config->pane_icon_size = fm_side_pane_icon_size;
         fm_config_emit_changed(fm_config, "pane_icon_size");
         hooked = TRUE;
