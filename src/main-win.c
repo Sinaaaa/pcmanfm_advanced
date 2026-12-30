@@ -2196,7 +2196,11 @@ static void find_popup_hook_install(void)
  * copied by name. No line under the active tab, and a hovered inactive
  * tab keeps its line in the theme's selection color muted toward the
  * background. The notebook's style-updated signal reloads this, so a
- * theme change re-copies the highlight colors. */
+ * theme change re-copies the highlight colors. The side padding and
+ * margins of the checked tab are likewise read and given to every
+ * tab: the Breeze themes give the unchecked ones more of both, so
+ * their background sits further inside the tab than the selected
+ * one's does. */
 static GtkCssProvider *tabs_provider = NULL;
 
 /* The background of @ctx painted as the theme would, color or image,
@@ -2333,10 +2337,55 @@ static void tabs_menu_colors(FmMainWin *win, char **bg, char **fg)
         *fg = g_strdup("@theme_selected_fg_color");
 }
 
+/* The side padding and margins the theme gives the checked tab, as
+ * a rule giving them to every tab, or an empty string when there is
+ * no notebook to read them from. A tab node is built under the real
+ * notebook the way GTK presents it (header, then tabs, then the tab
+ * itself in the checked state) and its spacing is read from that.
+ * Freed by the caller. */
+static char *tabs_checked_spacing(FmMainWin *win)
+{
+    GtkWidget *notebook = win ? GTK_WIDGET(win->notebook) : NULL;
+    GtkWidgetPath *path;
+    GtkStyleContext *ctx;
+    GtkBorder padding, margin;
+    char *css;
+
+    if (!notebook)
+        return g_strdup("");
+    path = gtk_widget_path_copy(gtk_widget_get_path(notebook));
+    gtk_widget_path_append_type(path, G_TYPE_NONE);
+    gtk_widget_path_iter_set_object_name(path, -1, "header");
+    gtk_widget_path_iter_add_class(path, -1, "top");
+    gtk_widget_path_append_type(path, G_TYPE_NONE);
+    gtk_widget_path_iter_set_object_name(path, -1, "tabs");
+    gtk_widget_path_append_type(path, G_TYPE_NONE);
+    gtk_widget_path_iter_set_object_name(path, -1, "tab");
+    gtk_widget_path_iter_set_state(path, -1, GTK_STATE_FLAG_CHECKED);
+    ctx = gtk_style_context_new();
+    gtk_style_context_set_screen(ctx, gtk_widget_get_screen(notebook));
+    gtk_style_context_set_path(ctx, path);
+    gtk_style_context_set_parent(ctx,
+                                 gtk_widget_get_style_context(notebook));
+    gtk_style_context_get_padding(ctx, GTK_STATE_FLAG_CHECKED, &padding);
+    gtk_style_context_get_margin(ctx, GTK_STATE_FLAG_CHECKED, &margin);
+    css = g_strdup_printf(".fm-main-tabs tab {"
+                          "  padding-left: %dpx;"
+                          "  padding-right: %dpx;"
+                          "  margin-left: %dpx;"
+                          "  margin-right: %dpx;"
+                          "}",
+                          padding.left, padding.right,
+                          margin.left, margin.right);
+    g_object_unref(ctx);
+    gtk_widget_path_unref(path);
+    return css;
+}
+
 static void tabs_style_reload(FmMainWin *win)
 {
     static char *loaded = NULL; /* the CSS the provider already carries */
-    char *font, *height = NULL, *css, *menu_bg, *menu_fg;
+    char *font, *height = NULL, *css, *menu_bg, *menu_fg, *spacing;
 
     if (!tabs_provider)
         return;
@@ -2356,7 +2405,8 @@ static void tabs_style_reload(FmMainWin *win)
                                  "  min-height: 0px;"
                                  "}", fm_tab_height);
     tabs_menu_colors(win, &menu_bg, &menu_fg);
-    css = g_strdup_printf(".fm-main-tabs tab, .fm-main-tabs tab label {%s}%s"
+    spacing = tabs_checked_spacing(win);
+    css = g_strdup_printf(".fm-main-tabs tab, .fm-main-tabs tab label {%s}%s%s"
                           ".fm-main-tabs tab {"
                           "  box-shadow: none;"
                           "  border-bottom-color: transparent;"
@@ -2387,12 +2437,13 @@ static void tabs_style_reload(FmMainWin *win)
                           "  box-shadow: none;"
                           "  border-color: transparent;"
                           "}",
-                          font, height ? height : "",
+                          font, height ? height : "", spacing,
                           menu_bg, menu_fg, menu_bg);
     css_provider_load_cached(tabs_provider, &loaded, css);
     g_free(css);
     g_free(font);
     g_free(height);
+    g_free(spacing);
     g_free(menu_bg);
     g_free(menu_fg);
 }
