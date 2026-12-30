@@ -815,6 +815,11 @@ enum {
     PREF_N_CATS
 };
 #define PREF_CAT_KEY "fm-pref-category"
+/* headings a little in from the edge of the page, the items
+ * under them that much again: the 6 px inset used elsewhere
+ * in this file, twice over for the items */
+#define PREF_CAT_HEADING_INSET 6
+#define PREF_CAT_ITEM_INSET 6
 
 /* tags every child of @box that has no category yet with @cat */
 static void pref_group(GtkWidget* box, int cat)
@@ -887,8 +892,14 @@ static void pref_update_heading_color(GtkWidget* dlg)
         }
     }
     css = g_strdup_printf(".fm-pref-compact label.fm-pref-heading"
-                          " { color: %s; font-weight: bold; }",
-                          color ? color : "@theme_fg_color");
+                          " { color: %s; font-weight: bold; }"
+                          /* above the compact CSS, which zeroes the
+                           * margin of a frame, so a section that is
+                           * one keeps its inset */
+                          ".fm-pref-compact .fm-pref-top"
+                          " { margin-left: %dpx; }",
+                          color ? color : "@theme_fg_color",
+                          PREF_CAT_HEADING_INSET);
     g_free(color);
     /* loading restyles the dialog and so comes back here: only on a change */
     if (g_strcmp0(css, loaded) == 0)
@@ -912,20 +923,72 @@ static void pref_style_heading(GtkWidget* label, const char* text)
 {
     gtk_label_set_text(GTK_LABEL(label), text); /* drops the markup of pref.ui */
     gtk_widget_set_halign(label, GTK_ALIGN_START);
+    gtk_widget_set_margin_start(label, 0); /* the section has the inset */
     gtk_style_context_add_class(gtk_widget_get_style_context(label), "fm-pref-heading");
 }
 
-/* the first label that is a direct child of @box */
+/* the heading of a section: the label of its frame, or the first
+ * label that is a direct child of it */
 static GtkWidget* pref_find_heading(GtkWidget* box)
 {
-    GList *kids = gtk_container_get_children(GTK_CONTAINER(box)), *l;
+    GList *kids, *l;
     GtkWidget* found = NULL;
+
+    if (GTK_IS_FRAME(box))
+        return gtk_frame_get_label_widget(GTK_FRAME(box));
+    kids = gtk_container_get_children(GTK_CONTAINER(box));
 
     for (l = kids; l && !found; l = l->next)
         if (GTK_IS_LABEL(l->data))
             found = l->data;
     g_list_free(kids);
     return found;
+}
+
+/* Make the items of an old section, Icons or Miscellaneous, sit
+ * PREF_CAT_ITEM_INSET in from the section, like the items of a new
+ * category, whatever indent pref.ui gave them. The section itself
+ * gets PREF_CAT_HEADING_INSET with every other top level item of
+ * the page, in pref_categorize_display(), so the headings line up
+ * and the items line up under them. A margin, a container border
+ * or a GtkAlignment left padding (the frame contents indent in
+ * pref.ui, capped to 6 by pref_compact()) on any widget between
+ * the section and its content @box would otherwise add to that,
+ * so they are taken out again here. */
+static void pref_indent_section(GtkWidget* section, GtkWidget* box,
+                                GtkWidget* heading)
+{
+    GtkWidget* w;
+    GList *kids, *l;
+
+    if (section == box)
+    {
+        /* heading and items in the same box: the box gets the
+         * heading inset as a top level item of the page, so the
+         * items need the extra inset themselves, keeping any
+         * bigger inset a sub-item already has */
+        kids = gtk_container_get_children(GTK_CONTAINER(box));
+        for (l = kids; l; l = l->next)
+        {
+            w = GTK_WIDGET(l->data);
+            if (w != heading
+                && gtk_widget_get_margin_start(w) < PREF_CAT_ITEM_INSET)
+                gtk_widget_set_margin_start(w, PREF_CAT_ITEM_INSET);
+        }
+        g_list_free(kids);
+        return;
+    }
+    for (w = box; w && w != section; w = gtk_widget_get_parent(w))
+    {
+        gtk_widget_set_margin_start(w, 0);
+        if (GTK_IS_CONTAINER(w))
+            gtk_container_set_border_width(GTK_CONTAINER(w), 0);
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(w), "left-padding"))
+            g_object_set(w, "left-padding", 0, NULL);
+    }
+    if (GTK_IS_CONTAINER(section))
+        gtk_container_set_border_width(GTK_CONTAINER(section), 0);
+    gtk_widget_set_margin_start(box, PREF_CAT_ITEM_INSET);
 }
 
 static void pref_categorize_display(GtkBuilder* builder)
@@ -964,7 +1027,8 @@ static void pref_categorize_display(GtkBuilder* builder)
         GtkWidget* heading = gtk_label_new(NULL);
 
         content[cat] = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        gtk_widget_set_margin_start(content[cat], 12);
+        gtk_widget_set_margin_start(content[cat], PREF_CAT_ITEM_INSET);
+        gtk_widget_set_margin_start(section, PREF_CAT_HEADING_INSET);
         gtk_widget_set_margin_top(section, 8);
         pref_style_heading(heading, _(titles[cat]));
         gtk_box_pack_start(GTK_BOX(section), heading, FALSE, FALSE, 0);
@@ -993,11 +1057,30 @@ static void pref_categorize_display(GtkBuilder* builder)
         && gtk_widget_get_parent(w) == content[PREF_CAT_LABELS])
         gtk_box_reorder_child(GTK_BOX(content[PREF_CAT_LABELS]), w, 1);
 
-    if ((w = pref_find_heading(icon_section)))
+    w = pref_find_heading(icon_section);
+    if (w)
         pref_style_heading(w, _("Icons"));
-    if ((w = pref_find_heading(misc_section)))
+    pref_indent_section(icon_section, icons, w);
+    w = pref_find_heading(misc_section);
+    if (w)
         pref_style_heading(w, _("Miscellaneous User Interface"));
+    pref_indent_section(misc_section, misc, w);
     gtk_widget_set_margin_top(misc_section, 8);
+
+    /* every top level item of the page, the two old sections, the
+     * new categories and anything else pref.ui put there, gets the
+     * same inset, so all the headings line up */
+    kids = gtk_container_get_children(GTK_CONTAINER(page));
+    for (l = kids; l; l = l->next)
+    {
+        gtk_widget_set_margin_start(GTK_WIDGET(l->data),
+                                    PREF_CAT_HEADING_INSET);
+        /* and in CSS too, see pref_update_heading_color() */
+        gtk_style_context_add_class(
+                gtk_widget_get_style_context(GTK_WIDGET(l->data)),
+                "fm-pref-top");
+    }
+    g_list_free(kids);
 
     w = gtk_widget_get_toplevel(page);
     g_signal_connect(w, "style-updated", G_CALLBACK(pref_update_heading_color), NULL);
