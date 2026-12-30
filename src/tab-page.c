@@ -9496,9 +9496,28 @@ FmTabPage *fm_tab_page_new(FmPath* path)
     return page;
 }
 
+/* The text for a tab showing @path: the user's own home folder
+ * says Home, not the username. The full path is compared, so
+ * another user's home folder keeps their name. Freed by the
+ * caller. */
+static char* tab_label_disp_name(FmPath* path)
+{
+    FmPath* home;
+    gboolean is_home;
+
+    if (!path)
+        return g_strdup("");
+    home = fm_path_new_for_path(fm_get_home_dir());
+    is_home = home && fm_path_equal(path, home);
+    if (home)
+        fm_path_unref(home);
+    return is_home ? g_strdup(_("Home Folder"))
+                   : fm_path_display_basename(path);
+}
+
 static void fm_tab_page_chdir_without_history(FmTabPage* page, FmPath* path)
 {
-    char* disp_name = fm_path_display_basename(path);
+    char* disp_name = tab_label_disp_name(path);
     char *disp_path;
     FmStandardViewMode view_mode;
     gboolean show_hidden;
@@ -9945,7 +9964,7 @@ void fm_tab_page_set_filter_pattern(FmTabPage *page, const char *pattern)
     if (model)
         fm_folder_model_apply_filters(model);
     /* update tab page title */
-    disp_name = fm_path_display_basename(fm_folder_view_get_cwd(page->folder_view));
+    disp_name = tab_label_disp_name(fm_folder_view_get_cwd(page->folder_view));
     if (page->filter_pattern)
     {
         /* include pattern into page title */
