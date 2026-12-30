@@ -2189,18 +2189,154 @@ static void find_popup_hook_install(void)
  * The colors are here too: with nothing coloring the tabs, the line under
  * the active one and the line under a hovered one came from whatever sat
  * underneath the chosen theme, the same blue and black in both Breeze and
- * both Nordic themes. The active tab now takes the background and
- * foreground a right-click menu gets from the theme (@theme_bg_color and
- * @theme_fg_color; the foreground color setting still wins over the
- * latter, as it does for menu entries) and no line under it, and a hovered
- * inactive tab keeps its line in the theme's selection color muted toward
- * the background. Named colors follow a theme change on their own. */
+ * both Nordic themes. The active tab now takes the highlight
+ * background and foreground of an entry of the right-click menu, the
+ * hovered row, read from the menu widget by tabs_menu_colors() below:
+ * that highlight is no named color in these themes, so it cannot be
+ * copied by name. No line under the active tab, and a hovered inactive
+ * tab keeps its line in the theme's selection color muted toward the
+ * background. The notebook's style-updated signal reloads this, so a
+ * theme change re-copies the highlight colors. */
 static GtkCssProvider *tabs_provider = NULL;
 
-static void tabs_style_reload(void)
+/* The background of @ctx painted as the theme would, color or image,
+ * read back from a scratch surface (as icon_theme_bg() in tab-page.c
+ * does for the file view), or NULL when nothing opaque is painted. */
+static char *tabs_rendered_bg(GtkStyleContext *ctx, GtkStateFlags state)
+{
+    cairo_surface_t *surface;
+    cairo_t *cr;
+    const unsigned char *row;
+    guint32 pixel;
+    GdkRGBA color;
+
+    surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 32, 32);
+    cr = cairo_create(surface);
+    gtk_style_context_save(ctx);
+    gtk_style_context_set_state(ctx, state);
+    gtk_render_background(ctx, cr, 0, 0, 32, 32);
+    gtk_style_context_restore(ctx);
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    row = cairo_image_surface_get_data(surface)
+        + 16 * cairo_image_surface_get_stride(surface);
+    pixel = ((const guint32 *)row)[16];
+    cairo_surface_destroy(surface);
+    color.alpha = ((pixel >> 24) & 0xff) / 255.0;
+    if (color.alpha <= 0.0)
+        return NULL;
+    /* the surface holds premultiplied colors */
+    color.red = ((pixel >> 16) & 0xff) / 255.0 / color.alpha;
+    color.green = ((pixel >> 8) & 0xff) / 255.0 / color.alpha;
+    color.blue = (pixel & 0xff) / 255.0 / color.alpha;
+    return gdk_rgba_to_string(&color);
+}
+
+/* The highlight background and foreground of an entry of the right
+ * click menu, for the active tab to take: the hovered row, not the
+ * menu surface behind the entries. Nothing in this program colors
+ * that highlight: ctxmenu_style_reload() below gives the menu font
+ * and padding only, and the foreground provider in pcmanfm.c leaves
+ * hovered entries out on purpose (menu menuitem:not(:hover)), so
+ * the theme alone gives the highlighted entry its colors. They are
+ * read from a real entry of the menu widget stored on the window by
+ * ctx_menu_init() (CTX_MENU_KEY, defined below, is the same string
+ * as the class), in the prelight state, or the selected state for
+ * themes that style the highlight that way. Before that deferred
+ * menu is built, a menu entry node is made by hand instead, without
+ * the background class on the menu: themes style .background with
+ * @theme_bg_color and a class outranks their menu rule. Both
+ * strings are freed by the caller. */
+static void tabs_menu_colors(FmMainWin *win, char **bg, char **fg)
+{
+    GtkWidget *menu = win ? g_object_get_data(G_OBJECT(win), "fm-ctx-menu")
+                          : NULL;
+    static const GtkStateFlags states[] = { GTK_STATE_FLAG_PRELIGHT,
+                                            GTK_STATE_FLAG_SELECTED };
+    GdkRGBA color;
+    guint i;
+
+    *bg = NULL;
+    *fg = NULL;
+    if (menu && GTK_IS_MENU(menu))
+    {
+        GList *children, *l;
+
+        /* the class ctx_tag_menu() puts on it when it is shown */
+        gtk_style_context_add_class(gtk_widget_get_style_context(menu),
+                                    "fm-ctx-menu");
+        children = gtk_container_get_children(GTK_CONTAINER(menu));
+        for (l = children; l && !*bg; l = l->next)
+            if (GTK_IS_MENU_ITEM(l->data))
+            {
+                GtkStyleContext *ctx =
+                    gtk_widget_get_style_context(GTK_WIDGET(l->data));
+
+                for (i = 0; i < G_N_ELEMENTS(states) && !*bg; i++)
+                {
+                    gtk_style_context_get_background_color(ctx, states[i],
+                                                           &color);
+                    if (color.alpha > 0.0)
+                        *bg = gdk_rgba_to_string(&color);
+                    else
+                        *bg = tabs_rendered_bg(ctx, states[i]);
+                }
+                if (!*fg)
+                {
+                    gtk_style_context_get_color(ctx, GTK_STATE_FLAG_PRELIGHT,
+                                                &color);
+                    if (color.alpha > 0.0)
+                        *fg = gdk_rgba_to_string(&color);
+                }
+            }
+        g_list_free(children);
+    }
+    if (!*bg || !*fg)
+    {
+        GtkWidgetPath *path = gtk_widget_path_new();
+        GtkStyleContext *ctx = gtk_style_context_new();
+
+        gtk_widget_path_append_type(path, GTK_TYPE_WINDOW);
+        gtk_widget_path_iter_set_object_name(path, -1, "window");
+        gtk_widget_path_iter_add_class(path, -1, "background");
+        gtk_widget_path_iter_add_class(path, -1, "csd");
+        gtk_widget_path_append_type(path, GTK_TYPE_MENU);
+        gtk_widget_path_iter_set_object_name(path, -1, "menu");
+        gtk_widget_path_iter_add_class(path, -1, "menu");
+        gtk_widget_path_iter_add_class(path, -1, "context-menu");
+        gtk_widget_path_iter_add_class(path, -1, "fm-ctx-menu");
+        gtk_widget_path_append_type(path, GTK_TYPE_MENU_ITEM);
+        gtk_widget_path_iter_set_object_name(path, -1, "menuitem");
+        gtk_style_context_set_screen(ctx, gdk_screen_get_default());
+        gtk_style_context_set_path(ctx, path);
+        for (i = 0; i < G_N_ELEMENTS(states) && !*bg; i++)
+        {
+            gtk_style_context_get_background_color(ctx, states[i], &color);
+            if (color.alpha > 0.0)
+                *bg = gdk_rgba_to_string(&color);
+            else
+                *bg = tabs_rendered_bg(ctx, states[i]);
+        }
+        if (!*fg)
+        {
+            gtk_style_context_get_color(ctx, GTK_STATE_FLAG_PRELIGHT,
+                                        &color);
+            if (color.alpha > 0.0)
+                *fg = gdk_rgba_to_string(&color);
+        }
+        g_object_unref(ctx);
+        gtk_widget_path_unref(path);
+    }
+    if (!*bg)
+        *bg = g_strdup("@theme_selected_bg_color");
+    if (!*fg)
+        *fg = g_strdup("@theme_selected_fg_color");
+}
+
+static void tabs_style_reload(FmMainWin *win)
 {
     static char *loaded = NULL; /* the CSS the provider already carries */
-    char *font, *height = NULL, *css;
+    char *font, *height = NULL, *css, *menu_bg, *menu_fg;
 
     if (!tabs_provider)
         return;
@@ -2219,6 +2355,7 @@ static void tabs_style_reload(void)
                                  "  min-width: 0px;"
                                  "  min-height: 0px;"
                                  "}", fm_tab_height);
+    tabs_menu_colors(win, &menu_bg, &menu_fg);
     css = g_strdup_printf(".fm-main-tabs tab, .fm-main-tabs tab label {%s}%s"
                           ".fm-main-tabs tab {"
                           "  box-shadow: none;"
@@ -2229,11 +2366,11 @@ static void tabs_style_reload(void)
                           "  box-shadow: inset 0 -3px mix(@theme_selected_bg_color, @theme_bg_color, 0.4);"
                           "}"
                           ".fm-main-tabs tab:checked {"
-                          "  background-color: @theme_bg_color;"
+                          "  background-color: %s;"
                           "  background-image: none;"
-                          "  color: @theme_fg_color;"
+                          "  color: %s;"
                           "  border-color: alpha(@theme_fg_color, 0.2);"
-                          "  border-bottom-color: @theme_bg_color;"
+                          "  border-bottom-color: %s;"
                           "  box-shadow: none;"
                           "}"
                           ".fm-main-tabs tab:checked label,"
@@ -2250,11 +2387,21 @@ static void tabs_style_reload(void)
                           "  box-shadow: none;"
                           "  border-color: transparent;"
                           "}",
-                          font, height ? height : "");
+                          font, height ? height : "",
+                          menu_bg, menu_fg, menu_bg);
     css_provider_load_cached(tabs_provider, &loaded, css);
     g_free(css);
     g_free(font);
     g_free(height);
+    g_free(menu_bg);
+    g_free(menu_fg);
+}
+
+static void on_tabs_notebook_style_updated(GtkWidget *notebook,
+                                           gpointer data)
+{
+    (void)notebook;
+    tabs_style_reload(FM_MAIN_WIN(data));
 }
 
 static void tabs_style_init(FmMainWin *win)
@@ -2270,13 +2417,15 @@ static void tabs_style_init(FmMainWin *win)
             GTK_STYLE_PROVIDER_PRIORITY_USER);
     }
     gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(win->notebook)), "fm-main-tabs");
-    tabs_style_reload();
+    g_signal_connect(win->notebook, "style-updated",
+                     G_CALLBACK(on_tabs_notebook_style_updated), win);
+    tabs_style_reload(win);
 }
 
 /* "changed::tabs_style" (Preferences > Display) */
 static void on_tabs_style_changed(FmAppConfig *cfg, FmMainWin *win)
 {
-    tabs_style_reload();
+    tabs_style_reload(win);
 }
 
 /* "changed::menubar_style" (Preferences > Display) */
@@ -3303,6 +3452,7 @@ static void ctx_menu_init(FmMainWin* win, GtkUIManager* ui)
                                                   GTK_STYLE_PROVIDER_PRIORITY_USER + 1); /* above the user's own gtk.css */
     }
     ctxmenu_style_reload();
+    tabs_style_reload(win); /* the menu exists now: its colors for the tab */
     g_signal_connect(app_config, "changed::ctxmenu_style", G_CALLBACK(on_ctxmenu_style_changed), win);
 }
 
