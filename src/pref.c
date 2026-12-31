@@ -770,6 +770,7 @@ extern const char* const fm_default_tab_font;
 extern const char* const fm_default_location_font;
 extern const char* const fm_default_menubar_font;
 extern const char* const fm_default_ctxmenu_font;
+extern const char* const fm_default_pref_font;
 
 /* Font of the file view labels (Display tab). The row is built here and put
  * into the vertical box that holds the other Display options, so pref.ui does
@@ -2892,6 +2893,21 @@ static void on_opening_location_changed(GtkEntry* entry, gpointer unused)
         g_free(path);
 }
 
+/* the radio button of pref.ui also covers the alternative location now */
+static void init_go_home_on_unmount_label(GtkBuilder* builder)
+{
+    GtkWidget* radio = GTK_WIDGET(gtk_builder_get_object(builder, "go_home_on_unmount"));
+
+    if (!radio)
+        return;
+    gtk_button_set_label(GTK_BUTTON(radio), _("Change folder in the tab to _Home Folder or the "
+                                              "alt. location specified for app opening"));
+    gtk_widget_set_tooltip_text(radio, _("With \"Enable alternative location at app opening\" "
+                                         "on, the tab goes to the \"New default location\"; "
+                                         "otherwise, or if that folder is not there, to the "
+                                         "Home Folder."));
+}
+
 static void init_fixed_new_tab_row(GtkBuilder* builder)
 {
     GtkWidget* anchor = GTK_WIDGET(gtk_builder_get_object(builder, "change_tab_on_drop"));
@@ -2912,7 +2928,10 @@ static void init_fixed_new_tab_row(GtkBuilder* builder)
                                          "Unmounting or ejecting removable media in the side pane "
                                          "then also moves a view showing it to that folder "
                                          "instead of closing the window; with this off, such a "
-                                         "view goes home instead of closing."));
+                                         "view goes home instead of closing. The alternative "
+                                         "location below, when enabled, replaces home here, and "
+                                         "comes first if \"Change folder in the tab\" is "
+                                         "selected for unmounted media."));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_fixed_new_tab);
     gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
 
@@ -2944,7 +2963,8 @@ static void init_fixed_new_tab_row(GtkBuilder* builder)
                                          "the folder below instead of the home folder. Started "
                                          "from a terminal in another folder, that folder is "
                                          "opened, and folders given on the command line are "
-                                         "still opened as given."));
+                                         "still opened as given. The folder below also replaces "
+                                         "home for a view leaving unmounted removable media."));
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_alternative_opening_location);
     gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
 
@@ -4101,7 +4121,7 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     btn = gtk_spin_button_new_with_range(24, 400, 1);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_mark_strip_width);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
-    gtk_widget_set_tooltip_text(btn, _("Width of the color strips in View > Marks and in the file view's right-click menu"));
+    gtk_widget_set_tooltip_text(btn, _("Width of the color strips in View > Marks and in the right-click menus"));
     g_signal_connect(btn, "value-changed", G_CALLBACK(on_mark_strip_width_set), NULL);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
@@ -5460,6 +5480,87 @@ static void pref_move_close(GtkWidget* dlg)
     gtk_widget_show(close);
 }
 
+/* ---- the font of the Preferences window (Display > Miscellaneous) ---- */
+extern char* fm_pref_font; /* app-config.c */
+
+/* over the compact CSS below, which only sets PREF_FONT_PT */
+static void pref_font_reload(void)
+{
+    static GtkCssProvider* provider = NULL;
+    char *font, *css;
+
+    if (!provider)
+    {
+        provider = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),
+                                                  GTK_STYLE_PROVIDER(provider),
+                                                  FM_CSS_PRIORITY_APP + 2);
+    }
+    font = font_to_css(fm_pref_font, PREF_FONT_PT, TRUE);
+    css = g_strdup_printf(".fm-pref-compact, .fm-pref-compact * {%s}", font);
+    gtk_css_provider_load_from_data(provider, css, -1, NULL);
+    g_free(css);
+    g_free(font);
+}
+
+static void on_pref_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
+{
+    char* font = gtk_font_chooser_get_font(GTK_FONT_CHOOSER(btn));
+
+    g_free(fm_pref_font);
+    fm_pref_font = (font && *font) ? g_strdup(font) : NULL;
+    g_free(font);
+    gtk_widget_set_sensitive(reset_btn, g_strcmp0(fm_pref_font, fm_default_pref_font) != 0);
+    pref_font_reload();
+}
+
+static void on_pref_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
+{
+    g_free(fm_pref_font);
+    fm_pref_font = g_strdup(fm_default_pref_font);
+    g_signal_handlers_block_by_func(btn, on_pref_font_set, reset_btn);
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_default_pref_font);
+    g_signal_handlers_unblock_by_func(btn, on_pref_font_set, reset_btn);
+    gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
+    pref_font_reload();
+}
+
+static void init_pref_font_row(GtkBuilder* builder)
+{
+    GtkWidget* anchor = pref_builder_widget(builder, "si_unit");
+    GtkWidget* box = anchor ? gtk_widget_get_parent(anchor) : NULL;
+    GtkWidget *row, *label, *btn, *reset;
+
+    if (!box || !GTK_IS_BOX(box))
+    {
+        g_warning("pref: no place found for the Preferences font option");
+        return;
+    }
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("_Preferences font:"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_font_button_new();
+    gtk_font_button_set_title(GTK_FONT_BUTTON(btn), _("Font of the Preferences window"));
+    gtk_font_button_set_use_font(GTK_FONT_BUTTON(btn), TRUE);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    reset = gtk_button_new_with_label(_("Default"));
+    gtk_widget_set_tooltip_text(reset, _("Use the shipped default font"));
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn),
+                              fm_pref_font && fm_pref_font[0] ? fm_pref_font
+                                                              : fm_default_pref_font);
+    gtk_widget_set_sensitive(reset, g_strcmp0(fm_pref_font, fm_default_pref_font) != 0);
+    g_signal_connect(btn, "font-set", G_CALLBACK(on_pref_font_set), reset);
+    g_signal_connect(reset, "clicked", G_CALLBACK(on_pref_font_reset), btn);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    /* stays under Miscellaneous User Interface */
+    g_object_set_data(G_OBJECT(row), PREF_CAT_KEY, GINT_TO_POINTER(PREF_CAT_MISC + 1));
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+}
+
 static void pref_compact(GtkWidget* dlg)
 {
     static GtkCssProvider* provider = NULL;
@@ -5668,6 +5769,8 @@ static void pref_compact(GtkWidget* dlg)
 }
 #else
 static void pref_compact(GtkWidget* dlg) { (void)dlg; }
+static void pref_font_reload(void) { }
+static void init_pref_font_row(GtkBuilder* builder) { (void)builder; }
 #endif
 
 /* The tabs are on top of the notebook now, so the old tab list pane goes:
@@ -5901,6 +6004,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(gtk_builder_get_object(builder, "go_home_on_unmount")), TRUE);
         g_signal_connect(gtk_builder_get_object(builder, "close_on_unmount"),
                          "toggled", G_CALLBACK(on_close_on_unmount_toggled), app_config);
+        init_go_home_on_unmount_label(builder);
         pref_categorize_general(builder); /* after every General row is made */
 
         /* 'Display' tab */
@@ -5939,6 +6043,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         init_classic_context_menu_row(builder);
         init_sel_size_staged_row(builder);
         init_status_and_zoom_rows(builder);
+        init_pref_font_row(builder);
         pref_categorize_display(builder); /* after every Display row is made */
 
         /* 'Layout' tab */
@@ -6187,6 +6292,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         pref_hide_tab_list(notebook, GTK_WIDGET(tab_label_list));
         pref_limit_pointer(GTK_WIDGET(pref_dlg), NULL); /* wheel and check box clicks, see above */
         pref_compact(GTK_WIDGET(pref_dlg)); /* smaller font, spacing and size requests: see above */
+        pref_font_reload();
 
         g_signal_connect(pref_dlg, "response", G_CALLBACK(on_response), &pref_dlg);
         g_signal_connect(pref_dlg, "key-press-event", G_CALLBACK(on_key_press), notebook);

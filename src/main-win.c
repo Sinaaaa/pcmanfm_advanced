@@ -1172,7 +1172,7 @@ static GtkCssProvider *statusbar_screen_provider = NULL;
 
 /* font-family / -size / -weight / -style from fm_statusbar_font; the size is 9pt
  * as long as no font is set */
-static char *font_to_css(const char *font, double size, gboolean keep_size)
+char *font_to_css(const char *font, double size, gboolean keep_size)
 {
     PangoFontDescription *desc = (font && font[0])
                                  ? pango_font_description_from_string(font) : NULL;
@@ -2830,6 +2830,46 @@ typedef struct
     int x, y;              /* where the pointer was */
 } CtxPos;
 
+#if GTK_CHECK_VERSION(3, 0, 0)
+/* a menu entry that is a strip of @color; the caller connects "activate" */
+static GtkWidget* mark_strip_item_new(guint mark_color)
+{
+    GtkWidget* item = gtk_menu_item_new();
+    GtkWidget* strip = gtk_drawing_area_new();
+    gpointer color = GUINT_TO_POINTER(mark_color);
+
+    gtk_style_context_add_class(gtk_widget_get_style_context(item),
+                        "fm-mark-strip-item");
+    gtk_widget_set_size_request(strip, fm_mark_strip_width, 14);
+    gtk_widget_set_halign(strip, GTK_ALIGN_START);
+    gtk_widget_set_hexpand(strip, FALSE);
+    gtk_widget_set_margin_top(strip, 2);
+    gtk_widget_set_margin_bottom(strip, 2);
+    gtk_widget_set_margin_start(strip, 3);
+    gtk_widget_set_margin_end(strip, 3);
+    g_object_set_data(G_OBJECT(strip), "fm-mark-color", color);
+    g_object_set_data(G_OBJECT(item), "fm-mark-color", color);
+    g_signal_connect(strip, "draw", G_CALLBACK(on_mark_strip_draw), NULL);
+    gtk_container_add(GTK_CONTAINER(item), strip);
+    return item;
+}
+
+/* "Show marks.conf" and "Scrub marks.conf", at the end of @menu */
+static void append_marks_file_items(GtkWidget* menu, FmMainWin* win)
+{
+    GtkWidget* item;
+
+    item = gtk_menu_item_new_with_label(_("Show marks.conf"));
+    g_signal_connect_object(item, "activate", G_CALLBACK(on_show_marks_file), win, 0);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    gtk_widget_show(item);
+    item = gtk_menu_item_new_with_label(_("Scrub marks.conf"));
+    g_signal_connect_object(item, "activate", G_CALLBACK(on_scrub_marks_file), win, 0);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    gtk_widget_show(item);
+}
+#endif
+
 /* the color strips and the two entries below them, in the "FolderMarks" submenu at @path */
 static void fill_marks_menu(GtkUIManager* ui, const char* path, FmMainWin* win)
 {
@@ -2839,43 +2879,70 @@ static void fill_marks_menu(GtkUIManager* ui, const char* path, FmMainWin* win)
     GtkWidget* item;
     int mi;
 
-    for (mi = 0; marks_menu && mi < fm_folder_marks_n_colors(); mi++)
+    if (!marks_menu)
+        return;
+    for (mi = 0; mi < fm_folder_marks_n_colors(); mi++)
     {
-        GtkWidget* strip = gtk_drawing_area_new();
-        gpointer color = GUINT_TO_POINTER(fm_folder_marks_color(mi));
-
-        item = gtk_menu_item_new();
-        gtk_style_context_add_class(gtk_widget_get_style_context(item),
-                            "fm-mark-strip-item");
-        gtk_widget_set_size_request(strip, fm_mark_strip_width, 14);
-        gtk_widget_set_halign(strip, GTK_ALIGN_START);
-        gtk_widget_set_hexpand(strip, FALSE);
-        gtk_widget_set_margin_top(strip, 2);
-        gtk_widget_set_margin_bottom(strip, 2);
-        gtk_widget_set_margin_start(strip, 3);
-        gtk_widget_set_margin_end(strip, 3);
-        g_object_set_data(G_OBJECT(strip), "fm-mark-color", color);
-        g_object_set_data(G_OBJECT(item), "fm-mark-color", color);
-        g_signal_connect(strip, "draw", G_CALLBACK(on_mark_strip_draw), NULL);
+        item = mark_strip_item_new(fm_folder_marks_color(mi));
         g_signal_connect(item, "activate", G_CALLBACK(on_folder_mark_set), win);
-        gtk_container_add(GTK_CONTAINER(item), strip);
         gtk_menu_shell_append(GTK_MENU_SHELL(marks_menu), item);
         gtk_widget_show_all(item);
     }
-    if (marks_menu)
+    item = gtk_separator_menu_item_new();
+    gtk_menu_shell_append(GTK_MENU_SHELL(marks_menu), item);
+    gtk_widget_show(item);
+    append_marks_file_items(marks_menu, win);
+#endif
+}
+
+#if GTK_CHECK_VERSION(3, 0, 0)
+/* a strip or "Clear" of the menu of fm_main_win_marks_item_new() */
+static void on_path_mark_activate(GtkMenuItem* item, FmPath* path)
+{
+    fm_folder_marks_set(path, GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(item), "fm-mark-color")));
+}
+
+static void connect_path_mark(GtkWidget* item, FmPath* path)
+{
+    g_signal_connect_data(item, "activate", G_CALLBACK(on_path_mark_activate),
+                          fm_path_ref(path), (GClosureNotify)fm_path_unref, 0);
+}
+#endif
+
+GtkWidget* fm_main_win_marks_item_new(FmMainWin* win, FmPath* path)
+{
+#if GTK_CHECK_VERSION(3, 0, 0)
+    GtkWidget* marks = gtk_menu_item_new_with_label(_("Marks"));
+    GtkWidget* menu = gtk_menu_new();
+    guint current = fm_folder_marks_get(path);
+    GtkWidget* item;
+    int mi;
+
+    /* the same entries as the file view menu shows: "Clear" only when
+     * there is a mark to clear, and no separators */
+    if (current)
     {
-        item = gtk_separator_menu_item_new();
-        gtk_menu_shell_append(GTK_MENU_SHELL(marks_menu), item);
-        gtk_widget_show(item);
-        item = gtk_menu_item_new_with_label(_("Show marks.conf"));
-        g_signal_connect(item, "activate", G_CALLBACK(on_show_marks_file), win);
-        gtk_menu_shell_append(GTK_MENU_SHELL(marks_menu), item);
-        gtk_widget_show(item);
-        item = gtk_menu_item_new_with_label(_("Scrub marks.conf"));
-        g_signal_connect(item, "activate", G_CALLBACK(on_scrub_marks_file), win);
-        gtk_menu_shell_append(GTK_MENU_SHELL(marks_menu), item);
-        gtk_widget_show(item);
+        item = gtk_menu_item_new_with_mnemonic(_("_Clear Marks of Selected"));
+        connect_path_mark(item, path); /* no "fm-mark-color": color 0 */
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
     }
+    for (mi = 0; mi < fm_folder_marks_n_colors(); mi++)
+    {
+        guint color = fm_folder_marks_color(mi);
+
+        item = mark_strip_item_new(color);
+        if (color == current)
+            g_object_set_data(G_OBJECT(gtk_bin_get_child(GTK_BIN(item))),
+                              "fm-mark-checked", GINT_TO_POINTER(1));
+        connect_path_mark(item, path);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+    }
+    append_marks_file_items(menu, win);
+    gtk_widget_show_all(menu);
+    gtk_menu_item_set_submenu(GTK_MENU_ITEM(marks), menu);
+    return marks;
+#else
+    return NULL;
 #endif
 }
 

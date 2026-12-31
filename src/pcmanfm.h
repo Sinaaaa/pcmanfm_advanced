@@ -78,6 +78,10 @@ const char* pcmanfm_system_icon_theme_name(void); /* desktop's, or NULL */
 gboolean pcmanfm_can_open_path_in_terminal(FmPath* dir);
 void pcmanfm_open_folder_in_terminal(GtkWindow* parent, FmPath* dir);
 
+/* Preferences > General: the "New default location" as a new reference,
+ * or NULL when that option is off or the folder is gone */
+FmPath* pcmanfm_alternative_opening_path(void);
+
 G_END_DECLS
 
 #endif

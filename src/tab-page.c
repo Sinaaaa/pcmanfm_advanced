@@ -7252,6 +7252,17 @@ static GtkWidget* side_menu_build(FmTabPage* page, GtkTreeView* view,
                       ctx->mount && g_mount_can_unmount(ctx->mount),
                       SIDE_MENU_UNMOUNT, ctx);
     }
+    /* "Marks", as in the file view menu, for the folder of the row */
+    if (ctx->path && side_menu_win(ctx))
+    {
+        GtkWidget* marks = fm_main_win_marks_item_new(side_menu_win(ctx), ctx->path);
+
+        if (marks)
+        {
+            gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
+            gtk_menu_shell_append(GTK_MENU_SHELL(menu), marks);
+        }
+    }
     gtk_widget_show_all(menu);
     fm_main_win_ctx_menu_tag(menu);
     return menu;
@@ -8709,19 +8720,49 @@ static FmPath* fixed_new_tab_path(FmPath* going_away)
     return path;
 }
 
+/* Preferences > General: the alternative location at app opening, used in
+ * place of the home folder after an unmount; a new reference, or NULL when
+ * that option is off, the folder is gone or it is on what is going away */
+static FmPath* unmount_alt_path(FmPath* going_away)
+{
+    FmPath* path = pcmanfm_alternative_opening_path();
+
+    if (path && going_away &&
+        (fm_path_equal(path, going_away) ||
+         fm_path_has_prefix(path, going_away)))
+    {
+        fm_path_unref(path);
+        return NULL;
+    }
+    return path;
+}
+
 /* where a view of a side pane unmount goes, as a new reference, or NULL
  * when this folder was not unmounted from the side pane */
 static FmPath* side_unmount_target(FmFolder* folder)
 {
     FmPath* going_away = folder_unmount_from_side_pane(folder);
     FmPath* fixed;
+    FmPath* alt;
 
     if (!going_away)
         return NULL;
+    /* "Change folder in the tab to Home Folder or the alt. location" is
+     * selected: the alt. location comes before the fixed new tab one */
+    if (!app_config->close_on_unmount)
+    {
+        alt = unmount_alt_path(going_away);
+        if (alt)
+            return alt;
+    }
     fixed = fixed_new_tab_path(going_away);
     if (fixed)
         return fixed;
-    /* no fixed location in effect: home, but do not close */
+    /* no fixed location in effect: do not close, and go to the alt.
+     * location where this would have gone home */
+    alt = unmount_alt_path(going_away);
+    if (alt)
+        return alt;
 #if FM_CHECK_VERSION(1, 2, 0)
     if (app_config->home_path && app_config->home_path[0])
         return fm_path_new_for_str(app_config->home_path);
@@ -8751,6 +8792,16 @@ static void on_folder_unmount(FmFolder* folder, FmTabPage* page)
     {
         gtk_widget_destroy(GTK_WIDGET(page));
         return;
+    }
+    {
+        FmPath* alt = unmount_alt_path(fm_folder_get_path(folder));
+
+        if (alt)
+        {
+            fm_tab_page_chdir(page, alt);
+            fm_path_unref(alt);
+            return;
+        }
     }
 #if FM_CHECK_VERSION(1, 2, 0)
     if (app_config->home_path && app_config->home_path[0])

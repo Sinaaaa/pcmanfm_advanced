@@ -1693,8 +1693,9 @@ extern char* fm_opening_location;
  * the way the fixed new tab location is: ~/ expanded, URIs taken as
  * they are. NULL when the option is off, or when an absolute folder
  * is gone, so the caller falls back to the home folder. It only ever
- * replaces the home folder, see opening_cwd_is_home() below. */
-static FmPath* alternative_opening_path(void)
+ * replaces the home folder: at app opening (see opening_cwd_is_home()
+ * below) and when a view leaves unmounted media (tab-page.c). */
+FmPath* pcmanfm_alternative_opening_path(void)
 {
     const char* loc = fm_opening_location && fm_opening_location[0]
         ? fm_opening_location : "~/Downloads";
@@ -1892,7 +1893,7 @@ gboolean pcmanfm_run(gint screen_num)
              * to us, so this holds for a running daemon too. */
             char* cwd = ipc_cwd ? ipc_cwd : g_get_current_dir();
             FmPath* path = opening_cwd_is_home(cwd)
-                ? alternative_opening_path() : NULL;
+                ? pcmanfm_alternative_opening_path() : NULL;
             if (!path)
                 path = fm_path_new_for_path(cwd);
             win = fm_main_win_add_win(NULL, path);
