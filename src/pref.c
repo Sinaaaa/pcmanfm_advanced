@@ -906,9 +906,15 @@ static void pref_update_heading_color(GtkWidget* dlg)
                            * margin of a frame, so a section that is
                            * one keeps its inset */
                           ".fm-pref-compact .fm-pref-top"
+                          " { margin-left: %dpx; }"
+                          /* and an item that shares a box with its
+                           * heading, whose margin the compact CSS
+                           * would zero if it is a button */
+                          ".fm-pref-compact .fm-pref-item-inset"
                           " { margin-left: %dpx; }",
                           color ? color : "@theme_fg_color",
-                          PREF_CAT_HEADING_INSET);
+                          PREF_CAT_HEADING_INSET,
+                          PREF_CAT_ITEM_INSET);
     g_free(color);
     /* loading restyles the dialog and so comes back here: only on a change */
     if (g_strcmp0(css, loaded) == 0)
@@ -1246,6 +1252,438 @@ static void pref_categorize_general(GtkBuilder* builder)
                 "fm-pref-top");
     }
     g_list_free(kids);
+
+    w = gtk_widget_get_toplevel(page);
+    g_signal_connect(w, "style-updated",
+                     G_CALLBACK(pref_update_heading_color), NULL);
+    pref_update_heading_color(w);
+}
+
+/* ---- Layout tab categories, see restyle-layout.py ---- */
+
+/* the only child of @w, or NULL if it has none or several */
+static GtkWidget* pref_only_child(GtkWidget* w)
+{
+    GList* kids;
+    GtkWidget* child = NULL;
+
+    if (!GTK_IS_CONTAINER(w))
+        return NULL;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    if (kids && !kids->next)
+        child = GTK_WIDGET(kids->data);
+    g_list_free(kids);
+    return child;
+}
+
+/* down through alignment and other one-child wrappers, to the box,
+ * grid or frame inside them */
+static GtkWidget* pref_descend_wrappers(GtkWidget* w)
+{
+    GtkWidget* child;
+
+    while (w && GTK_IS_CONTAINER(w) && !GTK_IS_BOX(w)
+           && !GTK_IS_GRID(w) && !GTK_IS_FRAME(w)
+           && (child = pref_only_child(w)))
+        w = child;
+    return w;
+}
+
+/* the heading of a category section: the label of its frame, or a
+ * label before any of its items */
+static GtkWidget* pref_section_heading(GtkWidget* section)
+{
+    GList *kids, *l;
+    GtkWidget* heading = NULL;
+
+    if (GTK_IS_FRAME(section))
+        return gtk_frame_get_label_widget(GTK_FRAME(section));
+    if (!GTK_IS_CONTAINER(section))
+        return NULL;
+    kids = gtk_container_get_children(GTK_CONTAINER(section));
+    for (l = kids; l; l = l->next)
+    {
+        if (GTK_IS_LABEL(l->data))
+        {
+            heading = GTK_WIDGET(l->data);
+            break;
+        }
+        if (!GTK_IS_SEPARATOR(l->data))
+            break;
+    }
+    g_list_free(kids);
+    return heading;
+}
+
+/* style a heading like the other tabs', keeping its pref.ui text:
+ * the markup goes, and so does a mnemonic underscore */
+static void pref_style_heading_keep_text(GtkWidget* heading)
+{
+    const char* text = gtk_label_get_text(GTK_LABEL(heading));
+    char* clean;
+    int i, j = 0;
+
+    if (!text)
+        return;
+    clean = g_malloc(strlen(text) + 1);
+    for (i = 0; text[i]; i++)
+    {
+        if (text[i] == '_')
+        {
+            if (text[i + 1] == '_')
+                clean[j++] = text[i++];
+            continue;
+        }
+        clean[j++] = text[i];
+    }
+    clean[j] = '\0';
+    pref_style_heading(heading, clean);
+    g_free(clean);
+}
+
+/* a check item's label sits right after its checkbox, as on the
+ * other items: no label margin or alignment padding of its own,
+ * and no spacing in any box inside the button, so the gap is the
+ * compact CSS check margin and nothing else */
+static void pref_tighten_check_label(GtkWidget* w)
+{
+    GList *kids, *l;
+
+    if (!w)
+        return;
+    if (GTK_IS_LABEL(w))
+    {
+        gtk_widget_set_margin_start(w, 0);
+        gtk_widget_set_halign(w, GTK_ALIGN_START);
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(w), "xalign"))
+            g_object_set(w, "xalign", 0.0, NULL);
+    }
+    if (GTK_IS_BOX(w))
+        gtk_box_set_spacing(GTK_BOX(w), 0);
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(w), "left-padding"))
+        g_object_set(w, "left-padding", 0, NULL);
+    if (!GTK_IS_CONTAINER(w))
+        return;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    for (l = kids; l; l = l->next)
+        pref_tighten_check_label(GTK_WIDGET(l->data));
+    g_list_free(kids);
+}
+
+/* the items in @box sit @inset in from it, whatever smaller or
+ * old section indent pref.ui gave them; a bigger inset is a
+ * sub-item's offset from its parent and is kept */
+static void pref_set_item_insets(GtkWidget* box, GtkWidget* heading,
+                                 int inset)
+{
+    GList *kids, *l;
+
+    kids = gtk_container_get_children(GTK_CONTAINER(box));
+    for (l = kids; l; l = l->next)
+    {
+        GtkWidget* child = GTK_WIDGET(l->data);
+        GtkWidget* item = pref_descend_wrappers(child);
+
+        if (child == heading
+            || gtk_widget_get_margin_start(child) > 6)
+            continue;
+        gtk_widget_set_margin_start(child, inset);
+        /* in CSS too, see pref_update_heading_color(): the compact
+         * CSS zeroes the margin of a button */
+        if (inset > 0 && GTK_IS_BUTTON(child))
+            gtk_style_context_add_class(
+                    gtk_widget_get_style_context(child),
+                    "fm-pref-item-inset");
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(child),
+                                         "left-padding"))
+            g_object_set(child, "left-padding", 0, NULL);
+        if (item && GTK_IS_CHECK_BUTTON(item))
+            pref_tighten_check_label(item);
+    }
+    g_list_free(kids);
+}
+
+/* the box a section's items are in: inside its frame, or the one
+ * container under its heading, or the section itself when the
+ * heading and the items share a box */
+static GtkWidget* pref_section_content(GtkWidget* section,
+                                       GtkWidget* heading)
+{
+    GList *kids, *l;
+    GtkWidget *only = NULL, *content;
+    int count = 0;
+
+    if (GTK_IS_FRAME(section))
+    {
+        content = pref_descend_wrappers(gtk_bin_get_child(GTK_BIN(section)));
+        return GTK_IS_BOX(content) || GTK_IS_GRID(content)
+                   ? content : section;
+    }
+    kids = gtk_container_get_children(GTK_CONTAINER(section));
+    for (l = kids; l; l = l->next)
+        if (GTK_WIDGET(l->data) != heading)
+        {
+            count++;
+            only = GTK_WIDGET(l->data);
+        }
+    g_list_free(kids);
+    if (count == 1 && GTK_IS_CONTAINER(only))
+    {
+        content = pref_descend_wrappers(only);
+        if (GTK_IS_BOX(content) || GTK_IS_GRID(content))
+            return content;
+    }
+    return section;
+}
+
+/* a category section is a frame with a heading, or a vertical box
+ * whose heading comes before its items; a horizontal box is a row */
+static gboolean pref_is_section(GtkWidget* w)
+{
+    w = pref_descend_wrappers(w);
+    if (!w || !pref_section_heading(w))
+        return FALSE;
+    if (GTK_IS_FRAME(w))
+        return TRUE;
+    return GTK_IS_BOX(w)
+        && gtk_orientable_get_orientation(GTK_ORIENTABLE(w))
+               == GTK_ORIENTATION_VERTICAL;
+}
+
+/* one category section, in place: heading color, items one inset
+ * in from the heading, and the same again for any subcategory
+ * box among the items */
+static void pref_restyle_layout_section(GtkWidget* section)
+{
+    GtkWidget *heading, *content;
+    GList *kids, *l;
+
+    section = pref_descend_wrappers(section);
+    heading = pref_section_heading(section);
+    if (!heading)
+        return;
+    pref_style_heading_keep_text(heading);
+    content = pref_section_content(section, heading);
+    if (!content)
+        return;
+    pref_indent_section(section, content, heading);
+    pref_set_item_insets(content, content == section ? heading : NULL,
+                         content == section ? PREF_CAT_ITEM_INSET : 0);
+    kids = gtk_container_get_children(GTK_CONTAINER(content));
+    for (l = kids; l; l = l->next)
+    {
+        GtkWidget* child = GTK_WIDGET(l->data);
+        GtkWidget* sub = pref_descend_wrappers(child);
+
+        if (sub && sub != content && pref_is_section(sub))
+        {
+            if (sub != child)
+                gtk_widget_set_margin_start(sub, 0);
+            pref_restyle_layout_section(sub);
+        }
+    }
+    g_list_free(kids);
+}
+
+/* the maximum width of tab label spin, replaced with a fresh spin
+ * made like the Search results margin strip width spin on the
+ * Display tab, which is correct: that one is made in code with
+ * gtk_spin_button_new_with_range() and nothing else, so no entry
+ * width in characters, no maximum width, no alignment, icons,
+ * text attributes, style class or widget name of its own, and
+ * GTK sizes it to the widest value it can show. This one came
+ * from pref.ui, and tweaking its width and padding still left
+ * its number cropped to a narrow strip in the middle of a
+ * correctly sized box, so the pref.ui widget goes and a fresh
+ * one takes its place, keeping the adjustment, digits, tooltip,
+ * margins, mnemonic and value-changed handler. It still does
+ * not expand to fill its row. See
+ * fix-max-tab-chars-fresh-spin.py. */
+
+/* point any label mnemonic that aimed at the old spin at the new
+ * one, so the label still focuses it */
+static void pref_retarget_mnemonic(GtkWidget* w, GtkWidget* old_spin,
+                                   GtkWidget* new_spin)
+{
+    GList *kids, *l;
+
+    if (GTK_IS_LABEL(w)
+        && gtk_label_get_mnemonic_widget(GTK_LABEL(w)) == old_spin)
+        gtk_label_set_mnemonic_widget(GTK_LABEL(w), new_spin);
+    if (!GTK_IS_CONTAINER(w))
+        return;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    for (l = kids; l; l = l->next)
+        pref_retarget_mnemonic(GTK_WIDGET(l->data), old_spin, new_spin);
+    g_list_free(kids);
+}
+
+static void pref_shrink_max_tab_chars(GtkBuilder* builder)
+{
+    GtkWidget* old_spin = pref_builder_widget(builder, "max_tab_chars");
+    GtkWidget *parent, *spin, *top;
+    GtkAdjustment* adj;
+    char* tooltip;
+    double lower, upper, step;
+    guint attach_left = 0, attach_top = 0;
+    guint attach_width = 1, attach_height = 1;
+
+    if (!old_spin || !GTK_IS_SPIN_BUTTON(old_spin))
+        return;
+    parent = gtk_widget_get_parent(old_spin);
+    adj = gtk_spin_button_get_adjustment(GTK_SPIN_BUTTON(old_spin));
+    if (!parent || !GTK_IS_CONTAINER(parent) || !adj)
+        return;
+
+    /* a fresh spin, made the same way as the sample one; the
+     * range here only has to be valid, the real adjustment,
+     * with its value, goes on straight after */
+    lower = gtk_adjustment_get_lower(adj);
+    upper = gtk_adjustment_get_upper(adj);
+    step = gtk_adjustment_get_step_increment(adj);
+    if (upper <= lower)
+        upper = lower + 1;
+    if (step <= 0)
+        step = 1;
+    spin = gtk_spin_button_new_with_range(lower, upper, step);
+    gtk_spin_button_set_adjustment(GTK_SPIN_BUTTON(spin), adj);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(spin),
+                               gtk_spin_button_get_digits(
+                                       GTK_SPIN_BUTTON(old_spin)));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin),
+                              gtk_spin_button_get_value(
+                                      GTK_SPIN_BUTTON(old_spin)));
+    /* the same handler INIT_SPIN connected, with the same offset;
+     * the "changed" name is what it falls back to the buildable
+     * name for, and a fresh spin has none of its own */
+    g_object_set_data_full(G_OBJECT(spin), "changed",
+                           g_strdup("max_tab_chars"), g_free);
+    g_signal_connect(spin, "value-changed",
+                     G_CALLBACK(on_spin_changed),
+                     GSIZE_TO_POINTER(G_STRUCT_OFFSET(FmAppConfig,
+                                                      max_tab_chars)));
+
+    tooltip = gtk_widget_get_tooltip_text(old_spin);
+    if (tooltip)
+    {
+        gtk_widget_set_tooltip_text(spin, tooltip);
+        g_free(tooltip);
+    }
+    gtk_widget_set_sensitive(spin, gtk_widget_get_sensitive(old_spin));
+    gtk_widget_set_margin_start(spin,
+                                gtk_widget_get_margin_start(old_spin));
+    gtk_widget_set_margin_end(spin, gtk_widget_get_margin_end(old_spin));
+    gtk_widget_set_margin_top(spin, gtk_widget_get_margin_top(old_spin));
+    gtk_widget_set_margin_bottom(spin,
+                                 gtk_widget_get_margin_bottom(old_spin));
+    gtk_widget_set_hexpand(spin, FALSE);
+    gtk_widget_set_vexpand(spin, FALSE);
+    gtk_widget_set_halign(spin, GTK_ALIGN_START);
+    gtk_widget_set_valign(spin, GTK_ALIGN_CENTER);
+
+    top = gtk_widget_get_toplevel(old_spin);
+    if (top)
+        pref_retarget_mnemonic(top, old_spin, spin);
+
+    /* swap it in where the old one was: same place in its box,
+     * packed expand/fill FALSE like the sample, or the same
+     * grid/table cell, or just the same parent */
+    g_object_ref(old_spin);
+    if (GTK_IS_BOX(parent))
+    {
+        GList* kids = gtk_container_get_children(GTK_CONTAINER(parent));
+        int index = g_list_index(kids, old_spin);
+
+        g_list_free(kids);
+        gtk_container_remove(GTK_CONTAINER(parent), old_spin);
+        gtk_box_pack_start(GTK_BOX(parent), spin, FALSE, FALSE, 0);
+        if (index >= 0)
+            gtk_box_reorder_child(GTK_BOX(parent), spin, index);
+    }
+    else if (gtk_container_class_find_child_property(
+                     G_OBJECT_GET_CLASS(parent), "left-attach"))
+    {
+        gtk_container_child_get(GTK_CONTAINER(parent), old_spin,
+                                "left-attach", &attach_left,
+                                "top-attach", &attach_top,
+                                "width", &attach_width,
+                                "height", &attach_height, NULL);
+        gtk_container_remove(GTK_CONTAINER(parent), old_spin);
+        gtk_container_add(GTK_CONTAINER(parent), spin);
+        gtk_container_child_set(GTK_CONTAINER(parent), spin,
+                                "left-attach", attach_left,
+                                "top-attach", attach_top,
+                                "width", attach_width,
+                                "height", attach_height, NULL);
+    }
+    else
+    {
+        gtk_container_remove(GTK_CONTAINER(parent), old_spin);
+        gtk_container_add(GTK_CONTAINER(parent), spin);
+    }
+    gtk_widget_show(spin);
+    gtk_widget_destroy(old_spin);
+    g_object_unref(old_spin);
+}
+
+static void pref_ensure_dir_tree_item(GtkBuilder* builder, GtkWidget* page)
+{
+    GtkWidget* item = pref_builder_widget(builder, "no_child_non_expandable");
+    GtkWidget* w;
+    int total = 0;
+
+    if (!item)
+        return;
+    for (w = item; w && w != page; w = gtk_widget_get_parent(w))
+        total += gtk_widget_get_margin_start(w);
+    if (total < PREF_CAT_HEADING_INSET + PREF_CAT_ITEM_INSET)
+    {
+        gtk_widget_set_margin_start(item, PREF_CAT_ITEM_INSET);
+        gtk_style_context_add_class(gtk_widget_get_style_context(item),
+                                    "fm-pref-item-inset");
+    }
+    pref_tighten_check_label(item);
+}
+
+static void pref_restyle_layout(GtkBuilder* builder)
+{
+    GtkWidget* anchor = pref_builder_widget(builder, "hide_close_btn");
+    GtkWidget *page, *w;
+    GList *kids, *l;
+
+    if (!anchor)
+        return;
+    for (page = anchor; (w = gtk_widget_get_parent(page))
+            && !GTK_IS_NOTEBOOK(w); page = w)
+        ;
+    if (!w || page == anchor || !GTK_IS_BOX(page))
+    {
+        g_warning("pref: unexpected layout, Layout tab left as it is");
+        return;
+    }
+    /* every top level item of the page gets the same inset, as on
+     * the other two tabs, and every section among them is restyled */
+    kids = gtk_container_get_children(GTK_CONTAINER(page));
+    for (l = kids; l; l = l->next)
+    {
+        GtkWidget* child = GTK_WIDGET(l->data);
+        GtkWidget* section = pref_descend_wrappers(child);
+
+        gtk_widget_set_margin_start(child, PREF_CAT_HEADING_INSET);
+        gtk_widget_set_margin_top(child, 8);
+        gtk_style_context_add_class(gtk_widget_get_style_context(child),
+                                    "fm-pref-top");
+        if (section && pref_is_section(section))
+        {
+            if (section != child)
+                gtk_widget_set_margin_start(section, 0);
+            pref_restyle_layout_section(section);
+        }
+    }
+    g_list_free(kids);
+
+    pref_ensure_dir_tree_item(builder, page);
+    pref_shrink_max_tab_chars(builder);
 
     w = gtk_widget_get_toplevel(page);
     g_signal_connect(w, "style-updated",
@@ -4924,6 +5362,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         INIT_BOOL(builder, FmConfig, places_network, NULL);
         gtk_widget_show(GTK_WIDGET(gtk_builder_get_object(builder, "vbox_places")));
 #endif
+        pref_restyle_layout(builder); /* heading color and inset, as on the other tabs */
 
         /* 'Volume management' tab */
         INIT_BOOL(builder, FmAppConfig, mount_on_startup, NULL);
