@@ -1706,6 +1706,63 @@ static void menubar_style_reload(FmMainWin *win)
     g_free(font);
 }
 
+/* GTK drives menu selection from enter/leave crossing events only; its
+ * motion handler fakes an enter only while ignore_enter is set. An enter
+ * lost to the grab crossing when the menu maps under the pointer (the
+ * compact padding and the clamping in the position functions make that
+ * common) is therefore never recovered: the item under the pointer does
+ * not highlight until the pointer leaves it and comes back, though
+ * clicking it works. So check on motion: a selectable item under the
+ * pointer that is not prelit gets selected here. */
+static gboolean menu_hover_motion(GtkWidget *menu, GdkEventMotion *ev,
+                                  gpointer unused)
+{
+    GtkWidget *item = gtk_get_event_widget((GdkEvent *)ev);
+    GList *kids, *l;
+
+    (void)unused;
+    while (item && !GTK_IS_MENU_ITEM(item))
+        item = gtk_widget_get_parent(item);
+    if (!item || gtk_widget_get_parent(item) != menu
+        || GTK_IS_SEPARATOR_MENU_ITEM(item)
+        || !gtk_widget_get_visible(item)
+        || !gtk_widget_get_sensitive(item))
+        return FALSE;
+    if (gtk_widget_get_state_flags(item) & GTK_STATE_FLAG_PRELIGHT)
+        return FALSE; /* highlighted already: the normal case */
+    /* diagonal travel towards an open submenu: GTK's navigation triangle
+     * is keeping the parent item selected on purpose, do not fight it */
+    kids = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (l = kids; l; l = l->next)
+    {
+        GtkWidget *sub = GTK_IS_MENU_ITEM(l->data)
+            ? gtk_menu_item_get_submenu(GTK_MENU_ITEM(l->data)) : NULL;
+
+        if (sub && l->data != item && gtk_widget_get_visible(sub))
+        {
+            g_list_free(kids);
+            return FALSE;
+        }
+    }
+    g_list_free(kids);
+    /* deselect first: select_item() alone early-outs when the item is
+     * already the active one but has lost its prelight flag */
+    gtk_menu_shell_deselect(GTK_MENU_SHELL(menu));
+    gtk_menu_shell_select_item(GTK_MENU_SHELL(menu), item);
+    return FALSE;
+}
+
+static void menu_hover_watch(GtkWidget *menu)
+{
+    if (!g_object_get_data(G_OBJECT(menu), "fm-hover-watch"))
+    {
+        g_object_set_data(G_OBJECT(menu), "fm-hover-watch",
+                          GINT_TO_POINTER(1));
+        g_signal_connect(menu, "motion-notify-event",
+                         G_CALLBACK(menu_hover_motion), NULL);
+    }
+}
+
 /* The drop-down menus are windows of their own and so not below the bar for
  * CSS: give the menus of the titles (and their submenus) a class instead, so
  * that the font reaches them but not the context menus. */
@@ -1721,6 +1778,7 @@ static void menubar_tag_menu(GtkWidget *menu)
     {
         gtk_style_context_add_class(gtk_widget_get_style_context(menu), "fm-menubar-menu");
         gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE); /* no room for check marks that are not there */
+        menu_hover_watch(menu);
         if (!g_object_get_data(G_OBJECT(menu), "fm-fit-wired"))
         {
             g_object_set_data(G_OBJECT(menu), "fm-fit-wired", GINT_TO_POINTER(1));
@@ -1805,8 +1863,11 @@ static void menubar_class_menu(GtkWidget *menu)
     if (!GTK_IS_MENU_SHELL(menu))
         return;
     if (GTK_IS_MENU(menu))
+    {
         gtk_style_context_add_class(gtk_widget_get_style_context(menu),
                                     "fm-menubar-menu");
+        menu_hover_watch(menu);
+    }
     children = gtk_container_get_children(GTK_CONTAINER(menu));
     for (l = children; l; l = l->next)
         if (GTK_IS_MENU_ITEM(l->data))
@@ -3231,6 +3292,7 @@ static void ctx_tag_menu(GtkWidget* menu, GtkWidget* root)
     {
         gtk_style_context_add_class(gtk_widget_get_style_context(menu), "fm-ctx-menu");
         gtk_menu_set_reserve_toggle_size(GTK_MENU(menu), FALSE);
+        menu_hover_watch(menu);
         if (menu != root && !g_object_get_data(G_OBJECT(menu), CTX_WIRED_KEY))
         {
             g_object_set_data(G_OBJECT(menu), CTX_WIRED_KEY, GINT_TO_POINTER(1));
