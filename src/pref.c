@@ -951,17 +951,34 @@ static void pref_style_heading(GtkWidget* label, const char* text)
 
 /* the header color on a label that is not a category heading:
  * the fm-pref-heading class only, so its text and mnemonic stay
- * as they are */
+ * as they are, and the heading inset the other tabs' headings
+ * have, margin and fm-pref-top class alike (see
+ * pref_update_heading_color()), so it does not depend on a
+ * pref.ui margin or a page border width surviving the compact
+ * pass. The inset goes on the section holding the heading when
+ * the heading is a frame label, as on the other tabs, otherwise
+ * on the label itself. */
 static void pref_heading_color(GtkWidget* label)
 {
-    if (label && GTK_IS_LABEL(label))
-        gtk_style_context_add_class(gtk_widget_get_style_context(label),
-                                    "fm-pref-heading");
+    GtkWidget* target;
+    GtkWidget* parent;
+
+    if (!label || !GTK_IS_LABEL(label))
+        return;
+    gtk_style_context_add_class(gtk_widget_get_style_context(label),
+                                "fm-pref-heading");
+    parent = gtk_widget_get_parent(label);
+    target = (parent && GTK_IS_FRAME(parent)
+              && gtk_frame_get_label_widget(GTK_FRAME(parent)) == label)
+                 ? parent : label;
+    gtk_widget_set_margin_start(target, PREF_CAT_HEADING_INSET);
+    gtk_style_context_add_class(gtk_widget_get_style_context(target),
+                                "fm-pref-top");
 }
 
 /* the Modules tab headings, "Do not load..." and "Load these
  * modules...", from pref.ui: found by their text, frame labels
- * included, and given the header color */
+ * included, and given the header color and inset */
 static void pref_modules_heading_label(GtkWidget* w)
 {
     const char* text;
@@ -6218,7 +6235,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
             GtkTreeIter it;
 
             gtk_widget_show(GTK_WIDGET(obj));
-            pref_modules_headings(GTK_WIDGET(obj)); /* header color */
+            pref_modules_headings(GTK_WIDGET(obj)); /* header color and inset */
 
             /* blacklist */
             tree_sel = gtk_tree_view_get_selection(view);
