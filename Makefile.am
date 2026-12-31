@@ -954,6 +954,7 @@ nobase_dist_pkgdata_DATA += \
 	icons/pcmanfm_a_dark_theme/symbolic/apps/applications-other-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/apps/preferences-desktop-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/apps/system-file-manager-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/devices/computer-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/devices/drive-harddisk-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/devices/drive-harddisk-system-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/devices/drive-harddisk-usb-symbolic.svg \
@@ -978,6 +979,7 @@ nobase_dist_pkgdata_DATA += \
 	icons/pcmanfm_a_dark_theme/symbolic/places/folder-videos-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/places/inode-directory-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/places/network-workgroup-symbolic.svg \
+	icons/pcmanfm_a_dark_theme/symbolic/places/system-software-install-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/places/user-bookmarks-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/places/user-desktop-symbolic.svg \
 	icons/pcmanfm_a_dark_theme/symbolic/places/user-home-symbolic.svg \
@@ -1143,6 +1145,7 @@ nobase_dist_pkgdata_DATA += \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/apps/applications-other-symbolic.svg \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/apps/preferences-desktop-symbolic.svg \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/apps/system-file-manager-symbolic.svg \
+	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/devices/computer-symbolic.svg \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/devices/drive-harddisk-symbolic.svg \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/devices/drive-harddisk-system-symbolic.svg \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/devices/drive-harddisk-usb-symbolic.svg \
@@ -1167,6 +1170,7 @@ nobase_dist_pkgdata_DATA += \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/places/folder-videos-symbolic.svg \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/places/inode-directory-symbolic.svg \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/places/network-workgroup-symbolic.svg \
+	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/places/system-software-install-symbolic.svg \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/places/user-bookmarks-symbolic.svg \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/places/user-desktop-symbolic.svg \
 	icons/pcmanfm_a_somewhat_lighter_theme/symbolic/places/user-home-symbolic.svg \
