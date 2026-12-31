@@ -821,6 +821,15 @@ enum {
 #define PREF_CAT_HEADING_INSET 3
 #define PREF_CAT_ITEM_INSET 3
 
+/* the General tab categories that are made by moving rows out
+ * of the old Behavior section, see pref_categorize_general() */
+enum {
+    PREF_GEN_FILE_OPENING,
+    PREF_GEN_ALT_LOCATIONS,
+    PREF_N_GEN_CATS
+};
+#define PREF_GEN_CAT_KEY "fm-pref-general-category"
+
 /* tags every child of @box that has no category yet with @cat */
 static void pref_group(GtkWidget* box, int cat)
 {
@@ -1084,6 +1093,163 @@ static void pref_categorize_display(GtkBuilder* builder)
 
     w = gtk_widget_get_toplevel(page);
     g_signal_connect(w, "style-updated", G_CALLBACK(pref_update_heading_color), NULL);
+    pref_update_heading_color(w);
+}
+
+/* ---- General tab categories, see categorize-general.py ---- */
+
+static GtkWidget* pref_builder_widget(GtkBuilder* builder, const char* name)
+{
+    GObject* obj = gtk_builder_get_object(builder, name);
+
+    return obj ? GTK_WIDGET(obj) : NULL;
+}
+
+/* move @w into @box, at the end, keeping it alive on the way */
+static void pref_move_widget(GtkWidget* w, GtkWidget* box)
+{
+    GtkWidget* parent;
+
+    if (!w || !(parent = gtk_widget_get_parent(w)))
+        return;
+    g_object_ref(w);
+    gtk_container_remove(GTK_CONTAINER(parent), w);
+    gtk_box_pack_start(GTK_BOX(box), w, FALSE, FALSE, 0);
+    g_object_unref(w);
+}
+
+/* collect the widgets under @w tagged with General category @cat,
+ * in tree order, without descending into a tagged widget */
+static void pref_collect_tagged(GtkWidget* w, int cat, GList** list)
+{
+    GList *kids, *l;
+
+    if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), PREF_GEN_CAT_KEY))
+            == cat + 1)
+    {
+        *list = g_list_append(*list, w);
+        return;
+    }
+    if (!GTK_IS_CONTAINER(w))
+        return;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    for (l = kids; l; l = l->next)
+        pref_collect_tagged(GTK_WIDGET(l->data), cat, list);
+    g_list_free(kids);
+}
+
+/* a new category section: heading, then the box its items go in,
+ * with the Display categories' inset */
+static GtkWidget* pref_new_category_section(const char* title,
+                                            GtkWidget** content_out)
+{
+    GtkWidget* section = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget* heading = gtk_label_new(NULL);
+    GtkWidget* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+
+    gtk_widget_set_margin_start(content, PREF_CAT_ITEM_INSET);
+    gtk_widget_set_margin_start(section, PREF_CAT_HEADING_INSET);
+    gtk_widget_set_margin_top(section, 8);
+    pref_style_heading(heading, _(title));
+    gtk_box_pack_start(GTK_BOX(section), heading, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(section), content, FALSE, FALSE, 0);
+    gtk_widget_show_all(section);
+    *content_out = content;
+    return section;
+}
+
+static void pref_categorize_general(GtkBuilder* builder)
+{
+    static const char* const titles[PREF_N_GEN_CATS] = {
+        N_("File Opening"), N_("Alt Locations")
+    };
+    static const char* const file_opening[] = {
+        "single_click", "middle_click", "auto_sel_box", "quick_exec", NULL
+    };
+    GtkWidget *confirm = pref_builder_widget(builder, "confirm_del");
+    GtkWidget *focus = pref_builder_widget(builder, "focus_previous");
+    GtkWidget *change_tab = pref_builder_widget(builder, "change_tab_on_drop");
+    GtkWidget *box, *section, *page, *w;
+    GtkWidget* content[PREF_N_GEN_CATS];
+    GList *kids, *l, *tagged;
+    int cat, pos = 0, i;
+
+    if (!confirm || !focus || !change_tab)
+        return;
+    /* the Behavior items are all in one box: that box, its section
+     * and the page are found from three of the items that stay */
+    box = gtk_widget_get_parent(confirm);
+    if (!box || !GTK_IS_BOX(box)
+        || gtk_widget_get_parent(focus) != box
+        || gtk_widget_get_parent(change_tab) != box)
+    {
+        g_warning("pref: unexpected layout, General tab left as it is");
+        return;
+    }
+    for (page = box; (w = gtk_widget_get_parent(page))
+            && !GTK_IS_NOTEBOOK(w); page = w)
+        ;
+    if (!w || page == box || !GTK_IS_BOX(page))
+    {
+        g_warning("pref: unexpected layout, General tab left as it is");
+        return;
+    }
+    for (section = box; gtk_widget_get_parent(section) != page;
+            section = gtk_widget_get_parent(section))
+        ;
+
+    /* File Opening before the old Behavior section, Alt Locations
+     * after it, so the page keeps its old top to bottom flow */
+    gtk_container_child_get(GTK_CONTAINER(page), section, "position",
+                            &pos, NULL);
+    for (cat = 0; cat < PREF_N_GEN_CATS; cat++)
+    {
+        GtkWidget* new_section = pref_new_category_section(titles[cat],
+                                                           &content[cat]);
+
+        gtk_box_pack_start(GTK_BOX(page), new_section, FALSE, FALSE, 0);
+        gtk_box_reorder_child(GTK_BOX(page), new_section,
+                              cat == PREF_GEN_FILE_OPENING ? pos : pos + 2);
+    }
+
+    for (i = 0; file_opening[i]; i++)
+        pref_move_widget(pref_builder_widget(builder, file_opening[i]),
+                         content[PREF_GEN_FILE_OPENING]);
+    /* the rows built in this file that move, tagged as made: the
+     * .desktop files check, then the location box */
+    for (cat = 0; cat < PREF_N_GEN_CATS; cat++)
+    {
+        tagged = NULL;
+        pref_collect_tagged(page, cat, &tagged);
+        for (l = tagged; l; l = l->next)
+            pref_move_widget(GTK_WIDGET(l->data), content[cat]);
+        g_list_free(tagged);
+    }
+    pref_move_widget(pref_builder_widget(builder, "on_unmount_vbox"),
+                     content[PREF_GEN_ALT_LOCATIONS]);
+
+    w = pref_find_heading(section);
+    if (w)
+        pref_style_heading(w, _("General Behavior"));
+    pref_indent_section(section, box, w);
+    gtk_widget_set_margin_top(section, 8);
+
+    /* every top level item of the page gets the same inset, as on
+     * the Display tab, so all the headings line up */
+    kids = gtk_container_get_children(GTK_CONTAINER(page));
+    for (l = kids; l; l = l->next)
+    {
+        gtk_widget_set_margin_start(GTK_WIDGET(l->data),
+                                    PREF_CAT_HEADING_INSET);
+        gtk_style_context_add_class(
+                gtk_widget_get_style_context(GTK_WIDGET(l->data)),
+                "fm-pref-top");
+    }
+    g_list_free(kids);
+
+    w = gtk_widget_get_toplevel(page);
+    g_signal_connect(w, "style-updated",
+                     G_CALLBACK(pref_update_heading_color), NULL);
     pref_update_heading_color(w);
 }
 
@@ -1860,6 +2026,8 @@ static void init_edit_desktop_row(GtkBuilder* builder)
         return;
     }
     check = gtk_check_button_new_with_mnemonic(_("Open .desktop files with their default application instead of running them"));
+    g_object_set_data(G_OBJECT(check), PREF_GEN_CAT_KEY,
+                      GINT_TO_POINTER(PREF_GEN_FILE_OPENING + 1));
     gtk_widget_set_tooltip_text(check, _("Off: opening a .desktop file runs the launcher, as libfm does. "
                                          "On: it is opened like any other file, by the application set for "
                                          "application/x-desktop, e.g. a text editor. \"Open With\" always works the latter way."));
@@ -1950,6 +2118,8 @@ static void init_fixed_new_tab_row(GtkBuilder* builder)
         return;
     }
     box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    g_object_set_data(G_OBJECT(box), PREF_GEN_CAT_KEY,
+                      GINT_TO_POINTER(PREF_GEN_ALT_LOCATIONS + 1));
     check = gtk_check_button_new_with_mnemonic(_("Enable _fixed new tab locations"));
     gtk_widget_set_tooltip_text(check, _("On: New Tab (Ctrl+T, the menu and the toolbar button) "
                                          "opens the folder below instead of the current folder. "
@@ -4694,6 +4864,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(gtk_builder_get_object(builder, "go_home_on_unmount")), TRUE);
         g_signal_connect(gtk_builder_get_object(builder, "close_on_unmount"),
                          "toggled", G_CALLBACK(on_close_on_unmount_toggled), app_config);
+        pref_categorize_general(builder); /* after every General row is made */
 
         /* 'Display' tab */
         /* the sizes of the file views are the zoom levels (icon_size_s/m/xl/xxl in
