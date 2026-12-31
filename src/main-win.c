@@ -1636,14 +1636,28 @@ static void menubar_style_reload(FmMainWin *win)
      * is attached to the menu bar widget itself
      * (menubar_style_init()) at a priority above the user's
      * gtk.css, the bundled stylesheet and any system theme, so a
-     * menubar rule in ~/.config/gtk-3.0/gtk.css does not win. */
+     * menubar rule in ~/.config/gtk-3.0/gtk.css does not win.
+     *
+     * The same color is also the border color on both sides of the
+     * seam between the two bars, with no shadow on the menu bar:
+     * some themes paint a divider line there (the bundled Nordic
+     * does, the bundled Breeze does not), as the menu bar's bottom
+     * border, the tool bar's top border or a menu bar shadow, and
+     * whichever it is it now takes the color both bars already
+     * have there. The border width is left alone, so nothing
+     * moves, and no other edge of either bar is matched. */
     if (menubar_bg_provider)
     {
         char *bg = menubar_toolbar_background(win);
         char *bg_css = g_strdup_printf("menubar {"
                                        "  background-color: %s;"
                                        "  background-image: none;"
-                                       "}", bg);
+                                       "  border-bottom-color: %s;"
+                                       "  box-shadow: none;"
+                                       "}"
+                                       "toolbar {"
+                                       "  border-top-color: %s;"
+                                       "}", bg, bg, bg);
 
         css_provider_load_cached(menubar_bg_provider, &bg_loaded, bg_css);
         g_free(bg_css);
@@ -1849,18 +1863,26 @@ static void menubar_style_init(FmMainWin *win, GtkWidget *menubar)
     }
     if (!menubar_bg_provider)
         menubar_bg_provider = gtk_css_provider_new();
-    /* On the bar itself, not for the screen, and above every other
-     * provider in the program: only this widget's background is
-     * overridden, and neither a menubar rule in the user's
+    /* On the bars themselves, not for the screen, and above every
+     * other provider in the program: only the menu bar's
+     * background and the border color on the seam between the bars
+     * are overridden, and neither a menubar rule in the user's
      * ~/.config/gtk-3.0/gtk.css nor the bundled stylesheet nor a
-     * system theme repaints it. */
+     * system theme repaints them. Each rule in the provider only
+     * matches its own bar. */
     gtk_style_context_add_provider(
         gtk_widget_get_style_context(menubar),
         GTK_STYLE_PROVIDER(menubar_bg_provider),
         FM_CSS_PRIORITY_APP + 10);
     if (win->toolbar)
+    {
+        gtk_style_context_add_provider(
+            gtk_widget_get_style_context(GTK_WIDGET(win->toolbar)),
+            GTK_STYLE_PROVIDER(menubar_bg_provider),
+            FM_CSS_PRIORITY_APP + 10);
         g_signal_connect(win->toolbar, "style-updated",
                          G_CALLBACK(on_toolbar_style_updated), win);
+    }
     menubar_style_reload(win);
 }
 
