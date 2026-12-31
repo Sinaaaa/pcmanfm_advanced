@@ -11,7 +11,7 @@ Also the host system should have the basic Adwaita themes installed,
 otherwise the built in themes will behave unexpectedly, if the app can 
 even launch. I don't have a Linux computer without these to test 
 what happens & I don't want to bundle these too with the app.
-
+(distros that don't use 100% manual installer should pretty much always have these)
 
 
 If you use gpaste, it's better to just not use pcmanfm at all! (it ruins copy pasting in pcmanfm, fork and vanilla)
