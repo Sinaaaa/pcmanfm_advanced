@@ -7051,6 +7051,32 @@ static void side_menu_position(GtkMenu* menu, gint* x, gint* y,
     *push_in = FALSE;
 }
 
+/* Where a submenu of this menu (Marks) is kept inside, in screen
+ * coordinates: the same bounds side_menu_position() puts the menu
+ * itself in. Across, the monitor work area, as the submenu sits to the
+ * right of the menu, over the file view, and not inside the narrow
+ * side pane; down, the side pane view. Handed to
+ * fm_main_win_ctx_menu_tag(), whose ctx_submenu_placed() (main-win.c)
+ * flips the submenu to the left of its item when it does not fit on
+ * the right and moves it up when it would run past the bottom, with
+ * the work area winning again there when it is taller than the view. */
+static void side_menu_submenu_area(struct SideMenuCtx* ctx, GtkWidget* menu,
+                                   GdkRectangle* area)
+{
+    /* the menu is not attached to the view yet, so its screen would be
+     * the default one */
+    GdkScreen* screen = gtk_widget_get_screen(ctx->view ? ctx->view : menu);
+    GdkRectangle view;
+    gint n = gdk_screen_get_monitor_at_point(screen, ctx->x, ctx->y);
+
+    gdk_screen_get_monitor_workarea(screen, n, area);
+    if (side_menu_view_rect(ctx, &view))
+    {
+        area->y = view.y;
+        area->height = view.height;
+    }
+}
+
 /* The menu for the row @it of @model, or NULL when the row has nothing
  * to offer (a directory tree row that is not a folder yet, say). */
 static GtkWidget* side_menu_build(FmTabPage* page, GtkTreeView* view,
@@ -7264,7 +7290,12 @@ static GtkWidget* side_menu_build(FmTabPage* page, GtkTreeView* view,
         }
     }
     gtk_widget_show_all(menu);
-    fm_main_win_ctx_menu_tag(menu);
+    {
+        GdkRectangle area;
+
+        side_menu_submenu_area(ctx, menu, &area);
+        fm_main_win_ctx_menu_tag(menu, &area);
+    }
     return menu;
 }
 

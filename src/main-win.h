@@ -88,8 +88,10 @@ gint fm_main_win_add_tab(FmMainWin* win, FmPath* path);
 FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path);
 
 /* tag a menu of our own like the file view right click menu (the
- * fm-ctx-menu class, no mnemonics); for the side pane menu in tab-page.c */
-void fm_main_win_ctx_menu_tag(GtkWidget* menu);
+ * fm-ctx-menu class, no mnemonics, and its submenus kept inside @area,
+ * in screen coordinates, NULL for no such area); for the side pane
+ * menu in tab-page.c */
+void fm_main_win_ctx_menu_tag(GtkWidget* menu, const GdkRectangle* area);
 
 /* a "Marks" entry like the one of the file view menu, for the folder @path;
  * NULL when built without the color strips (GTK 2) */

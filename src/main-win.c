@@ -2825,7 +2825,10 @@ extern gboolean fm_classic_context_menu; /* app-config.c */
 
 typedef struct
 {
-    GdkRectangle area;     /* the visible part of the file view, in screen coordinates */
+    GdkRectangle area;     /* where the menu and its submenus are kept inside, in
+                            * screen coordinates: the visible part of the file
+                            * view, or the area fm_main_win_ctx_menu_tag() was
+                            * given for the side pane menu */
     gboolean have_area;
     int x, y;              /* where the pointer was */
 } CtxPos;
@@ -3015,9 +3018,11 @@ static void ctx_menu_size(GtkWidget* menu, int* w, int* h)
 
 /* Where a submenu goes. GTK sets "anchor-hints" and the offsets of a submenu right before it
  * shows it, and lets the display flip it to whatever fits the monitor. The area that counts here
- * is the visible part of the file view instead: to the right of the item that it belongs to if
- * it fits in there, else to the left of it, and in any case moved until it is inside. So that
- * is set again here, as soon as GTK has set the horizontal offset (the last of the three). */
+ * is the root menu's area instead (the visible part of the file view, or what the side pane
+ * menu handed over): to the right of the item that it belongs to if it fits in there, else to
+ * the left of it, and in any case moved until it is inside, and inside the monitor work area,
+ * which wins when the submenu is taller or wider than that area. So that is set again here, as
+ * soon as GTK has set the horizontal offset (the last of the three). */
 static void ctx_submenu_placed(GObject* obj, GParamSpec* pspec, gpointer data)
 {
     GtkWidget* sub = GTK_WIDGET(obj);
@@ -3026,8 +3031,9 @@ static void ctx_submenu_placed(GObject* obj, GParamSpec* pspec, gpointer data)
     CtxPos* p = root ? g_object_get_data(G_OBJECT(root), CTX_POS_KEY) : NULL;
     GtkStyleContext* sc;
     GtkBorder pad;
-    GdkRectangle ir;
-    int x, y, right, bottom, sw, sh;
+    GdkRectangle ir, work;
+    GdkScreen* screen;
+    int x, y, right, bottom, sw, sh, n;
 
     if (g_object_get_data(obj, CTX_BUSY_KEY) || !item || !p || !p->have_area)
         return;
@@ -3050,6 +3056,20 @@ static void ctx_submenu_placed(GObject* obj, GParamSpec* pspec, gpointer data)
         y = bottom - sh;
     if (y < p->area.y)
         y = p->area.y;
+    /* and in any case inside the work area, which wins when the submenu
+     * is taller or wider than the area, as in side_menu_position() in
+     * tab-page.c: a panel at the bottom is not room for menu entries */
+    screen = gtk_widget_get_screen(sub);
+    n = gdk_screen_get_monitor_at_point(screen, ir.x, ir.y);
+    gdk_screen_get_monitor_workarea(screen, n, &work);
+    if (x + sw > work.x + work.width)
+        x = work.x + work.width - sw;
+    if (x < work.x)
+        x = work.x;
+    if (y + sh > work.y + work.height)
+        y = work.y + work.height - sh;
+    if (y < work.y)
+        y = work.y;
     g_object_set_data(obj, CTX_BUSY_KEY, GINT_TO_POINTER(1));
     /* the anchor of the right-hand placement GTK asks for is the top right corner of the item */
     g_object_set(obj, "anchor-hints", GDK_ANCHOR_RESIZE,
@@ -3129,10 +3149,27 @@ static void ctx_tag_menu(GtkWidget* menu, GtkWidget* root)
 }
 
 /* the same tagging for a menu of our own made elsewhere (the side pane
- * right click menu in tab-page.c): the fm-ctx-menu class, and no
- * mnemonics */
-void fm_main_win_ctx_menu_tag(GtkWidget* menu)
+ * right click menu in tab-page.c): the fm-ctx-menu class, no mnemonics,
+ * and the placement of its submenus, which ctx_submenu_placed() keeps
+ * inside @area. Without an area that placement is left to GTK, which is
+ * how the Marks submenu of the side pane menu ran off the bottom of the
+ * screen: the wiring was there, but the root menu had no area to clamp
+ * to, unlike the file view menu. */
+void fm_main_win_ctx_menu_tag(GtkWidget* menu, const GdkRectangle* area)
 {
+    CtxPos* pos = g_object_get_data(G_OBJECT(menu), CTX_POS_KEY);
+
+    if (area && !pos)
+    {
+        pos = g_new0(CtxPos, 1);
+        g_object_set_data_full(G_OBJECT(menu), CTX_POS_KEY, pos, g_free);
+    }
+    if (pos)
+    {
+        pos->have_area = area != NULL;
+        if (area)
+            pos->area = *area;
+    }
     ctx_tag_menu(menu, menu);
 }
 
