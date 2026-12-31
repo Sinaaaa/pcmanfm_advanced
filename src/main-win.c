@@ -1665,6 +1665,13 @@ static void menubar_style_reload(FmMainWin *win)
     }
     font = font_to_css(fm_menubar_font, 0, TRUE); /* no font set: the theme's */
     compact = compact_menu_css("fm-menubar-menu");
+    /* No window dragging from the bar itself: themes set
+     * -GtkWidget-window-dragging on menubars and toolbars, and
+     * GtkWindow then treats a double click on the exposed parts
+     * of the bar (the empty area right of the titles, the border)
+     * as a titlebar double click, maximizing the window. The
+     * same line is in toolbar_style_reload(), for its padding
+     * and the gaps between its items. */
     /* CSS padding cannot be negative, so a negative top or
      * bottom setting is written as a negative margin on the
      * label instead, pulling that edge in past where 0 stops,
@@ -1673,6 +1680,7 @@ static void menubar_style_reload(FmMainWin *win)
      * and the drop-down stay flush with it, and only the room
      * the font asks for is eaten. */
     css = g_strdup_printf("menubar {"
+                          "  -GtkWidget-window-dragging: false;"
                           "  padding-top: 0px;"
                           "  padding-bottom: 0px;"
                           "  min-height: 0px;"
@@ -2005,7 +2013,12 @@ static void toolbar_style_reload(void)
     pad_bottom = MAX(0, 1 - loc);
     margin_top = loc < -1 ? loc + 1 : 0;
     margin_bottom = loc > 1 ? 1 - loc : 0;
-    css = g_strdup_printf(".fm-location {%s}"
+    /* no window dragging from the bar itself: see
+     * menubar_style_reload() */
+    css = g_strdup_printf("toolbar {"
+                          "  -GtkWidget-window-dragging: false;"
+                          "}"
+                          ".fm-location {%s}"
                           "entry.fm-location {"
                           "  padding-top: %dpx;"
                           "  padding-bottom: %dpx;"
