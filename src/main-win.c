@@ -1665,6 +1665,13 @@ static void menubar_style_reload(FmMainWin *win)
     }
     font = font_to_css(fm_menubar_font, 0, TRUE); /* no font set: the theme's */
     compact = compact_menu_css("fm-menubar-menu");
+    /* CSS padding cannot be negative, so a negative top or
+     * bottom setting is written as a negative margin on the
+     * label instead, pulling that edge in past where 0 stops,
+     * as the tab padding does. On the label, not the item:
+     * the item keeps the height of the bar, so the highlight
+     * and the drop-down stay flush with it, and only the room
+     * the font asks for is eaten. */
     css = g_strdup_printf("menubar {"
                           "  padding-top: 0px;"
                           "  padding-bottom: 0px;"
@@ -1685,8 +1692,8 @@ static void menubar_style_reload(FmMainWin *win)
                           "menubar > menuitem > label {"
                           "  padding-top: 0px;"
                           "  padding-bottom: 0px;"
-                          "  margin-top: 0px;"
-                          "  margin-bottom: 0px;"
+                          "  margin-top: %dpx;"
+                          "  margin-bottom: %dpx;"
                           "  min-height: 0px;"
                           "%s"
                           "}"
@@ -1697,9 +1704,10 @@ static void menubar_style_reload(FmMainWin *win)
                           "%s"
                           "}"
                           "%s",
-                          fm_menubar_pad_top, fm_menubar_pad_right,
-                          fm_menubar_pad_bottom, fm_menubar_pad_left,
-                          font, font, font, compact);
+                          MAX(0, fm_menubar_pad_top), fm_menubar_pad_right,
+                          MAX(0, fm_menubar_pad_bottom), fm_menubar_pad_left,
+                          font, MIN(0, fm_menubar_pad_top),
+                          MIN(0, fm_menubar_pad_bottom), font, font, compact);
     css_provider_load_cached(menubar_provider, &loaded, css);
     g_free(css);
     g_free(compact);

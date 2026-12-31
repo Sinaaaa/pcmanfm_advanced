@@ -3829,10 +3829,11 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new(_("Menu bar top padding (px):"));
     gtk_widget_set_halign(label, GTK_ALIGN_START);
-    btn = gtk_spin_button_new_with_range(0, 30, 1);
+    btn = gtk_spin_button_new_with_range(-10, 30, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_menubar_pad_top);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
-    gtk_widget_set_tooltip_text(btn, _("Room above the text of each title of the menu bar"));
+    gtk_widget_set_tooltip_text(btn, _("Room above the text of each title of the menu bar; negative pulls the edge in"));
     g_signal_connect(btn, "value-changed", G_CALLBACK(on_menubar_pad_set),
                      &fm_menubar_pad_top);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
@@ -3844,10 +3845,11 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new(_("Menu bar bottom padding (px):"));
     gtk_widget_set_halign(label, GTK_ALIGN_START);
-    btn = gtk_spin_button_new_with_range(0, 30, 1);
+    btn = gtk_spin_button_new_with_range(-10, 30, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_menubar_pad_bottom);
     gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
-    gtk_widget_set_tooltip_text(btn, _("Room below the text of each title of the menu bar"));
+    gtk_widget_set_tooltip_text(btn, _("Room below the text of each title of the menu bar; negative pulls the edge in"));
     g_signal_connect(btn, "value-changed", G_CALLBACK(on_menubar_pad_set),
                      &fm_menubar_pad_bottom);
     gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);

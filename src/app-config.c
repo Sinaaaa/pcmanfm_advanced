@@ -1057,9 +1057,9 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
         fm_key_file_get_int(kf, "ui", "menu_item_gap", &fm_menu_item_gap);
         fm_menu_item_gap = CLAMP(fm_menu_item_gap, 0, 20);
         fm_key_file_get_int(kf, "ui", "menubar_pad_top", &fm_menubar_pad_top);
-        fm_menubar_pad_top = CLAMP(fm_menubar_pad_top, 0, 30);
+        fm_menubar_pad_top = CLAMP(fm_menubar_pad_top, -10, 30);
         fm_key_file_get_int(kf, "ui", "menubar_pad_bottom", &fm_menubar_pad_bottom);
-        fm_menubar_pad_bottom = CLAMP(fm_menubar_pad_bottom, 0, 30);
+        fm_menubar_pad_bottom = CLAMP(fm_menubar_pad_bottom, -10, 30);
         fm_key_file_get_int(kf, "ui", "menubar_pad_left", &fm_menubar_pad_left);
         fm_menubar_pad_left = CLAMP(fm_menubar_pad_left, 0, 30);
         fm_key_file_get_int(kf, "ui", "menubar_pad_right", &fm_menubar_pad_right);
