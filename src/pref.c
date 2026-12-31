@@ -816,10 +816,10 @@ enum {
 };
 #define PREF_CAT_KEY "fm-pref-category"
 /* headings a little in from the edge of the page, the items
- * under them that much again: the 6 px inset used elsewhere
- * in this file, twice over for the items */
-#define PREF_CAT_HEADING_INSET 6
-#define PREF_CAT_ITEM_INSET 6
+ * under them that much again, half the 6 px inset used
+ * elsewhere in this file at each step */
+#define PREF_CAT_HEADING_INSET 3
+#define PREF_CAT_ITEM_INSET 3
 
 /* tags every child of @box that has no category yet with @cat */
 static void pref_group(GtkWidget* box, int cat)
