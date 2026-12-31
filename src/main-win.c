@@ -1271,11 +1271,20 @@ static void statusbar_apply_height(FmMainWin *win)
                                     fm_statusbar_height > 0 ? fm_statusbar_height : 1);
 }
 
-/* ---- menu bar: font of the titles and as little space around them as possible ----
+/* ---- menu bar: font of the titles, as little space around them as
+ * possible, and the background of the tool bar below it ----
  *
- * Only the titles of the bar are matched; the popup menus are windows of their
- * own and are not touched. The room around each title is set in Preferences > Display. */
+ * Only the titles of the bar are matched by the font and padding
+ * rules; the popup menus are windows of their own and are not
+ * touched. The room around each title is set in Preferences >
+ * Display. The background rule is separate, below: it matches the
+ * bar itself and nothing in it. */
 static GtkCssProvider *menubar_provider = NULL;
+static GtkCssProvider *menubar_bg_provider = NULL;
+
+/* defined with the tabs below: renders a style context's background
+ * and reads the color back */
+static char *tabs_rendered_bg(GtkStyleContext *ctx, GtkStateFlags state);
 
 /* ---- compact menus: the menus of the menu bar and the right click menu of the file view ----
  * How compact they are, whatever the theme asks for, in pixels: the space above and below the
@@ -1579,13 +1588,67 @@ static void menu_mark_submenu_label(GtkWidget *item)
     g_free(marked);
 }
 
-static void menubar_style_reload(void)
+/* The background the tool bar is actually painted in, as a CSS
+ * color.
+ *
+ * Nothing in this program colors the tool bar: its background is
+ * whatever the theme in use gives the "toolbar" node. Under a
+ * bundled theme that is theme_base_css in pcmanfm.c
+ * (@theme_bg_color) unless the bundled stylesheet paints the tool
+ * bar itself; under a system or "gtk:<name>" theme it is that
+ * theme's toolbar rule, and the user's ~/.config/gtk-3.0/gtk.css
+ * sits above such a theme, so it can repaint the tool bar and it
+ * can redefine the named colors (KDE writes such a file, with a
+ * colors.css of @define-color lines). So no named color is copied
+ * by name here: @theme_bg_color can resolve to a value the tool
+ * bar is not painted in. The painted color is read from the tool
+ * bar widget instead, as tabs_menu_colors() reads the menu
+ * highlight, and menubar_style_reload() runs again whenever the
+ * tool bar's style changes, so a theme change re-reads it. A tool
+ * bar that paints nothing of its own shows the window behind it,
+ * so that is read next; the named color is only the last resort,
+ * when neither paints anything. No color is chosen here. */
+static char *menubar_toolbar_background(FmMainWin *win)
+{
+    char *bg = NULL;
+
+    if (win && win->toolbar)
+        bg = tabs_rendered_bg(
+            gtk_widget_get_style_context(GTK_WIDGET(win->toolbar)),
+            GTK_STATE_FLAG_NORMAL);
+    if (!bg && win)
+        bg = tabs_rendered_bg(
+            gtk_widget_get_style_context(GTK_WIDGET(win)),
+            GTK_STATE_FLAG_NORMAL);
+    return bg ? bg : g_strdup("@theme_bg_color");
+}
+
+static void menubar_style_reload(FmMainWin *win)
 {
     static char *loaded = NULL; /* the CSS the provider already carries */
+    static char *bg_loaded = NULL; /* the same, for the background */
     char *font, *css, *compact;
 
     if (!menubar_provider)
         return;
+    /* The background of the bar itself, and nothing else in it: the
+     * tool bar's background, read above. The provider carrying it
+     * is attached to the menu bar widget itself
+     * (menubar_style_init()) at a priority above the user's
+     * gtk.css, the bundled stylesheet and any system theme, so a
+     * menubar rule in ~/.config/gtk-3.0/gtk.css does not win. */
+    if (menubar_bg_provider)
+    {
+        char *bg = menubar_toolbar_background(win);
+        char *bg_css = g_strdup_printf("menubar {"
+                                       "  background-color: %s;"
+                                       "  background-image: none;"
+                                       "}", bg);
+
+        css_provider_load_cached(menubar_bg_provider, &bg_loaded, bg_css);
+        g_free(bg_css);
+        g_free(bg);
+    }
     font = font_to_css(fm_menubar_font, 0, TRUE); /* no font set: the theme's */
     compact = compact_menu_css("fm-menubar-menu");
     css = g_strdup_printf("menubar {"
@@ -1762,9 +1825,19 @@ static void menubar_tag_init(GtkWidget *menubar)
     g_list_free(children);
 }
 
-static void menubar_style_init(GtkWidget *win)
+/* the tool bar was repainted (a theme change, the user's gtk.css
+ * reloaded): read its background again for the menu bar. Loading
+ * the same CSS again is a no-op (css_provider_load_cached()), so
+ * the style invalidation a reload causes does not loop. */
+static void on_toolbar_style_updated(GtkWidget *toolbar, gpointer data)
 {
-    GdkScreen *screen = gtk_widget_get_screen(win);
+    (void)toolbar;
+    menubar_style_reload(FM_MAIN_WIN(data));
+}
+
+static void menubar_style_init(FmMainWin *win, GtkWidget *menubar)
+{
+    GdkScreen *screen = gtk_widget_get_screen(GTK_WIDGET(win));
 
     if (!menubar_provider && screen)
     {
@@ -1774,7 +1847,21 @@ static void menubar_style_init(GtkWidget *win)
             GTK_STYLE_PROVIDER(menubar_provider),
             FM_CSS_PRIORITY_APP + 1);
     }
-    menubar_style_reload();
+    if (!menubar_bg_provider)
+        menubar_bg_provider = gtk_css_provider_new();
+    /* On the bar itself, not for the screen, and above every other
+     * provider in the program: only this widget's background is
+     * overridden, and neither a menubar rule in the user's
+     * ~/.config/gtk-3.0/gtk.css nor the bundled stylesheet nor a
+     * system theme repaints it. */
+    gtk_style_context_add_provider(
+        gtk_widget_get_style_context(menubar),
+        GTK_STYLE_PROVIDER(menubar_bg_provider),
+        FM_CSS_PRIORITY_APP + 10);
+    if (win->toolbar)
+        g_signal_connect(win->toolbar, "style-updated",
+                         G_CALLBACK(on_toolbar_style_updated), win);
+    menubar_style_reload(win);
 }
 
 /* ---- tool bar: location bar font and padding, size of the icons ----
@@ -2649,7 +2736,7 @@ static void on_tabs_style_changed(FmAppConfig *cfg, FmMainWin *win)
 /* "changed::menubar_style" (Preferences > Display) */
 static void on_menubar_style_changed(FmAppConfig *cfg, FmMainWin *win)
 {
-    menubar_style_reload();
+    menubar_style_reload(win);
 }
 
 /* "changed::statusbar_style" (Preferences > Display) */
@@ -4293,7 +4380,7 @@ static void fm_main_win_init(FmMainWin *win)
 
     gtk_box_pack_start( vbox, clip_wrap(menubar), FALSE, TRUE, 0 );
 #if GTK_CHECK_VERSION(3, 0, 0)
-    menubar_style_init(GTK_WIDGET(win));
+    menubar_style_init(win, menubar);
     menubar_tag_init(menubar);
     pcmanfm_timing("menu bar tagged");
     find_popup_hook_install();
