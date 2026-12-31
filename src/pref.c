@@ -911,10 +911,16 @@ static void pref_update_heading_color(GtkWidget* dlg)
                            * heading, whose margin the compact CSS
                            * would zero if it is a button */
                           ".fm-pref-compact .fm-pref-item-inset"
+                          " { margin-left: %dpx; }"
+                          /* and a Volume management mount item at
+                           * the top level, under Auto-Mount */
+                          ".fm-pref-compact .fm-pref-volume-item"
                           " { margin-left: %dpx; }",
                           color ? color : "@theme_fg_color",
                           PREF_CAT_HEADING_INSET,
-                          PREF_CAT_ITEM_INSET);
+                          PREF_CAT_ITEM_INSET,
+                          PREF_CAT_HEADING_INSET
+                          + PREF_CAT_ITEM_INSET);
     g_free(color);
     /* loading restyles the dialog and so comes back here: only on a change */
     if (g_strcmp0(css, loaded) == 0)
@@ -940,6 +946,49 @@ static void pref_style_heading(GtkWidget* label, const char* text)
     gtk_widget_set_halign(label, GTK_ALIGN_START);
     gtk_widget_set_margin_start(label, 0); /* the section has the inset */
     gtk_style_context_add_class(gtk_widget_get_style_context(label), "fm-pref-heading");
+}
+
+/* the header color on a label that is not a category heading:
+ * the fm-pref-heading class only, so its text and mnemonic stay
+ * as they are */
+static void pref_heading_color(GtkWidget* label)
+{
+    if (label && GTK_IS_LABEL(label))
+        gtk_style_context_add_class(gtk_widget_get_style_context(label),
+                                    "fm-pref-heading");
+}
+
+/* the Modules tab headings, "Do not load..." and "Load these
+ * modules...", from pref.ui: found by their text, frame labels
+ * included, and given the header color */
+static void pref_modules_heading_label(GtkWidget* w)
+{
+    const char* text;
+
+    if (!w || !GTK_IS_LABEL(w))
+        return;
+    text = gtk_label_get_text(GTK_LABEL(w));
+    if (text && (g_str_has_prefix(text, "Do not load")
+                 || g_str_has_prefix(text, "Load these modules")))
+        pref_heading_color(w);
+}
+
+static void pref_modules_headings(GtkWidget* w)
+{
+    GList *kids, *l;
+
+    if (!w)
+        return;
+    pref_modules_heading_label(w);
+    if (GTK_IS_FRAME(w))
+        pref_modules_heading_label(
+                gtk_frame_get_label_widget(GTK_FRAME(w)));
+    if (!GTK_IS_CONTAINER(w) || GTK_IS_BUTTON(w))
+        return;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    for (l = kids; l; l = l->next)
+        pref_modules_headings(GTK_WIDGET(l->data));
+    g_list_free(kids);
 }
 
 /* the heading of a section: the label of its frame, or the first
@@ -1164,6 +1213,80 @@ static GtkWidget* pref_new_category_section(const char* title,
     return section;
 }
 
+/* the Bookmarks and Default drop action dropdowns, shrunk to a
+ * third and to 65% of their current width: renderer width-chars
+ * scaled from the 24 cap pref_compact() applies, so the natural
+ * width does not hold the box wider, and the box pinned to that
+ * fraction of its first allocated width, in an idle callback so
+ * pref_compact() has already run and does not clear the size
+ * request again. See fix-general-combo-widths.py. */
+static gboolean pref_shrink_combo_idle(gpointer data)
+{
+    GtkWidget* w = GTK_WIDGET(data);
+    GtkWidget* parent = gtk_widget_get_parent(w);
+    int target = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w),
+                                                   "fm-pref-combo-target"));
+
+    if (target > 0)
+    {
+        if (parent && GTK_IS_BOX(parent))
+            gtk_container_child_set(GTK_CONTAINER(parent), w,
+                                    "expand", FALSE, "fill", FALSE, NULL);
+        gtk_widget_set_hexpand(w, FALSE);
+        gtk_widget_set_halign(w, GTK_ALIGN_START);
+        gtk_widget_set_size_request(w, target, -1);
+    }
+    g_object_unref(w);
+    return FALSE;
+}
+
+static void pref_shrink_combo_allocated(GtkWidget* w,
+                                        GtkAllocation* alloc,
+                                        gpointer data)
+{
+    int permille = GPOINTER_TO_INT(data);
+
+    if (alloc->width <= 1)
+        return;
+    g_signal_handlers_disconnect_by_func(w,
+                                         pref_shrink_combo_allocated,
+                                         data);
+    g_object_set_data(G_OBJECT(w), "fm-pref-combo-target",
+                      GINT_TO_POINTER(alloc->width * permille / 1000));
+    g_idle_add(pref_shrink_combo_idle, g_object_ref(w));
+}
+
+static void pref_shrink_general_combo(GtkBuilder* builder,
+                                      const char* name,
+                                      int chars, int permille)
+{
+    GtkWidget* w = pref_builder_widget(builder, name);
+    GList *cells, *c;
+
+    if (!w || !GTK_IS_COMBO_BOX(w))
+        return;
+    cells = gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(w));
+    for (c = cells; c; c = c->next)
+    {
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(c->data),
+                                         "width-chars"))
+            g_object_set(c->data, "width-chars", chars, NULL);
+    }
+    g_list_free(cells);
+    g_signal_connect(w, "size-allocate",
+                     G_CALLBACK(pref_shrink_combo_allocated),
+                     GINT_TO_POINTER(permille));
+}
+
+static void pref_shrink_general_combos(GtkBuilder* builder)
+{
+    /* Bookmarks to a third less a further 15%, Default drop
+     * action to 65%, of the 24 width-chars cap and of the
+     * allocated width alike */
+    pref_shrink_general_combo(builder, "bm_open_method", 7, 283);
+    pref_shrink_general_combo(builder, "drop_default_action", 16, 650);
+}
+
 static void pref_categorize_general(GtkBuilder* builder)
 {
     static const char* const titles[PREF_N_GEN_CATS] = {
@@ -1252,6 +1375,8 @@ static void pref_categorize_general(GtkBuilder* builder)
                 "fm-pref-top");
     }
     g_list_free(kids);
+
+    pref_shrink_general_combos(builder); /* Bookmarks and drop action widths */
 
     w = gtk_widget_get_toplevel(page);
     g_signal_connect(w, "style-updated",
@@ -1450,10 +1575,11 @@ static gboolean pref_is_section(GtkWidget* w)
                == GTK_ORIENTATION_VERTICAL;
 }
 
-/* one category section, in place: heading color, items one inset
- * in from the heading, and the same again for any subcategory
- * box among the items */
-static void pref_restyle_layout_section(GtkWidget* section)
+/* one category section, in place: heading color if
+ * @color_heading, items one inset in from the heading, and
+ * the same again for any subcategory box among the items */
+static void pref_restyle_layout_section(GtkWidget* section,
+                                        gboolean color_heading)
 {
     GtkWidget *heading, *content;
     GList *kids, *l;
@@ -1462,7 +1588,8 @@ static void pref_restyle_layout_section(GtkWidget* section)
     heading = pref_section_heading(section);
     if (!heading)
         return;
-    pref_style_heading_keep_text(heading);
+    if (color_heading)
+        pref_style_heading_keep_text(heading);
     content = pref_section_content(section, heading);
     if (!content)
         return;
@@ -1479,7 +1606,7 @@ static void pref_restyle_layout_section(GtkWidget* section)
         {
             if (sub != child)
                 gtk_widget_set_margin_start(sub, 0);
-            pref_restyle_layout_section(sub);
+            pref_restyle_layout_section(sub, color_heading);
         }
     }
     g_list_free(kids);
@@ -1626,6 +1753,124 @@ static void pref_shrink_max_tab_chars(GtkBuilder* builder)
     g_object_unref(old_spin);
 }
 
+/* the thumbnail size spin on the Display tab, "Do not generate
+ * thumbnails for files exceeding ...", given the same treatment
+ * as max_tab_chars above: the pref.ui widget, which expands to
+ * fill its row, is replaced with a fresh spin made in code with
+ * gtk_spin_button_new_with_range() and nothing else, packed
+ * expand/fill FALSE, so GTK sizes it to the widest value it can
+ * show, about a third of its old width, number uncropped.
+ * Adjustment, digits, tooltip, margins, mnemonic and the
+ * value-changed handler are kept. See
+ * fix-thumbnail-max-fresh-spin.py. */
+static void pref_replace_thumbnail_max_spin(GtkBuilder* builder)
+{
+    GtkWidget* old_spin = pref_builder_widget(builder, "thumbnail_max");
+    GtkWidget *parent, *spin, *top;
+    GtkAdjustment* adj;
+    char* tooltip;
+    double lower, upper, step;
+    guint attach_left = 0, attach_top = 0;
+    guint attach_width = 1, attach_height = 1;
+
+    if (!old_spin || !GTK_IS_SPIN_BUTTON(old_spin))
+        return;
+    parent = gtk_widget_get_parent(old_spin);
+    adj = gtk_spin_button_get_adjustment(GTK_SPIN_BUTTON(old_spin));
+    if (!parent || !GTK_IS_CONTAINER(parent) || !adj)
+        return;
+
+    /* a fresh spin, made the same way as the sample one; the
+     * range here only has to be valid, the real adjustment,
+     * with its value, goes on straight after */
+    lower = gtk_adjustment_get_lower(adj);
+    upper = gtk_adjustment_get_upper(adj);
+    step = gtk_adjustment_get_step_increment(adj);
+    if (upper <= lower)
+        upper = lower + 1;
+    if (step <= 0)
+        step = 1;
+    spin = gtk_spin_button_new_with_range(lower, upper, step);
+    gtk_spin_button_set_adjustment(GTK_SPIN_BUTTON(spin), adj);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(spin),
+                               gtk_spin_button_get_digits(
+                                       GTK_SPIN_BUTTON(old_spin)));
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(spin),
+                              gtk_spin_button_get_value(
+                                      GTK_SPIN_BUTTON(old_spin)));
+    /* the same handler INIT_SPIN connected, with the same offset;
+     * the "changed" name is what it falls back to the buildable
+     * name for, and a fresh spin has none of its own */
+    g_object_set_data_full(G_OBJECT(spin), "changed",
+                           g_strdup("thumbnail_max"), g_free);
+    g_signal_connect(spin, "value-changed",
+                     G_CALLBACK(on_spin_changed),
+                     GSIZE_TO_POINTER(G_STRUCT_OFFSET(FmConfig,
+                                                      thumbnail_max)));
+
+    tooltip = gtk_widget_get_tooltip_text(old_spin);
+    if (tooltip)
+    {
+        gtk_widget_set_tooltip_text(spin, tooltip);
+        g_free(tooltip);
+    }
+    gtk_widget_set_sensitive(spin, gtk_widget_get_sensitive(old_spin));
+    gtk_widget_set_margin_start(spin,
+                                gtk_widget_get_margin_start(old_spin));
+    gtk_widget_set_margin_end(spin, gtk_widget_get_margin_end(old_spin));
+    gtk_widget_set_margin_top(spin, gtk_widget_get_margin_top(old_spin));
+    gtk_widget_set_margin_bottom(spin,
+                                 gtk_widget_get_margin_bottom(old_spin));
+    gtk_widget_set_hexpand(spin, FALSE);
+    gtk_widget_set_vexpand(spin, FALSE);
+    gtk_widget_set_halign(spin, GTK_ALIGN_START);
+    gtk_widget_set_valign(spin, GTK_ALIGN_CENTER);
+
+    top = gtk_widget_get_toplevel(old_spin);
+    if (top)
+        pref_retarget_mnemonic(top, old_spin, spin);
+
+    /* swap it in where the old one was: same place in its box,
+     * packed expand/fill FALSE like the sample, or the same
+     * grid/table cell, or just the same parent */
+    g_object_ref(old_spin);
+    if (GTK_IS_BOX(parent))
+    {
+        GList* kids = gtk_container_get_children(GTK_CONTAINER(parent));
+        int index = g_list_index(kids, old_spin);
+
+        g_list_free(kids);
+        gtk_container_remove(GTK_CONTAINER(parent), old_spin);
+        gtk_box_pack_start(GTK_BOX(parent), spin, FALSE, FALSE, 0);
+        if (index >= 0)
+            gtk_box_reorder_child(GTK_BOX(parent), spin, index);
+    }
+    else if (gtk_container_class_find_child_property(
+                     G_OBJECT_GET_CLASS(parent), "left-attach"))
+    {
+        gtk_container_child_get(GTK_CONTAINER(parent), old_spin,
+                                "left-attach", &attach_left,
+                                "top-attach", &attach_top,
+                                "width", &attach_width,
+                                "height", &attach_height, NULL);
+        gtk_container_remove(GTK_CONTAINER(parent), old_spin);
+        gtk_container_add(GTK_CONTAINER(parent), spin);
+        gtk_container_child_set(GTK_CONTAINER(parent), spin,
+                                "left-attach", attach_left,
+                                "top-attach", attach_top,
+                                "width", attach_width,
+                                "height", attach_height, NULL);
+    }
+    else
+    {
+        gtk_container_remove(GTK_CONTAINER(parent), old_spin);
+        gtk_container_add(GTK_CONTAINER(parent), spin);
+    }
+    gtk_widget_show(spin);
+    gtk_widget_destroy(old_spin);
+    g_object_unref(old_spin);
+}
+
 static void pref_ensure_dir_tree_item(GtkBuilder* builder, GtkWidget* page)
 {
     GtkWidget* item = pref_builder_widget(builder, "no_child_non_expandable");
@@ -1677,13 +1922,116 @@ static void pref_restyle_layout(GtkBuilder* builder)
         {
             if (section != child)
                 gtk_widget_set_margin_start(section, 0);
-            pref_restyle_layout_section(section);
+            pref_restyle_layout_section(section, TRUE);
         }
     }
     g_list_free(kids);
 
     pref_ensure_dir_tree_item(builder, page);
     pref_shrink_max_tab_chars(builder);
+    pref_replace_thumbnail_max_spin(builder); /* same fresh spin, Display tab */
+
+    w = gtk_widget_get_toplevel(page);
+    g_signal_connect(w, "style-updated",
+                     G_CALLBACK(pref_update_heading_color), NULL);
+    pref_update_heading_color(w);
+}
+
+/* ---- Volume management tab, see restyle-volume.py ---- */
+
+/* whether @target is @w or inside it */
+static gboolean pref_widget_contains(GtkWidget* w, GtkWidget* target)
+{
+    GList *kids, *l;
+    gboolean found = FALSE;
+
+    if (!w || !target)
+        return FALSE;
+    if (w == target)
+        return TRUE;
+    if (!GTK_IS_CONTAINER(w) || GTK_IS_BUTTON(w))
+        return FALSE;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    for (l = kids; l && !found; l = l->next)
+        found = pref_widget_contains(GTK_WIDGET(l->data), target);
+    g_list_free(kids);
+    return found;
+}
+
+/* the Auto-Mount heading, wherever pref.ui put it, frame label
+ * included: the header color treatment, keeping its text */
+static void pref_color_auto_mount(GtkWidget* w)
+{
+    GList *kids, *l;
+    const char* text;
+
+    if (!w)
+        return;
+    if (GTK_IS_LABEL(w))
+    {
+        text = gtk_label_get_text(GTK_LABEL(w));
+        if (text && g_ascii_strncasecmp(text, "auto-mount", 10) == 0)
+            pref_style_heading_keep_text(w);
+        return;
+    }
+    if (GTK_IS_FRAME(w))
+        pref_color_auto_mount(gtk_frame_get_label_widget(GTK_FRAME(w)));
+    if (!GTK_IS_CONTAINER(w) || GTK_IS_BUTTON(w))
+        return;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    for (l = kids; l; l = l->next)
+        pref_color_auto_mount(GTK_WIDGET(l->data));
+    g_list_free(kids);
+}
+
+/* the Volume management page, restyled like Display and General:
+ * top level items at the heading inset, sections with their
+ * items one inset further in; only Auto-Mount is a header */
+static void pref_restyle_volume(GtkBuilder* builder)
+{
+    GtkWidget* anchor = pref_builder_widget(builder, "mount_on_startup");
+    GtkWidget* removable = pref_builder_widget(builder, "mount_removable");
+    GtkWidget *page, *w;
+    GList *kids, *l;
+
+    if (!anchor)
+        return;
+    for (page = anchor; (w = gtk_widget_get_parent(page))
+            && !GTK_IS_NOTEBOOK(w); page = w)
+        ;
+    if (!w || page == anchor || !GTK_IS_BOX(page))
+    {
+        g_warning("pref: unexpected layout, Volume management tab left as it is");
+        return;
+    }
+    kids = gtk_container_get_children(GTK_CONTAINER(page));
+    for (l = kids; l; l = l->next)
+    {
+        GtkWidget* child = GTK_WIDGET(l->data);
+        GtkWidget* section = pref_descend_wrappers(child);
+        /* the mount checks at the top level, not in a section, are
+         * items under Auto-Mount: heading plus item inset */
+        gboolean mount_item = !(section && pref_is_section(section))
+            && (pref_widget_contains(child, anchor)
+                || pref_widget_contains(child, removable));
+
+        gtk_widget_set_margin_start(child, mount_item
+                ? PREF_CAT_HEADING_INSET + PREF_CAT_ITEM_INSET
+                : PREF_CAT_HEADING_INSET);
+        gtk_widget_set_margin_top(child, 8);
+        gtk_style_context_add_class(gtk_widget_get_style_context(child),
+                                    mount_item ? "fm-pref-volume-item"
+                                               : "fm-pref-top");
+        if (section && pref_is_section(section))
+        {
+            if (section != child)
+                gtk_widget_set_margin_start(section, 0);
+            pref_restyle_layout_section(section, FALSE);
+        }
+    }
+    g_list_free(kids);
+
+    pref_color_auto_mount(page); /* the only header on this tab */
 
     w = gtk_widget_get_toplevel(page);
     g_signal_connect(w, "style-updated",
@@ -4136,6 +4484,7 @@ static void add_fg_color_rows(GtkWidget* page)
     GtkWidget *row, *color_row, *label, *combo, *btn, *reset;
 
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_margin_start(row, 18); /* a child of Theme: */
     label = gtk_label_new_with_mnemonic(_("White-ish _foreground color:"));
     combo = gtk_combo_box_text_new();
     /* the ids are the values of fm_fg_mode */
@@ -4151,7 +4500,9 @@ static void add_fg_color_rows(GtkWidget* page)
     gtk_box_pack_start(GTK_BOX(page), row, FALSE, FALSE, 0);
 
     color_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_set_margin_start(color_row, 24);
+    gtk_widget_set_margin_start(color_row, 36); /* twice the inset: a child of White-ish */
+    gtk_style_context_add_class(gtk_widget_get_style_context(color_row),
+                                "fm-pref-child-of-child");
     label = gtk_label_new_with_mnemonic(_("Custom co_lor:"));
     btn = gtk_color_button_new();
     gtk_color_button_set_title(GTK_COLOR_BUTTON(btn), _("White-ish foreground color"));
@@ -4189,6 +4540,7 @@ static void init_themes_tab(GtkBuilder* builder)
     gtk_container_set_border_width(GTK_CONTAINER(page), 12);
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     label = gtk_label_new_with_mnemonic(_("_Theme:"));
+    pref_heading_color(label);
     combo = gtk_combo_box_text_new();
     themes_tab_append_fixed(combo);
     current = fm_theme_name ? fm_theme_name : "nordic-darker";
@@ -4215,7 +4567,8 @@ static void init_themes_tab(GtkBuilder* builder)
               "found in the usual theme folders when this tab is "
               "opened. System follows the desktop theme."));
     icon_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    icon_label = gtk_label_new_with_mnemonic(_("_Icon theme:"));
+    icon_label = gtk_label_new_with_mnemonic(_("_Icon Theme:"));
+    pref_heading_color(icon_label);
     icon_combo = gtk_combo_box_text_new();
     gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(icon_combo),
                               "pcmanfm_a_dark_theme",
@@ -4249,7 +4602,7 @@ static void init_themes_tab(GtkBuilder* builder)
           "main/color themes are expected to work seamlessly, "
           "many themes break at unusually small font sizes or "
           "just generally look weird in pcmanfm_a.</span>"));
-    gtk_widget_set_margin_start(note, 18); /* inset from the rows */
+    gtk_widget_set_margin_start(note, 0); /* same indent as Theme: */
     gtk_widget_set_margin_end(note, 18);
     gtk_label_set_line_wrap(GTK_LABEL(note), TRUE);
 #if GTK_CHECK_VERSION(3, 16, 0)
@@ -4268,8 +4621,8 @@ static void init_themes_tab(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(row), combo, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(icon_row), icon_label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(icon_row), icon_combo, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(page), row, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), note, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), row, FALSE, FALSE, 0);
     add_fg_color_rows(page);
     gtk_box_pack_start(GTK_BOX(page), icon_row, FALSE, FALSE, 0);
     gtk_notebook_append_page(nb, page, gtk_label_new(_("Themes")));
@@ -4420,6 +4773,9 @@ static void pref_compact_widget(GtkWidget* w)
         if (GTK_IS_CHECK_BUTTON(w) && gtk_button_get_label(GTK_BUTTON(w)) &&
             strstr(gtk_button_get_label(GTK_BUTTON(w)), "Make a new view"))
             start_cap = 24;
+        if (gtk_style_context_has_class(gtk_widget_get_style_context(w),
+                                        "fm-pref-child-of-child"))
+            start_cap = 36; /* twice the child inset */
         if (gtk_widget_get_margin_start(w) > start_cap)
             gtk_widget_set_margin_start(w, start_cap);
     }
@@ -5373,6 +5729,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
                          gtk_builder_get_object(builder, "autorun_choices_area"));
         INIT_BOOL(builder, FmAppConfig, media_in_new_tab, NULL);
         gtk_widget_show(GTK_WIDGET(gtk_builder_get_object(builder, "media_in_new_tab")));
+        pref_restyle_volume(builder); /* Auto-Mount header color and inset, as on the other tabs */
         //INIT_BOOL(builder, FmAppConfig, close_on_unmount, NULL);
 
         /* autorun choices editing area */
@@ -5510,6 +5867,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
             GtkTreeIter it;
 
             gtk_widget_show(GTK_WIDGET(obj));
+            pref_modules_headings(GTK_WIDGET(obj)); /* header color */
 
             /* blacklist */
             tree_sel = gtk_tree_view_get_selection(view);
