@@ -1057,6 +1057,65 @@ static void apply_dialog_colors(void)
         FM_CSS_PRIORITY_APP + 1);
 }
 
+/* ---- hover popup (Preferences > Display > Hover Popup) ----
+ *
+ * The hover popup is the tooltip: its font and the room around its
+ * text, in one screen-wide provider above the dialog colors and the
+ * foreground color, so neither a theme nor the user's gtk.css
+ * repaints it. The padding is set on the tooltip label with the
+ * tooltip window's own padding zeroed. GTK puts that label in a
+ * box with hard-coded 6 px widget margins on every side, on top
+ * of any CSS, so the box gets a CSS margin of -6 px to cancel
+ * them and the chosen padding is the room around the text, not
+ * the room on top of GTK's. Below zero, where CSS padding cannot
+ * go, the value becomes a negative label margin instead, pulling
+ * the edges in past whatever room is left. Called at startup and
+ * again from Preferences on every change. */
+extern char* fm_hover_popup_font; /* app-config.c */
+extern gint fm_hover_popup_pad_vertical, fm_hover_popup_pad_horizontal;
+
+void pcmanfm_apply_hover_popup(void)
+{
+    static GtkCssProvider* provider = NULL;
+    static char* loaded = NULL; /* the CSS the provider already carries */
+    GdkScreen* screen = gdk_screen_get_default();
+    char *font, *css;
+    GError* err = NULL;
+
+    if (!screen)
+        return;
+    font = font_to_css(fm_hover_popup_font, 0, TRUE); /* no font set: the theme's */
+    css = g_strdup_printf("tooltip.background { padding: 0; %s }"
+                          "tooltip.background box"
+                          " { margin: -6px; padding: 0; }"
+                          "tooltip.background label"
+                          " { padding: %dpx %dpx; margin: %dpx %dpx; %s }",
+                          font,
+                          MAX(fm_hover_popup_pad_vertical, 0),
+                          MAX(fm_hover_popup_pad_horizontal, 0),
+                          MIN(fm_hover_popup_pad_vertical, 0),
+                          MIN(fm_hover_popup_pad_horizontal, 0),
+                          font);
+    g_free(font);
+    if (g_strcmp0(css, loaded) == 0)
+    {
+        g_free(css);
+        return;
+    }
+    if (!provider)
+    {
+        provider = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_screen(
+            screen, GTK_STYLE_PROVIDER(provider),
+            FM_CSS_PRIORITY_APP + 3);
+    }
+    g_free(loaded);
+    loaded = css;
+    if (!gtk_css_provider_load_from_data(provider, css, -1, &err))
+        g_warning("hover popup CSS: %s", err ? err->message : "?");
+    g_clear_error(&err);
+}
+
 /* ---- icon theme (Preferences > Themes > Icon theme) ----
  *
  * "pcmanfm_a_dark_theme" (the default) and
@@ -1245,6 +1304,10 @@ void pcmanfm_apply_fg_color(void)
 }
 
 static void apply_dialog_colors(void)
+{
+}
+
+void pcmanfm_apply_hover_popup(void)
 {
 }
 
@@ -1616,6 +1679,8 @@ int main(int argc, char** argv)
     pcmanfm_timing("foreground color applied");
     apply_dialog_colors();
     pcmanfm_timing("dialog colors applied");
+    pcmanfm_apply_hover_popup();
+    pcmanfm_timing("hover popup applied");
     pcmanfm_apply_icon_theme();
     pcmanfm_timing("icon theme applied");
     g_signal_connect(config, "changed::saved_search", G_CALLBACK(on_config_changed), NULL);

@@ -771,6 +771,7 @@ extern const char* const fm_default_location_font;
 extern const char* const fm_default_menubar_font;
 extern const char* const fm_default_ctxmenu_font;
 extern const char* const fm_default_pref_font;
+extern const char* const fm_default_hover_popup_font;
 
 /* Font of the file view labels (Display tab). The row is built here and put
  * into the vertical box that holds the other Display options, so pref.ui does
@@ -813,6 +814,7 @@ enum {
     PREF_CAT_TABS,
     PREF_CAT_SIDE,
     PREF_CAT_STATUS,
+    PREF_CAT_HOVER, /* last, so Miscellaneous stays the bottom-most header */
     PREF_N_CATS
 };
 #define PREF_CAT_KEY "fm-pref-category"
@@ -1077,7 +1079,7 @@ static void pref_categorize_display(GtkBuilder* builder)
 {
     static const char* const titles[PREF_N_CATS] = {
         NULL, NULL, N_("Icon Labels"), N_("Menus"), N_("Toolbar and Location Bar"),
-        N_("Tabs"), N_("Side Pane"), N_("Status Bar")
+        N_("Tabs"), N_("Side Pane"), N_("Status Bar"), N_("Hover Popup")
     };
     GObject* si = gtk_builder_get_object(builder, "si_unit");
     GObject* thumbs = gtk_builder_get_object(builder, "show_thumbnail");
@@ -2222,6 +2224,8 @@ extern gint fm_toolbar_icon_size;
 extern gint fm_location_text_offset;
 extern gint fm_zoom_text_offset;
 extern gint fm_statusbar_height;
+extern char* fm_hover_popup_font;
+extern gint fm_hover_popup_pad_vertical, fm_hover_popup_pad_horizontal;
 
 static GtkWidget* find_vbox(GtkWidget* w)
 {
@@ -3470,6 +3474,36 @@ static void on_ctxmenu_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
     fm_config_emit_changed(fm_config, "ctxmenu_style");
 }
 
+/* the hover popup (the tooltip): its font and the room around its text */
+static void on_hover_popup_font_set(GtkFontButton* btn, GtkWidget* reset_btn)
+{
+    char* font = gtk_font_chooser_get_font(GTK_FONT_CHOOSER(btn));
+
+    g_free(fm_hover_popup_font);
+    fm_hover_popup_font = (font && *font) ? g_strdup(font) : NULL;
+    g_free(font);
+    gtk_widget_set_sensitive(reset_btn, g_strcmp0(fm_hover_popup_font, fm_default_hover_popup_font) != 0);
+    pcmanfm_apply_hover_popup();
+}
+
+static void on_hover_popup_font_reset(GtkButton* reset_btn, GtkFontButton* btn)
+{
+    g_free(fm_hover_popup_font);
+    fm_hover_popup_font = g_strdup(fm_default_hover_popup_font);
+    g_signal_handlers_block_by_func(btn, on_hover_popup_font_set, reset_btn);
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn), fm_default_hover_popup_font);
+    g_signal_handlers_unblock_by_func(btn, on_hover_popup_font_set, reset_btn);
+    gtk_widget_set_sensitive(GTK_WIDGET(reset_btn), FALSE);
+    pcmanfm_apply_hover_popup();
+}
+
+/* room around the hover popup text: the spin button carries the variable */
+static void on_hover_popup_pad_set(GtkSpinButton* spin, gint* pad)
+{
+    *pad = gtk_spin_button_get_value_as_int(spin);
+    pcmanfm_apply_hover_popup();
+}
+
 /* the space between the entries of the popup menus: the menus of the menu bar and the right click menu */
 static void on_menu_item_gap_set(GtkSpinButton* spin, gpointer unused)
 {
@@ -4321,6 +4355,67 @@ static void init_status_and_zoom_rows(GtkBuilder* builder)
     gtk_widget_show_all(label_rows);
     g_signal_connect(label_check, "toggled", G_CALLBACK(on_icon_label_bg_toggled), label_rows);
     pref_group(box, PREF_CAT_LABELS);
+
+    /* font of the hover popup */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("_Hover popup font:"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_font_button_new();
+    gtk_font_button_set_title(GTK_FONT_BUTTON(btn), _("Font of the hover popup"));
+    gtk_font_button_set_use_font(GTK_FONT_BUTTON(btn), TRUE);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    reset = gtk_button_new_with_label(_("Default"));
+    gtk_widget_set_tooltip_text(reset, _("Use the shipped default font"));
+    gtk_font_chooser_set_font(GTK_FONT_CHOOSER(btn),
+            (fm_hover_popup_font && fm_hover_popup_font[0])
+                ? fm_hover_popup_font : fm_default_hover_popup_font);
+    gtk_widget_set_sensitive(reset, g_strcmp0(fm_hover_popup_font, fm_default_hover_popup_font) != 0);
+    g_signal_connect(btn, "font-set", G_CALLBACK(on_hover_popup_font_set), reset);
+    g_signal_connect(reset, "clicked", G_CALLBACK(on_hover_popup_font_reset), btn);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(row), reset, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    /* room above and below the hover popup text */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Hover popup _vertical padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(-10, 30, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_hover_popup_pad_vertical);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room above and below the text of the hover popup; "
+                                       "negative pulls the edges in"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_hover_popup_pad_set),
+                     &fm_hover_popup_pad_vertical);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    /* room to the left and right of the hover popup text */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new_with_mnemonic(_("Hover popup _horizontal padding (px):"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    btn = gtk_spin_button_new_with_range(-10, 30, 1);
+    gtk_entry_set_width_chars(GTK_ENTRY(btn), 3);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(btn), fm_hover_popup_pad_horizontal);
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
+    gtk_widget_set_tooltip_text(btn, _("Room to the left and right of the text of the hover popup; "
+                                       "negative pulls the edges in"));
+    g_signal_connect(btn, "value-changed", G_CALLBACK(on_hover_popup_pad_set),
+                     &fm_hover_popup_pad_horizontal);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), btn, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+
+    pref_group(box, PREF_CAT_HOVER);
 }
 
 static void init_side_font_row(GtkBuilder* builder)

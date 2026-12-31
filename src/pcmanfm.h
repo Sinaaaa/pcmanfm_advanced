@@ -65,6 +65,10 @@ const char* pcmanfm_system_theme_name(void);
 /* Preferences > Themes > White-ish foreground color: apply fm_fg_mode and
  * fm_fg_rgb (app-config.c) */
 void pcmanfm_apply_fg_color(void);
+/* Preferences > Display > Hover Popup: apply fm_hover_popup_font and
+ * fm_hover_popup_pad_vertical / _horizontal (app-config.c) to the
+ * tooltip */
+void pcmanfm_apply_hover_popup(void);
 /* Installed GTK3 theme names, sorted; scans the theme folders, so
  * call only when the Themes tab is shown. Caller unrefs. */
 GPtrArray* pcmanfm_list_system_themes(void);

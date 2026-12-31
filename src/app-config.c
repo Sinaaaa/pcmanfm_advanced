@@ -130,9 +130,12 @@ char* fm_ctxmenu_font = NULL; /* font of the right click menu of the file view; 
 const int fm_ctxmenu_default_pt = 8; /* the size of that menu while no font is chosen */
 char* fm_menubar_font = NULL; /* font of the menu titles (File, Edit, ...); NULL = the theme's */
 char* fm_pref_font = NULL; /* font of the Preferences window */
+char* fm_hover_popup_font = NULL; /* font of the hover popup (the tooltip); NULL = the theme's */
+gint fm_hover_popup_pad_vertical = 4; /* room above and below the hover popup text, in pixels (pcmanfm.c) */
+gint fm_hover_popup_pad_horizontal = 6; /* room to the left and right of it */
 
 /* The shipped fonts, as set in the default pcmanfm.conf. These are the
- * built-in defaults of the eight font settings and what their Default
+ * built-in defaults of the nine font settings and what their Default
  * buttons in Preferences reset to (pref.c), not the system font. */
 const char* const fm_default_view_font = "FiraCode Nerd Font Propo Bold 11";
 const char* const fm_default_side_pane_font = "FiraCode Nerd Font Propo Bold 8";
@@ -142,6 +145,7 @@ const char* const fm_default_location_font = "FiraCode Nerd Font Bold 8";
 const char* const fm_default_menubar_font = "SauceCodePro Nerd Font Bold 8";
 const char* const fm_default_ctxmenu_font = "SauceCodePro Nerd Font Bold 8";
 const char* const fm_default_pref_font = "SauceCodePro Nerd Font Bold 8";
+const char* const fm_default_hover_popup_font = "SauceCodePro Nerd Font 8"; /* Regular */
 
 guint fm_cut_label_rgb = 0x000000; /* label color of files that are cut (waiting to be pasted), 0xRRGGBB */
 
@@ -688,6 +692,10 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_ctxmenu_font = g_strdup(fm_default_ctxmenu_font);
     g_free(fm_pref_font);
     fm_pref_font = g_strdup(fm_default_pref_font);
+    g_free(fm_hover_popup_font);
+    fm_hover_popup_font = g_strdup(fm_default_hover_popup_font);
+    fm_hover_popup_pad_vertical = 4;
+    fm_hover_popup_pad_horizontal = 6;
     g_free(fm_location_font);
     fm_location_font = g_strdup(fm_default_location_font);
     fm_toolbar_icon_size = 0;
@@ -1131,6 +1139,18 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
             if (!sf[0])
                 g_free(sf);
         }
+        sf = g_key_file_get_string(kf, "ui", "hover_popup_font", NULL);
+        if (sf)
+        {
+            g_free(fm_hover_popup_font);
+            fm_hover_popup_font = sf[0] ? sf : NULL;
+            if (!sf[0])
+                g_free(sf);
+        }
+        fm_key_file_get_int(kf, "ui", "hover_popup_pad_vertical", &fm_hover_popup_pad_vertical);
+        fm_hover_popup_pad_vertical = CLAMP(fm_hover_popup_pad_vertical, -10, 30);
+        fm_key_file_get_int(kf, "ui", "hover_popup_pad_horizontal", &fm_hover_popup_pad_horizontal);
+        fm_hover_popup_pad_horizontal = CLAMP(fm_hover_popup_pad_horizontal, -10, 30);
         sf = g_key_file_get_string(kf, "ui", "statusbar_font", NULL);
         if (sf)
         {
@@ -1769,6 +1789,12 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
             g_string_append_printf(buf, "ctxmenu_font=%s\n", fm_ctxmenu_font);
         if (fm_pref_font && fm_pref_font[0])
             g_string_append_printf(buf, "pref_font=%s\n", fm_pref_font);
+        if (fm_hover_popup_font && fm_hover_popup_font[0])
+            g_string_append_printf(buf, "hover_popup_font=%s\n", fm_hover_popup_font);
+        g_string_append_printf(buf, "hover_popup_pad_vertical=%d\n"
+                                    "hover_popup_pad_horizontal=%d\n",
+                               fm_hover_popup_pad_vertical,
+                               fm_hover_popup_pad_horizontal);
         g_string_append_printf(buf, "media_in_new_tab=%d\n", cfg->media_in_new_tab);
         g_string_append_printf(buf, "desktop_folder_new_win=%d\n", cfg->desktop_folder_new_win);
         g_string_append_printf(buf, "change_tab_on_drop=%d\n", cfg->change_tab_on_drop);
