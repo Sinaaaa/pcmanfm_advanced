@@ -7,8 +7,9 @@ I plan to over time debug as many of these as possible, but there are A TON of l
 I use Arch BTW dependencies: (you can figure this out on your own on Debian or whatever)
 
 `sudo pacman -S libfm-gtk3 libfm intltool libnotify`
-Also the host system should have the basic Adwaita themes installed, otherwise the built in themes will behave unexpectedly, if the app 
-can even launch, I don't have a Linux computer without these to test what happens & I don't want to bundle these too with the app.
+Also the host system should have the basic Adwaita themes installed, otherwise the built in themes will
+behave unexpectedly, if the app can even launch, I don't have a Linux computer without these to test 
+what happens & I don't want to bundle these too with the app.
 
 
 
