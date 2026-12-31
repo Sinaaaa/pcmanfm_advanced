@@ -3026,6 +3026,249 @@ static void init_sel_size_staged_row(GtkBuilder* builder)
     gtk_widget_show_all(btn);
 }
 
+
+/* ---- Advanced tab subcategories, see categorize-advanced.py ---- */
+
+/* whether a label under @w, a button's label included, starts
+ * with @prefix */
+static gboolean pref_widget_has_label(GtkWidget* w, const char* prefix)
+{
+    GList *kids, *l;
+    gboolean found = FALSE;
+    const char* text;
+
+    if (!w)
+        return FALSE;
+    if (GTK_IS_LABEL(w))
+    {
+        text = gtk_label_get_text(GTK_LABEL(w));
+        return text && g_str_has_prefix(text, prefix);
+    }
+    if (GTK_IS_FRAME(w)
+        && pref_widget_has_label(gtk_frame_get_label_widget(GTK_FRAME(w)),
+                                 prefix))
+        return TRUE;
+    if (!GTK_IS_CONTAINER(w))
+        return FALSE;
+    kids = gtk_container_get_children(GTK_CONTAINER(w));
+    for (l = kids; l && !found; l = l->next)
+        found = pref_widget_has_label(GTK_WIDGET(l->data), prefix);
+    g_list_free(kids);
+    return found;
+}
+
+/* the row among the direct children of @box whose label starts
+ * with @prefix; @skip and whole sections are not rows */
+static GtkWidget* pref_find_advanced_row(GtkWidget* box, GtkWidget* skip,
+                                         const char* prefix)
+{
+    GList *kids, *l;
+    GtkWidget* found = NULL;
+
+    if (!box || !GTK_IS_CONTAINER(box))
+        return NULL;
+    kids = gtk_container_get_children(GTK_CONTAINER(box));
+    for (l = kids; l && !found; l = l->next)
+    {
+        GtkWidget* child = GTK_WIDGET(l->data);
+        GtkWidget* section = pref_descend_wrappers(child);
+
+        if (child != skip
+            && !(section && pref_is_section(section))
+            && pref_widget_has_label(child, prefix))
+            found = child;
+    }
+    g_list_free(kids);
+    return found;
+}
+
+/* Move the Advanced row labelled @prefix into @content, at
+ * @inset in from the content box: 0 for an item, 18 for a child
+ * row, so with the section and content insets an item sits 6 px
+ * in from the edge of the page and a child row 18 px further,
+ * as they did before. The rows built in this file are direct
+ * children of the Advanced box, next to the sections; if one is
+ * in the Other Options content instead, it is found there. */
+static void pref_move_advanced_row(GtkWidget* box, GtkWidget* other_section,
+                                   GtkWidget* other_content,
+                                   const char* prefix, GtkWidget* content,
+                                   int inset)
+{
+    GtkWidget* row = pref_find_advanced_row(box, other_section, prefix);
+
+    if (!row && other_content && other_content != box)
+        row = pref_find_advanced_row(other_content, NULL, prefix);
+    if (!row)
+    {
+        g_warning("pref: Advanced row not found, left where it is: %s",
+                  prefix);
+        return;
+    }
+    gtk_widget_set_margin_start(row, inset);
+    pref_move_widget(row, content);
+}
+
+/* one Advanced section in place, without recursing into the
+ * boxes among its items: the Home Folder path box under Other
+ * Options has a label first and is an item, not a subcategory,
+ * so its label must not become a heading */
+static void pref_restyle_advanced_section(GtkWidget* section)
+{
+    GtkWidget *heading, *content;
+
+    section = pref_descend_wrappers(section);
+    if (!section)
+        return;
+    heading = pref_section_heading(section);
+    if (!heading)
+        return;
+    pref_style_heading_keep_text(heading);
+    content = pref_section_content(section, heading);
+    if (!content || !GTK_IS_CONTAINER(content))
+        return;
+    pref_indent_section(section, content, heading);
+    pref_set_item_insets(content, content == section ? heading : NULL,
+                         content == section ? PREF_CAT_ITEM_INSET : 0);
+}
+
+/* Other Options split into Animations, Flickering Mitigations,
+ * Drag and Drop, Rubber Band Autoscroll and Selection Size,
+ * with the rest staying in Other Options at the bottom, in
+ * that order. Programs and Templates above are restyled like
+ * the other tabs, so every Advanced heading has the header
+ * color and the same inset, and the items line up under them. */
+static void pref_categorize_advanced(GtkBuilder* builder)
+{
+    static const char* const titles[] = {
+        N_("Animations, Flickering Mitigations"), N_("Drag and Drop"),
+        N_("Rubber Band Autoscroll"), N_("Selection Size")
+    };
+    GtkWidget* box = find_advanced_box(builder);
+    GtkWidget* force = pref_builder_widget(builder, "force_startup_notify");
+    GtkWidget* defer = pref_builder_widget(builder, "defer_content_test");
+    GtkWidget* home = pref_builder_widget(builder, "home_path_vbox");
+    GtkWidget *other_section, *other_heading, *other_content, *w;
+    GtkWidget* content[4];
+    GList *kids, *l;
+    int pos = 0, i;
+
+    if (!box || !force || !GTK_IS_BOX(box)
+        || !pref_widget_contains(box, force))
+    {
+        g_warning("pref: unexpected layout, Advanced tab left as it is");
+        return;
+    }
+    /* the Other Options section: the direct child of the
+     * Advanced box that holds the startup notify check */
+    other_section = force;
+    while (gtk_widget_get_parent(other_section)
+           && gtk_widget_get_parent(other_section) != box)
+        other_section = gtk_widget_get_parent(other_section);
+    w = gtk_widget_get_parent(other_section) == box
+        ? pref_descend_wrappers(other_section) : NULL;
+    other_heading = w ? pref_section_heading(w) : NULL;
+    other_content = other_heading
+        ? pref_section_content(w, other_heading) : NULL;
+    if (!other_heading || !other_content || !GTK_IS_BOX(other_content))
+    {
+        g_warning("pref: unexpected layout, Advanced tab left as it is");
+        return;
+    }
+
+    /* the new categories where Other Options was, pushing it
+     * below them */
+    gtk_container_child_get(GTK_CONTAINER(box), other_section,
+                            "position", &pos, NULL);
+    for (i = 0; i < 4; i++)
+    {
+        GtkWidget* section = pref_new_category_section(titles[i],
+                                                       &content[i]);
+
+        gtk_box_pack_start(GTK_BOX(box), section, FALSE, FALSE, 0);
+        gtk_box_reorder_child(GTK_BOX(box), section, pos + i);
+    }
+
+    pref_move_advanced_row(box, other_section, other_content,
+            "Startup flicker mitigating animation", content[0], 0);
+    pref_move_advanced_row(box, other_section, other_content,
+            "Folder change animation", content[0], 0);
+
+    pref_move_advanced_row(box, other_section, other_content,
+            "Refresh the file view after a drag and drop", content[1], 0);
+    pref_move_advanced_row(box, other_section, other_content,
+            "Make a new view instead of a light refresh", content[1], 18);
+    pref_move_advanced_row(box, other_section, other_content,
+            "Finish a drop that was not accepted", content[1], 0);
+
+    pref_move_advanced_row(box, other_section, other_content,
+            "Rubber band autoscroll speed", content[2], 0);
+    pref_move_advanced_row(box, other_section, other_content,
+            "Speed up the autoscroll", content[2], 0);
+    pref_move_advanced_row(box, other_section, other_content,
+            "Sync rubber band autoscroll to the screen refresh",
+            content[2], 0);
+    pref_move_advanced_row(box, other_section, other_content,
+            "View refresh rate for rubber band autoscroll", content[2], 0);
+    pref_move_advanced_row(box, other_section, other_content,
+            "Tame thumbnailers during scroll events", content[2], 0);
+
+    pref_move_advanced_row(box, other_section, other_content,
+            "Show the size of a selection of up to", content[3], 0);
+    pref_move_advanced_row(box, other_section, other_content,
+            "Enable staged size calculation beyond the file limit",
+            content[3], 0);
+
+    /* Other Options keeps the rest, in list order; the Home
+     * Folder path box was not in the list and stays after the
+     * two original checks, as in the original */
+    if (defer && gtk_widget_get_parent(defer) == other_content)
+    {
+        gtk_widget_set_margin_start(defer, 0);
+        pref_move_widget(defer, other_content);
+    }
+    if (gtk_widget_get_parent(force) == other_content)
+    {
+        gtk_widget_set_margin_start(force, 0);
+        pref_move_widget(force, other_content);
+    }
+    if (home && gtk_widget_get_parent(home) == other_content)
+    {
+        gtk_widget_set_margin_start(home, 0);
+        pref_move_widget(home, other_content);
+    }
+    pref_move_advanced_row(box, other_section, other_content,
+            "Ctrl+F opens Catfish", other_content, 0);
+    pref_move_advanced_row(box, other_section, other_content,
+            "Ask before opening more than", other_content, 0);
+
+    /* every top level item of the page gets the same inset, as
+     * on the other tabs, and every section among them the
+     * header color and its items one inset further in */
+    kids = gtk_container_get_children(GTK_CONTAINER(box));
+    for (l = kids; l; l = l->next)
+    {
+        GtkWidget* child = GTK_WIDGET(l->data);
+        GtkWidget* section = pref_descend_wrappers(child);
+
+        gtk_widget_set_margin_start(child, PREF_CAT_HEADING_INSET);
+        gtk_widget_set_margin_top(child, 8);
+        gtk_style_context_add_class(
+                gtk_widget_get_style_context(child), "fm-pref-top");
+        if (section && pref_is_section(section))
+        {
+            if (section != child)
+                gtk_widget_set_margin_start(section, 0);
+            pref_restyle_advanced_section(section);
+        }
+    }
+    g_list_free(kids);
+
+    w = gtk_widget_get_toplevel(box);
+    g_signal_connect(w, "style-updated",
+                     G_CALLBACK(pref_update_heading_color), NULL);
+    pref_update_heading_color(w);
+}
+
 /* ---- status bar font / height and the icon sizes of the S/M/L/H buttons ---- */
 
 /* system font at 9 pt: what the status bar uses while no font is set */
@@ -5792,6 +6035,9 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
 
         /* archiver integration */
         init_archiver_combo(builder);
+        /* file-roller dropdown to roughly 25% of its width,
+         * same shrink as the General tab dropdowns */
+        pref_shrink_general_combo(builder, "archiver", 6, 250);
 
 #if FM_CHECK_VERSION(1, 2, 0)
         INIT_BOOL(builder, FmConfig, only_user_templates, NULL);
@@ -5931,6 +6177,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
                              obj);
         }
 #endif
+        pref_categorize_advanced(builder); /* Other Options subcategories */
         make_pages_scrollable(notebook); /* before the page signals are connected */
         g_signal_connect(tree_sel, "changed", G_CALLBACK(on_tab_label_list_sel_changed), notebook);
         g_signal_connect(notebook, "switch-page", G_CALLBACK(on_notebook_page_changed), tab_label_list);
