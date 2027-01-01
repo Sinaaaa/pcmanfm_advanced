@@ -5682,6 +5682,72 @@ extern gboolean fm_cut_label_on, fm_copy_label_on; /* the checkboxes */
 
 static GHashTable* cut_paths = NULL; /* FmPath* (own reference) -> itself; NULL = nothing marked */
 static gboolean cut_is_copy = FALSE; /* cut_paths are copied, not cut */
+
+/* One file can have several paths: "~/Downloads" may be a symlink to a folder on
+ * another disk, and another program may name the real one. So files are also
+ * compared with the symlinks of their folders followed. The name itself is kept:
+ * a symlink and what it points to are two items. Both tables are made when first
+ * needed and dropped when the clipboard changes. */
+static GHashTable* cut_real_paths = NULL; /* cut_paths with real folders */
+static GHashTable* cut_real_dirs = NULL;  /* FmPath* of a folder -> its real FmPath* */
+
+static void cut_real_forget(void)
+{
+    if (cut_real_paths)
+        g_hash_table_destroy(cut_real_paths);
+    if (cut_real_dirs)
+        g_hash_table_destroy(cut_real_dirs);
+    cut_real_paths = cut_real_dirs = NULL;
+}
+
+/* a new reference */
+static FmPath* cut_real_path(FmPath* path)
+{
+    FmPath* parent = fm_path_get_parent(path);
+    FmPath* dir;
+
+    if (!parent || !fm_path_is_native(path))
+        return fm_path_ref(path);
+    if (!cut_real_dirs)
+        cut_real_dirs = g_hash_table_new_full((GHashFunc)fm_path_hash, (GEqualFunc)fm_path_equal,
+                                              (GDestroyNotify)fm_path_unref, (GDestroyNotify)fm_path_unref);
+    dir = g_hash_table_lookup(cut_real_dirs, parent);
+    if (!dir) /* once per folder: this runs while labels are drawn */
+    {
+        char* str = fm_path_to_str(parent);
+        char* real = realpath(str, NULL);
+
+        dir = real ? fm_path_new_for_path(real) : fm_path_ref(parent);
+        g_hash_table_insert(cut_real_dirs, fm_path_ref(parent), dir);
+        free(real);
+        g_free(str);
+    }
+    return fm_path_new_child(dir, fm_path_get_basename(path));
+}
+
+static gboolean cut_is_marked(FmPath* path)
+{
+    FmPath* real;
+    gboolean found;
+
+    if (g_hash_table_contains(cut_paths, path))
+        return TRUE;
+    if (!cut_real_paths)
+    {
+        GHashTableIter it;
+        gpointer marked;
+
+        cut_real_paths = g_hash_table_new_full((GHashFunc)fm_path_hash, (GEqualFunc)fm_path_equal,
+                                               (GDestroyNotify)fm_path_unref, NULL);
+        g_hash_table_iter_init(&it, cut_paths);
+        while (g_hash_table_iter_next(&it, &marked, NULL))
+            g_hash_table_add(cut_real_paths, cut_real_path(marked));
+    }
+    real = cut_real_path(path);
+    found = g_hash_table_contains(cut_real_paths, real);
+    fm_path_unref(real);
+    return found;
+}
 static gint64 cut_set_time = 0; /* when cut_paths was set (monotonic, microseconds) */
 
 static void cut_files_received(GtkClipboard* cb, GtkSelectionData* sel, gpointer user_data)
@@ -5735,6 +5801,7 @@ static void cut_files_received(GtkClipboard* cb, GtkSelectionData* sel, gpointer
         g_hash_table_destroy(cut_paths);
     cut_paths = fresh;
     cut_is_copy = is_copy;
+    cut_real_forget();
     cut_set_time = g_get_monotonic_time();
     fm_config_emit_changed(fm_config, "cut_files"); /* every tab page redraws its labels */
 }
@@ -5778,6 +5845,7 @@ static void cut_set_replace(GHashTable* fresh, gboolean is_copy)
         g_hash_table_destroy(cut_paths);
     cut_paths = fresh;
     cut_is_copy = is_copy;
+    cut_real_forget();
     cut_set_time = g_get_monotonic_time();
     fm_config_emit_changed(fm_config, "cut_files"); /* every tab page redraws its labels */
 }
@@ -5911,8 +5979,7 @@ static void cut_targets_received(GtkClipboard* cb, GdkAtom* atoms, gint n, gpoin
     else
         cut_set_replace(NULL, FALSE); /* something else was copied, or nothing is left (n == 0): no cut anymore. When
                                   there is nothing offered, pasting is not possible here either, so the mark
-                                  would promise something that cannot happen. This is also how a cut that
-                                  another program emptied shows up once the focus is back. */
+                                  would promise something that cannot happen. */
 }
 
 static void on_cut_clipboard_owner_change(GtkClipboard* cb, GdkEventOwnerChange* ev, gpointer user_data)
@@ -5952,31 +6019,12 @@ static void cut_watch_install(void)
  * a cut shown in an unfocused window could be long gone. The windows are asked to
  * redraw when they gain or lose the focus; the signal is connected the first time
  * a window draws while there is a cut. */
-#define CUT_WIN_WATCHED "fm-cut-win-watched"
-
-static void on_cut_window_active_changed(GObject* win, GParamSpec* pspec, gpointer user_data)
+/* 0x01RRGGBB if @path is cut or copied right now, else 0; also in a window that
+ * does not have the focus, e.g. while copying in another program */
+static guint cut_label_rgb(FmPath* path)
 {
-    if (cut_paths)
-        fm_config_emit_changed(fm_config, "cut_files"); /* every tab page redraws its labels */
-}
-
-/* 0x01RRGGBB if @path is cut or copied right now and @view is in the active window, else 0 */
-static guint cut_label_rgb(FmPath* path, GtkWidget* view)
-{
-    GtkWidget* top;
-
     if (!cut_paths || !(cut_is_copy ? fm_copy_label_on : fm_cut_label_on)
-        || !path || !g_hash_table_contains(cut_paths, path))
-        return 0;
-    top = gtk_widget_get_toplevel(view);
-    if (!GTK_IS_WINDOW(top))
-        return 0;
-    if (!g_object_get_data(G_OBJECT(top), CUT_WIN_WATCHED))
-    {
-        g_object_set_data(G_OBJECT(top), CUT_WIN_WATCHED, GINT_TO_POINTER(1));
-        g_signal_connect(top, "notify::is-active", G_CALLBACK(on_cut_window_active_changed), NULL);
-    }
-    if (!gtk_window_is_active(GTK_WINDOW(top)))
+        || !path || !cut_is_marked(path))
         return 0;
     return 0x01000000u | LABEL_MARK_ALSO_SELECTED
            | ((cut_is_copy ? fm_copy_label_rgb : fm_cut_label_rgb) & 0xffffff); /* shown on selected rows too */
@@ -6008,7 +6056,7 @@ static void name_trunc_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
     /* folder mark: only remembered on the renderer here; it is painted by
        label_cell_render() below. The data function runs right before each row
        is drawn, so the value always belongs to the row about to be rendered. */
-    rgb = cut_label_rgb(fm_file_info_get_path(fi), view); /* a cut or copied file wins over its mark */
+    rgb = cut_label_rgb(fm_file_info_get_path(fi)); /* a cut or copied file wins over its mark */
     if (!rgb && !fm_folder_marks_is_empty())
         rgb = fm_folder_marks_get(fm_file_info_get_path(fi));
     if (rgb)
