@@ -3262,11 +3262,11 @@ static void init_user_commands_section(GtkBuilder* builder)
 {
     /* name and command, shown greyed in the empty fields */
     static const char* const examples[FM_USER_CMDS][2] = {
-        { N_("Make executable"), "chmod +x %f" },
+        { N_("Now executable"), "chmod +x %f" },
         { N_("Open in GIMP"), "gimp %f" },
         { N_("Save checksums"), "sha256sum %f > \"%folder/SHA256SUMS\"" },
         { N_("Run my script"), "~/scripts/test.sh %f" },
-        { N_("Open in VS Code"), "code %folder" },
+        { N_("Open in VSCode"), "code %folder" },
         { N_("Git pull"), "git -C %folder pull" },
         { N_("Save file list"), "ls -l %folder > \"%folder/list.txt\"" },
         { N_("Back up f."), "~/scripts/backup.sh %folder" }
@@ -3314,7 +3314,7 @@ static void init_user_commands_section(GtkBuilder* builder)
     for (i = 0; i < FM_USER_CMDS; i++)
     {
         GtkWidget* check = gtk_check_button_new_with_label(i < FM_USER_CMDS_PER_KIND
-                ? _("Cmd for selected f.:") : _("Cmd for current folder:"));
+                ? _("Cmd for selected file:") : _("Cmd for active folder:"));
         GtkWidget** entries = g_new(GtkWidget*, 2);
 
         g_object_set_data(G_OBJECT(check), "fm-user-cmd", GINT_TO_POINTER(i));
