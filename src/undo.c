@@ -1437,12 +1437,194 @@ static void select_after_rename(GtkWindow* parent, GFile* renamed)
     d->timeout = g_timeout_add(SELECT_AFTER_DELAY_MS, select_after_first_try, d);
 }
 
+/* ---- undo/redo in the rename entry ----
+ * GTK 3's GtkEntry has no undo of its own (that came with GtkText
+ * in GTK 4), so Ctrl+Z in the rename dialog did nothing: one
+ * accidental Backspace over the selected name meant Cancel and
+ * F2 again. Keep snapshots of the text and the selection instead:
+ * a change pushes the state before it, except a run of
+ * single-character typing or deleting within a second, which is
+ * one step. Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo, and
+ * undoing back to the start brings the original name back with
+ * its selection, as F2 left it. */
+#define RENAME_ENTRY_UNDO_MAX 100 /* snapshots kept each way */
+#define RENAME_ENTRY_COALESCE_US G_USEC_PER_SEC /* typing run = one step */
+
+typedef struct
+{
+    char* text;
+    int cursor;
+    int sel_start;
+    int sel_end;
+    gboolean has_sel;
+} RenameEntryState;
+
+typedef struct
+{
+    GPtrArray* undo; /* RenameEntryState*, newest last; no free func,
+                        so popping does not free the state popped */
+    GPtrArray* redo;
+    RenameEntryState* last; /* as the entry was after the last change */
+    gint64 last_time;
+    int last_kind; /* 1: typed one character, 2: deleted one, 0: other */
+    gboolean applying; /* an undo/redo is setting the text */
+} RenameEntryUndo;
+
+static void rename_entry_state_free(RenameEntryState* state)
+{
+    g_free(state->text);
+    g_free(state);
+}
+
+static RenameEntryState* rename_entry_state_new(GtkWidget* entry)
+{
+    RenameEntryState* state = g_new(RenameEntryState, 1);
+
+    state->text = g_strdup(gtk_entry_get_text(GTK_ENTRY(entry)));
+    state->cursor = gtk_editable_get_position(GTK_EDITABLE(entry));
+    state->has_sel = gtk_editable_get_selection_bounds(
+            GTK_EDITABLE(entry), &state->sel_start, &state->sel_end);
+    return state;
+}
+
+static void rename_entry_state_apply(RenameEntryState* state, GtkWidget* entry)
+{
+    gtk_entry_set_text(GTK_ENTRY(entry), state->text);
+    if (state->has_sel)
+        gtk_editable_select_region(GTK_EDITABLE(entry),
+                                   state->sel_start, state->sel_end);
+    else
+        gtk_editable_set_position(GTK_EDITABLE(entry), state->cursor);
+}
+
+static void rename_entry_stack_clear(GPtrArray* stack)
+{
+    guint i;
+
+    for (i = 0; i < stack->len; i++)
+        rename_entry_state_free(g_ptr_array_index(stack, i));
+    g_ptr_array_set_size(stack, 0);
+}
+
+static void rename_entry_stack_push(GPtrArray* stack, RenameEntryState* state)
+{
+    g_ptr_array_add(stack, state);
+    if (stack->len > RENAME_ENTRY_UNDO_MAX)
+    {
+        rename_entry_state_free(g_ptr_array_index(stack, 0));
+        g_ptr_array_remove_index(stack, 0);
+    }
+}
+
+static RenameEntryState* rename_entry_stack_pop(GPtrArray* stack)
+{
+    RenameEntryState* state;
+
+    if (!stack->len)
+        return NULL;
+    state = g_ptr_array_index(stack, stack->len - 1);
+    g_ptr_array_set_size(stack, stack->len - 1);
+    return state;
+}
+
+static void on_rename_entry_changed(GtkEntry* entry, RenameEntryUndo* eu)
+{
+    RenameEntryState* cur;
+    gint64 now;
+    int kind = 0;
+    int old_len, new_len;
+
+    if (eu->applying)
+        return;
+    cur = rename_entry_state_new(GTK_WIDGET(entry));
+    now = g_get_monotonic_time();
+    old_len = (int)g_utf8_strlen(eu->last->text, -1);
+    new_len = (int)g_utf8_strlen(cur->text, -1);
+    if (!eu->last->has_sel && !cur->has_sel)
+    {
+        if (new_len == old_len + 1 && cur->cursor == eu->last->cursor + 1)
+            kind = 1; /* typed one character */
+        else if (new_len == old_len - 1
+                 && (cur->cursor == eu->last->cursor - 1
+                     || cur->cursor == eu->last->cursor))
+            kind = 2; /* Backspace or Delete, one character */
+    }
+    /* a run of the same kind: the snapshot before it already stands */
+    if (kind && kind == eu->last_kind
+        && now - eu->last_time < RENAME_ENTRY_COALESCE_US)
+        rename_entry_state_free(eu->last);
+    else
+        rename_entry_stack_push(eu->undo, eu->last);
+    rename_entry_stack_clear(eu->redo);
+    eu->last = cur;
+    eu->last_kind = kind;
+    eu->last_time = now;
+}
+
+static void rename_entry_undo_step(GtkWidget* entry, RenameEntryUndo* eu,
+                                   gboolean redo)
+{
+    RenameEntryState* state = rename_entry_stack_pop(redo ? eu->redo : eu->undo);
+
+    if (!state)
+        return;
+    rename_entry_stack_push(redo ? eu->undo : eu->redo, eu->last);
+    eu->last = state;
+    eu->applying = TRUE;
+    rename_entry_state_apply(state, entry);
+    eu->applying = FALSE;
+    eu->last_kind = 0; /* the next change is its own step */
+    eu->last_time = 0;
+}
+
+static gboolean on_rename_entry_key_press(GtkWidget* entry, GdkEventKey* evt,
+                                          RenameEntryUndo* eu)
+{
+    int modifier = evt->state & gtk_accelerator_get_default_mod_mask();
+    guint key = gdk_keyval_to_lower(evt->keyval);
+
+    if (key == GDK_KEY_z && modifier == GDK_CONTROL_MASK)
+        rename_entry_undo_step(entry, eu, FALSE);
+    else if ((key == GDK_KEY_z
+              && modifier == (GDK_CONTROL_MASK | GDK_SHIFT_MASK))
+             || (key == GDK_KEY_y && modifier == GDK_CONTROL_MASK))
+        rename_entry_undo_step(entry, eu, TRUE);
+    else
+        return FALSE;
+    return TRUE; /* ours, even with nothing to undo: not the files' Ctrl+Z */
+}
+
+static RenameEntryUndo* rename_entry_undo_new(GtkWidget* entry)
+{
+    RenameEntryUndo* eu = g_new0(RenameEntryUndo, 1);
+
+    eu->undo = g_ptr_array_new();
+    eu->redo = g_ptr_array_new();
+    eu->last = rename_entry_state_new(entry);
+    g_signal_connect(entry, "changed",
+                     G_CALLBACK(on_rename_entry_changed), eu);
+    g_signal_connect(entry, "key-press-event",
+                     G_CALLBACK(on_rename_entry_key_press), eu);
+    return eu;
+}
+
+static void rename_entry_undo_free(RenameEntryUndo* eu)
+{
+    rename_entry_stack_clear(eu->undo);
+    rename_entry_stack_clear(eu->redo);
+    g_ptr_array_free(eu->undo, TRUE);
+    g_ptr_array_free(eu->redo, TRUE);
+    rename_entry_state_free(eu->last);
+    g_free(eu);
+}
+
 void fm_undo_rename(GtkWindow* parent, FmPath* path)
 {
     GFile* gf = fm_path_to_gfile(path);
     char* old_name = g_file_get_basename(gf);
     char* shown = g_filename_display_name(old_name);
     GtkWidget *dlg, *box, *label, *entry;
+    RenameEntryUndo* entry_undo;
     GFile* renamed;
     GError* err = NULL;
     const char* new_name;
@@ -1469,6 +1651,8 @@ void fm_undo_rename(GtkWindow* parent, FmPath* path)
         gtk_editable_select_region(GTK_EDITABLE(entry), 0, g_utf8_pointer_to_offset(shown, dot));
     else
         gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
+    /* after the selection, so undoing to the start restores it too */
+    entry_undo = rename_entry_undo_new(entry);
 
     if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_OK)
     {
@@ -1495,6 +1679,7 @@ void fm_undo_rename(GtkWindow* parent, FmPath* path)
         }
     }
     gtk_widget_destroy(dlg);
+    rename_entry_undo_free(entry_undo); /* after the entry is gone */
     g_free(shown);
     g_free(old_name);
     g_object_unref(gf);
