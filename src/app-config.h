@@ -119,6 +119,8 @@ struct _FmAppConfig
     int max_tab_chars;
     char *view_font;
     char* side_pane_font;
+    int default_win_width; /* Preferences > Display > Miscellaneous */
+    int default_win_height;
     int splitter_pos;
     gboolean media_in_new_tab;
     gboolean desktop_folder_new_win;

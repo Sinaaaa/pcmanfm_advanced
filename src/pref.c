@@ -2570,6 +2570,61 @@ static void init_search_strip_width_row(GtkBuilder* builder)
     pref_group(box, PREF_CAT_MISC);
 }
 
+/* "Default app resolution if the WM does not set it: [1000] x [600]"
+ * (Display > Miscellaneous User Interface; the row sits in the same
+ * box as the other items of that section, so it gets their indent) */
+static void on_default_resolution_changed(GtkSpinButton* spin, int* value)
+{
+    *value = gtk_spin_button_get_value_as_int(spin);
+}
+
+static void init_default_resolution_row(GtkBuilder* builder)
+{
+    GObject* anchor = gtk_builder_get_object(builder, "si_unit"); /* a Display tab option */
+    GtkWidget *box = NULL, *w, *row, *label, *width, *height;
+    const char* tooltip = _("Size requested for a new window, for a floating window "
+                            "manager that does not set one itself. A tiling window "
+                            "manager may ignore it. Existing windows are not resized.");
+
+    for (w = anchor ? gtk_widget_get_parent(GTK_WIDGET(anchor)) : NULL; w; w = gtk_widget_get_parent(w))
+        if (GTK_IS_BOX(w) && gtk_orientable_get_orientation(GTK_ORIENTABLE(w)) == GTK_ORIENTATION_VERTICAL)
+        {
+            box = w;
+            break;
+        }
+    if (!box)
+    {
+        g_warning("pref: no place found for the default app resolution option");
+        return;
+    }
+
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    label = gtk_label_new(_("Default app resolution if the WM does not set it:"));
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    gtk_widget_set_valign(label, GTK_ALIGN_CENTER);
+    gtk_widget_set_tooltip_text(label, tooltip);
+    width = gtk_spin_button_new_with_range(200, 9999, 10);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(width), app_config->default_win_width);
+    gtk_widget_set_tooltip_text(width, tooltip);
+    g_signal_connect(width, "value-changed",
+                     G_CALLBACK(on_default_resolution_changed),
+                     &app_config->default_win_width);
+    height = gtk_spin_button_new_with_range(200, 9999, 10);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(height), app_config->default_win_height);
+    gtk_widget_set_tooltip_text(height, tooltip);
+    g_signal_connect(height, "value-changed",
+                     G_CALLBACK(on_default_resolution_changed),
+                     &app_config->default_win_height);
+    gtk_box_pack_start(GTK_BOX(row), label, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), width, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), gtk_label_new("x"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), height, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 6);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    gtk_widget_show_all(row);
+    pref_group(box, PREF_CAT_MISC);
+}
+
 /* "Rubber band autoscroll speed: [30] pixels per second" (0: none) */
 extern int fm_rubber_scroll_speed; /* app-config.c */
 
@@ -5162,6 +5217,7 @@ static void init_rubber_speed_row(GtkBuilder* builder) { }
 static void init_rubber_rate_row(GtkBuilder* builder) { }
 static void init_rubber_ramp_row(GtkBuilder* builder) { }
 static void init_search_strip_width_row(GtkBuilder* builder) { }
+static void init_default_resolution_row(GtkBuilder* builder) { }
 static void init_sel_size_limit_row(GtkBuilder* builder) { }
 static void init_open_confirm_row(GtkBuilder* builder) { }
 static void init_edit_desktop_row(GtkBuilder* builder) { }
@@ -6305,6 +6361,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         init_sel_size_staged_row(builder);
         init_status_and_zoom_rows(builder);
         init_pref_font_row(builder);
+        init_default_resolution_row(builder); /* Miscellaneous User Interface */
         pref_categorize_display(builder); /* after every Display row is made */
 
         /* 'Layout' tab */

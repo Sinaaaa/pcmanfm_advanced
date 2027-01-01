@@ -638,6 +638,8 @@ static void fm_app_config_init(FmAppConfig *cfg)
     cfg->autorun = TRUE;
 
     cfg->desktop_section.desktop_fg.red = cfg->desktop_section.desktop_fg.green = cfg->desktop_section.desktop_fg.blue = 65535;
+    cfg->default_win_width = 1000;
+    cfg->default_win_height = 600;
     fm_startup_veil = TRUE;
     fm_startup_veil_ms = 300;
     fm_startup_veil_settle_ms = 10;
@@ -912,6 +914,12 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
     fm_key_file_get_bool(kf, "ui", "always_show_tabs", &cfg->always_show_tabs);
     fm_key_file_get_int(kf, "ui", "hide_close_btn", &cfg->hide_close_btn);
     fm_key_file_get_int(kf, "ui", "max_tab_chars", &cfg->max_tab_chars);
+
+    fm_key_file_get_int(kf, "ui", "default_win_width", &cfg->default_win_width);
+    fm_key_file_get_int(kf, "ui", "default_win_height", &cfg->default_win_height);
+    cfg->default_win_width = CLAMP(cfg->default_win_width, 200, 9999);
+    cfg->default_win_height = CLAMP(cfg->default_win_height, 200, 9999);
+
     fm_key_file_get_int(kf, "ui", "splitter_pos", &cfg->splitter_pos);
     fm_key_file_get_bool(kf, "ui", "startup_veil", &fm_startup_veil);
     fm_key_file_get_int(kf, "ui", "startup_veil_ms", &fm_startup_veil_ms);
@@ -1719,6 +1727,8 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         g_string_append_printf(buf, "always_show_tabs=%d\n", cfg->always_show_tabs);
         g_string_append_printf(buf, "max_tab_chars=%d\n", cfg->max_tab_chars);
         /* g_string_append_printf(buf, "hide_close_btn=%d\n", cfg->hide_close_btn); */
+        g_string_append_printf(buf, "default_win_width=%d\n", cfg->default_win_width);
+        g_string_append_printf(buf, "default_win_height=%d\n", cfg->default_win_height);
         g_string_append_printf(buf, "splitter_pos=%d\n", cfg->splitter_pos);
         g_string_append_printf(buf, "startup_veil=%d\nstartup_veil_ms=%d\nstartup_veil_settle_ms=%d\n", fm_startup_veil, fm_startup_veil_ms, fm_startup_veil_settle_ms);
         g_string_append_printf(buf, "folder_veil=%d\nfolder_veil_wait_settle=%d\nfolder_veil_ms=%d\nfolder_veil_settle_ms=%d\n",

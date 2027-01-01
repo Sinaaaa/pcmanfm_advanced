@@ -7237,9 +7237,12 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
 
     win = fm_main_win_new();
     pcmanfm_timing("window created");
-    /* fixed default size, for a floating window manager that wants
-     * one: window size and state are not remembered */
-    gtk_window_set_default_size(GTK_WINDOW(win), 1000, 600);
+    /* default size from Preferences > Display > Miscellaneous
+     * User Interface, for a floating window manager that does
+     * not set one itself: window state is not remembered */
+    gtk_window_set_default_size(GTK_WINDOW(win),
+                                app_config->default_win_width,
+                                app_config->default_win_height);
     /* the shell first, with the folder already in the title and the
      * location bar; the tab follows from an idle, after the first frame */
     {
