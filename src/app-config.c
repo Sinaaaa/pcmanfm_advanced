@@ -149,6 +149,7 @@ const char* const fm_default_hover_popup_font = "SauceCodePro Nerd Font 8"; /* R
 
 guint fm_cut_label_rgb = 0x000000; /* label color of files that are cut (waiting to be pasted), 0xRRGGBB */
 guint fm_copy_label_rgb = 0x98d8a0; /* the same for copied files, pastel green */
+gboolean fm_cut_label_on = TRUE, fm_copy_label_on = TRUE; /* whether these colors are used */
 
 #include <libfm/fm-gtk.h>
 #include <stdio.h>
@@ -718,6 +719,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_mark_strip_width = 132;
     fm_cut_label_rgb = 0x000000;
     fm_copy_label_rgb = 0x98d8a0;
+    fm_cut_label_on = fm_copy_label_on = TRUE;
     cfg->splitter_pos = 123; /* width of the side pane, Preferences > Display */
     cfg->max_tab_chars = 32;
     g_free(cfg->view_font);
@@ -1098,6 +1100,10 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
                                  |  ((guint)(rgba.blue * 255.0 + 0.5) & 0xff);
             g_free(sf);
         }
+        if (g_key_file_has_key(kf, "ui", "cut_label_color_on", NULL))
+            fm_cut_label_on = g_key_file_get_integer(kf, "ui", "cut_label_color_on", NULL) != 0;
+        if (g_key_file_has_key(kf, "ui", "copy_label_color_on", NULL))
+            fm_copy_label_on = g_key_file_get_integer(kf, "ui", "copy_label_color_on", NULL) != 0;
         sf = g_key_file_get_string(kf, "ui", "square_bg_color", NULL);
         if (sf)
         {
@@ -1793,6 +1799,8 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
                                fm_location_text_offset, fm_zoom_text_offset);
         g_string_append_printf(buf, "cut_label_color=#%06X\n", fm_cut_label_rgb & 0xffffff);
         g_string_append_printf(buf, "copy_label_color=#%06X\n", fm_copy_label_rgb & 0xffffff);
+        g_string_append_printf(buf, "cut_label_color_on=%d\ncopy_label_color_on=%d\n",
+                               fm_cut_label_on, fm_copy_label_on);
         g_string_append_printf(buf, "menubar_pad_top=%d\nmenubar_pad_bottom=%d\n"
                                "menubar_pad_left=%d\nmenubar_pad_right=%d\n",
                                fm_menubar_pad_top, fm_menubar_pad_bottom,

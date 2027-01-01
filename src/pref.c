@@ -4532,6 +4532,8 @@ static void init_side_font_row(GtkBuilder* builder)
     pref_group(box, PREF_CAT_SIDE);
 }
 
+extern gboolean fm_cut_label_on; /* app-config.c */
+
 /* Label color of cut files (Display tab): files that were cut (Ctrl+X, Cut in
  * the popup menu) wait for their paste with this label color. Black by
  * default; the button is for dark themes where black would not be seen. */
@@ -4561,6 +4563,16 @@ static void on_cut_color_reset(GtkButton* reset_btn, GtkColorButton* btn)
     fm_config_emit_changed(fm_config, "cut_files");
 }
 
+static void on_cut_color_toggled(GtkToggleButton* check, GtkColorButton* btn)
+{
+    GtkWidget* reset = g_object_get_data(G_OBJECT(btn), "reset");
+
+    fm_cut_label_on = gtk_toggle_button_get_active(check);
+    gtk_widget_set_sensitive(GTK_WIDGET(btn), fm_cut_label_on);
+    gtk_widget_set_sensitive(reset, fm_cut_label_on && fm_cut_label_rgb != 0);
+    fm_config_emit_changed(fm_config, "cut_files");
+}
+
 static void init_cut_color_row(GtkBuilder* builder)
 {
     GObject* anchor = gtk_builder_get_object(builder, "si_unit"); /* a Display tab option */
@@ -4580,19 +4592,22 @@ static void init_cut_color_row(GtkBuilder* builder)
     }
 
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    label = gtk_label_new_with_mnemonic(_("_Cut file color:"));
-    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    label = gtk_check_button_new_with_mnemonic(_("_Cut file color:"));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(label), fm_cut_label_on);
+    gtk_widget_set_tooltip_text(label, _("Mark files that are cut with this color"));
     c.red = ((fm_cut_label_rgb >> 16) & 0xff) / 255.0;
     c.green = ((fm_cut_label_rgb >> 8) & 0xff) / 255.0;
     c.blue = (fm_cut_label_rgb & 0xff) / 255.0;
     c.alpha = 1.0;
     btn = gtk_color_button_new_with_rgba(&c);
     gtk_color_button_set_title(GTK_COLOR_BUTTON(btn), _("Label color of cut files"));
-    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
     gtk_widget_set_tooltip_text(btn, _("Label color of files that are cut and wait to be pasted"));
     reset = gtk_button_new_with_label(_("Default"));
     gtk_widget_set_tooltip_text(reset, _("Use black"));
-    gtk_widget_set_sensitive(reset, fm_cut_label_rgb != 0);
+    gtk_widget_set_sensitive(btn, fm_cut_label_on);
+    gtk_widget_set_sensitive(reset, fm_cut_label_on && fm_cut_label_rgb != 0);
+    g_object_set_data(G_OBJECT(btn), "reset", reset);
+    g_signal_connect(label, "toggled", G_CALLBACK(on_cut_color_toggled), btn);
     g_signal_connect(btn, "color-set", G_CALLBACK(on_cut_color_set), reset);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_cut_color_reset), btn);
 
@@ -4608,6 +4623,7 @@ static void init_cut_color_row(GtkBuilder* builder)
 /* Label color of copied files: like the cut color, shown as long as the files
  * are on the clipboard and can be pasted. */
 extern guint fm_copy_label_rgb; /* app-config.c, 0xRRGGBB */
+extern gboolean fm_copy_label_on;
 
 static void on_copy_color_set(GtkColorButton* btn, GtkWidget* reset_btn)
 {
@@ -4633,6 +4649,16 @@ static void on_copy_color_reset(GtkButton* reset_btn, GtkColorButton* btn)
     fm_config_emit_changed(fm_config, "cut_files");
 }
 
+static void on_copy_color_toggled(GtkToggleButton* check, GtkColorButton* btn)
+{
+    GtkWidget* reset = g_object_get_data(G_OBJECT(btn), "reset");
+
+    fm_copy_label_on = gtk_toggle_button_get_active(check);
+    gtk_widget_set_sensitive(GTK_WIDGET(btn), fm_copy_label_on);
+    gtk_widget_set_sensitive(reset, fm_copy_label_on && fm_copy_label_rgb != 0x98d8a0);
+    fm_config_emit_changed(fm_config, "cut_files");
+}
+
 static void init_copy_color_row(GtkBuilder* builder)
 {
     GObject* anchor = gtk_builder_get_object(builder, "si_unit"); /* a Display tab option */
@@ -4652,19 +4678,22 @@ static void init_copy_color_row(GtkBuilder* builder)
     }
 
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    label = gtk_label_new_with_mnemonic(_("Copie_d file color:"));
-    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    label = gtk_check_button_new_with_mnemonic(_("Copie_d file color:"));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(label), fm_copy_label_on);
+    gtk_widget_set_tooltip_text(label, _("Mark files that are copied with this color"));
     c.red = ((fm_copy_label_rgb >> 16) & 0xff) / 255.0;
     c.green = ((fm_copy_label_rgb >> 8) & 0xff) / 255.0;
     c.blue = (fm_copy_label_rgb & 0xff) / 255.0;
     c.alpha = 1.0;
     btn = gtk_color_button_new_with_rgba(&c);
     gtk_color_button_set_title(GTK_COLOR_BUTTON(btn), _("Label color of copied files"));
-    gtk_label_set_mnemonic_widget(GTK_LABEL(label), btn);
     gtk_widget_set_tooltip_text(btn, _("Label color of files that are copied and can be pasted"));
     reset = gtk_button_new_with_label(_("Default"));
     gtk_widget_set_tooltip_text(reset, _("Use pastel green"));
-    gtk_widget_set_sensitive(reset, fm_copy_label_rgb != 0x98d8a0);
+    gtk_widget_set_sensitive(btn, fm_copy_label_on);
+    gtk_widget_set_sensitive(reset, fm_copy_label_on && fm_copy_label_rgb != 0x98d8a0);
+    g_object_set_data(G_OBJECT(btn), "reset", reset);
+    g_signal_connect(label, "toggled", G_CALLBACK(on_copy_color_toggled), btn);
     g_signal_connect(btn, "color-set", G_CALLBACK(on_copy_color_set), reset);
     g_signal_connect(reset, "clicked", G_CALLBACK(on_copy_color_reset), btn);
 

@@ -5678,6 +5678,7 @@ static void label_render_hook(GtkCellRenderer* r)
  * paste ends a cut, but a copy stays: it can be pasted again. */
 extern guint fm_cut_label_rgb; /* app-config.c, 0xRRGGBB */
 extern guint fm_copy_label_rgb;
+extern gboolean fm_cut_label_on, fm_copy_label_on; /* the checkboxes */
 
 static GHashTable* cut_paths = NULL; /* FmPath* (own reference) -> itself; NULL = nothing marked */
 static gboolean cut_is_copy = FALSE; /* cut_paths are copied, not cut */
@@ -5837,7 +5838,6 @@ static gboolean cut_action_hook(GSignalInvocationHint* hint, guint n, const GVal
         }
         return TRUE;
     }
-    paste_note(NULL); /* a job that comes now is not from a paste */
     if (strcmp(name, "Cut") == 0 || strcmp(name, "Copy") == 0)
     {
         FmFolderView* fv;
@@ -5965,7 +5965,8 @@ static guint cut_label_rgb(FmPath* path, GtkWidget* view)
 {
     GtkWidget* top;
 
-    if (!cut_paths || !path || !g_hash_table_contains(cut_paths, path))
+    if (!cut_paths || !(cut_is_copy ? fm_copy_label_on : fm_cut_label_on)
+        || !path || !g_hash_table_contains(cut_paths, path))
         return 0;
     top = gtk_widget_get_toplevel(view);
     if (!GTK_IS_WINDOW(top))
@@ -8497,7 +8498,12 @@ static gboolean update_scroll(gpointer data)
  * it is not there, selects them and scrolls to the topmost one. A tab that was
  * taken elsewhere while the job ran is left alone. */
 #define PASTE_JOB_KEY "fm-paste-job"
-#define PASTE_NOTE_MAX (5 * G_USEC_PER_SEC) /* from the Paste to its job */
+/* libfm reports a job only after it has measured everything to copy, which can
+ * take long; so a Paste is matched with its job by the files, not by time. This
+ * limit is only for a Paste whose files are not known (e.g. copied on the
+ * desktop). */
+#define PASTE_UNKNOWN_MAX (600 * G_USEC_PER_SEC)
+#define PASTE_NOTES_KEPT 8
 #define REVEAL_TICK_MS 15 /* about a frame: the selection should not lag behind */
 #define REVEAL_RELOAD_TICK 100 /* a file still unknown to the folder: reload it once */
 #define REVEAL_GIVE_UP_TICK 270 /* select what there is (the rest may be hidden or filtered) */
@@ -8516,19 +8522,89 @@ typedef struct
     gboolean arrived, reloaded;
 } PasteReveal;
 
-static FmTabPage* paste_noted_page = NULL; /* weak pointer */
-static gint64 paste_noted_time = 0;
+typedef struct
+{
+    FmTabPage* page;   /* weak pointer */
+    FmPath* from;      /* the folder it showed */
+    GHashTable* files; /* what was on the clipboard, like cut_paths; NULL: not known */
+    gint64 time;
+} PasteNote;
+
+static GList* paste_notes = NULL; /* PasteNote*, newest first: pastes still waiting for their job */
+
+static void paste_note_free(PasteNote* p)
+{
+    if (p->page)
+        g_object_remove_weak_pointer(G_OBJECT(p->page), (gpointer*)&p->page);
+    fm_path_unref(p->from);
+    if (p->files)
+        g_hash_table_destroy(p->files);
+    g_free(p);
+}
 
 static void paste_note(FmTabPage* page)
 {
-    if (paste_noted_page)
-        g_object_remove_weak_pointer(G_OBJECT(paste_noted_page), (gpointer*)&paste_noted_page);
-    paste_noted_page = page;
-    if (page)
+    FmPath* from = page ? fm_tab_page_get_cwd(page) : NULL;
+    PasteNote* p;
+    GList* old;
+
+    if (!from)
+        return;
+    /* one "Paste" activates two actions of that name: keep one note */
+    if (paste_notes && (p = paste_notes->data)->page == page && fm_path_equal(p->from, from)
+        && g_get_monotonic_time() - p->time < G_USEC_PER_SEC / 10)
+        return;
+    p = g_new0(PasteNote, 1);
+    p->page = page;
+    g_object_add_weak_pointer(G_OBJECT(page), (gpointer*)&p->page);
+    p->from = fm_path_ref(from);
+    p->time = g_get_monotonic_time();
+    if (cut_paths) /* a copy of it: a cut is forgotten right after this */
     {
-        g_object_add_weak_pointer(G_OBJECT(page), (gpointer*)&paste_noted_page);
-        paste_noted_time = g_get_monotonic_time();
+        GHashTableIter it;
+        gpointer path;
+
+        p->files = g_hash_table_new_full((GHashFunc)fm_path_hash, (GEqualFunc)fm_path_equal,
+                                         (GDestroyNotify)fm_path_unref, NULL);
+        g_hash_table_iter_init(&it, cut_paths);
+        while (g_hash_table_iter_next(&it, &path, NULL))
+            g_hash_table_add(p->files, fm_path_ref(path));
     }
+    paste_notes = g_list_prepend(paste_notes, p);
+    if ((old = g_list_nth(paste_notes, PASTE_NOTES_KEPT)))
+    {
+        paste_note_free(old->data);
+        paste_notes = g_list_delete_link(paste_notes, old);
+    }
+}
+
+/* the note of the Paste that started @job, taken off the list; NULL if none */
+static PasteNote* paste_note_take(FmFileOpsJob* job)
+{
+    FmPath* parent = fm_path_get_parent(job->dest);
+    GList *n, *l;
+
+    for (n = paste_notes; n; n = n->next)
+    {
+        PasteNote* p = n->data;
+
+        /* into the shown folder, or into a folder in it */
+        if (!p->page || !(fm_path_equal(job->dest, p->from) || (parent && fm_path_equal(parent, p->from))))
+            continue;
+        if (p->files)
+        {
+            for (l = fm_path_list_peek_head_link(job->srcs); l; l = l->next)
+                if (!g_hash_table_contains(p->files, l->data))
+                    break;
+            if (l)
+                continue;
+        }
+        else if (g_get_monotonic_time() - p->time > PASTE_UNKNOWN_MAX)
+            continue;
+        paste_notes = g_list_delete_link(paste_notes, n);
+        return p;
+    }
+    return NULL;
 }
 
 static void paste_reveal_free(gpointer data)
@@ -8727,24 +8803,22 @@ static gboolean paste_job_prepared(GSignalInvocationHint* hint, guint n, const G
 {
     GObject* obj = n > 0 ? g_value_get_object(&pv[0]) : NULL;
     FmFileOpsJob* job;
+    PasteNote* p;
     PasteReveal* r;
-    FmPath* from;
 
-    if (!obj || !FM_IS_FILE_OPS_JOB(obj) || !paste_noted_page)
+    if (!obj || !FM_IS_FILE_OPS_JOB(obj) || !paste_notes)
         return TRUE;
     job = FM_FILE_OPS_JOB(obj);
     if ((job->type != FM_FILE_OP_COPY && job->type != FM_FILE_OP_MOVE) || !job->dest || !job->srcs
-        || fm_undo_is_drop_list(job->srcs)
-        || g_get_monotonic_time() - paste_noted_time > PASTE_NOTE_MAX
-        || !(from = fm_tab_page_get_cwd(paste_noted_page)))
+        || fm_undo_is_drop_list(job->srcs) || !(p = paste_note_take(job)))
         return TRUE;
     r = g_new0(PasteReveal, 1);
-    r->page = paste_noted_page;
+    r->page = p->page;
     g_object_add_weak_pointer(G_OBJECT(r->page), (gpointer*)&r->page);
-    r->from = fm_path_ref(from);
+    r->from = fm_path_ref(p->from);
     r->before = paste_list_folder(job->dest);
     g_object_set_data_full(obj, PASTE_JOB_KEY, r, paste_reveal_free);
-    paste_note(NULL);
+    paste_note_free(p);
     return TRUE;
 }
 
