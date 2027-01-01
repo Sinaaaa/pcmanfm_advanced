@@ -3227,6 +3227,126 @@ static void pref_restyle_advanced_section(GtkWidget* section)
                          content == section ? PREF_CAT_ITEM_INSET : 0);
 }
 
+/* ---- User Commands, its own section right under Programs ---- */
+
+static void on_user_cmd_toggled(GtkToggleButton* btn, GtkWidget** entries)
+{
+    int i = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(btn), "fm-user-cmd"));
+    gboolean on = gtk_toggle_button_get_active(btn);
+
+    fm_user_commands_get()[i].enabled = on;
+    fm_user_commands_changed();
+    fm_main_win_user_commands_changed();
+    gtk_widget_set_sensitive(entries[0], on);
+    gtk_widget_set_sensitive(entries[1], on);
+}
+
+static void on_user_cmd_text_changed(GtkEntry* entry, gpointer field)
+{
+    int i = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(entry), "fm-user-cmd"));
+    FmUserCommand* cmd = &fm_user_commands_get()[i];
+    char** dest = GPOINTER_TO_INT(field) ? &cmd->command : &cmd->name;
+
+    g_free(*dest);
+    *dest = g_strdup(gtk_entry_get_text(entry));
+    fm_user_commands_changed();
+    fm_main_win_user_commands_changed();
+}
+
+static void on_user_cmds_destroy(GtkWidget* w, gpointer unused)
+{
+    fm_user_commands_flush();
+}
+
+static void init_user_commands_section(GtkBuilder* builder)
+{
+    /* name and command, shown greyed in the empty fields */
+    static const char* const examples[FM_USER_CMDS][2] = {
+        { N_("Make executable"), "chmod +x %f" },
+        { N_("Open in GIMP"), "gimp %f" },
+        { N_("Save checksums"), "sha256sum %f > \"%folder/SHA256SUMS\"" },
+        { N_("Run my script"), "~/scripts/test.sh %f" },
+        { N_("Open in VS Code"), "code %folder" },
+        { N_("Git pull"), "git -C %folder pull" },
+        { N_("Save file list"), "ls -l %folder > \"%folder/list.txt\"" },
+        { N_("Back up f."), "~/scripts/backup.sh %folder" }
+    };
+    GtkWidget* box = find_advanced_box(builder);
+    GtkWidget* terminal = pref_builder_widget(builder, "terminal");
+    GtkWidget *programs, *section, *content, *note, *grid;
+    FmUserCommand* cmds;
+    int pos = 0, i, j;
+
+    if (!box || !GTK_IS_BOX(box) || !terminal || !pref_widget_contains(box, terminal))
+    {
+        g_warning("pref: no place found for the User Commands section");
+        return;
+    }
+    programs = terminal;
+    while (gtk_widget_get_parent(programs) != box)
+        programs = gtk_widget_get_parent(programs);
+    gtk_container_child_get(GTK_CONTAINER(box), programs, "position", &pos, NULL);
+
+    section = pref_new_category_section(N_("User Commands"), &content);
+
+    note = gtk_label_new(NULL);
+    gtk_label_set_markup(GTK_LABEL(note),
+        _("<span foreground=\"#F5A65B\">Checked entries with a command appear in the Tools "
+          "menu, and by name in the right click menu: those for selected files when "
+          "something is selected, those for the current folder when nothing is.\n"
+          "%f: the selected files and folders, as full paths (several are passed one after "
+          "the other: test.sh %f runs test.sh file1 file2 file3).\n"
+          "%folder: the current folder.\n"
+          "Names with spaces are handled for you. Commands run with /bin/sh in the current "
+          "folder, without a terminal window. A script that is not in PATH needs its path, "
+          "such as ~/scripts/test.sh or ./test.sh.</span>"));
+    gtk_label_set_line_wrap(GTK_LABEL(note), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(note), 60);
+#if GTK_CHECK_VERSION(3, 16, 0)
+    gtk_label_set_xalign(GTK_LABEL(note), 0.0);
+#endif
+    gtk_box_pack_start(GTK_BOX(content), note, FALSE, FALSE, 3);
+
+    grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 6);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 3);
+    cmds = fm_user_commands_get();
+    for (i = 0; i < FM_USER_CMDS; i++)
+    {
+        GtkWidget* check = gtk_check_button_new_with_label(i < FM_USER_CMDS_PER_KIND
+                ? _("Cmd for selected f.:") : _("Cmd for current folder:"));
+        GtkWidget** entries = g_new(GtkWidget*, 2);
+
+        g_object_set_data(G_OBJECT(check), "fm-user-cmd", GINT_TO_POINTER(i));
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), cmds[i].enabled);
+        gtk_grid_attach(GTK_GRID(grid), check, 0, i, 1, 1);
+        for (j = 0; j < 2; j++) /* 0: name, 1: command */
+        {
+            const char* example = j ? examples[i][1] : _(examples[i][0]);
+
+            entries[j] = gtk_entry_new();
+            g_object_set_data(G_OBJECT(entries[j]), "fm-user-cmd", GINT_TO_POINTER(i));
+            gtk_entry_set_placeholder_text(GTK_ENTRY(entries[j]), example);
+            gtk_entry_set_width_chars(GTK_ENTRY(entries[j]), j ? 30 : 14);
+            gtk_entry_set_text(GTK_ENTRY(entries[j]), j ? cmds[i].command : cmds[i].name);
+            gtk_widget_set_tooltip_text(entries[j], j ? _("Command") : _("Name shown in the menus"));
+            gtk_widget_set_hexpand(entries[j], j);
+            gtk_widget_set_sensitive(entries[j], cmds[i].enabled);
+            g_signal_connect(entries[j], "changed", G_CALLBACK(on_user_cmd_text_changed),
+                             GINT_TO_POINTER(j));
+            gtk_grid_attach(GTK_GRID(grid), entries[j], j + 1, i, 1, 1);
+        }
+        g_signal_connect_data(check, "toggled", G_CALLBACK(on_user_cmd_toggled), entries,
+                              (GClosureNotify)g_free, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(content), grid, FALSE, FALSE, 0);
+    g_signal_connect(section, "destroy", G_CALLBACK(on_user_cmds_destroy), NULL);
+
+    gtk_box_pack_start(GTK_BOX(box), section, FALSE, FALSE, 0);
+    gtk_box_reorder_child(GTK_BOX(box), section, pos + 1);
+    gtk_widget_show_all(section);
+}
+
 /* Other Options split into Animations, Flickering Mitigations,
  * Drag and Drop, Rubber Band Autoscroll and Selection Size,
  * with the rest staying in Other Options at the bottom, in
@@ -6600,6 +6720,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
                              obj);
         }
 #endif
+        init_user_commands_section(builder); /* before the sections are styled */
         pref_categorize_advanced(builder); /* Other Options subcategories */
         make_pages_scrollable(notebook); /* before the page signals are connected */
         g_signal_connect(tree_sel, "changed", G_CALLBACK(on_tab_label_list_sel_changed), notebook);

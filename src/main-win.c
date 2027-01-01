@@ -4123,6 +4123,181 @@ void fm_main_win_ctx_menu_key(FmMainWin* win, FmFolderView* fv)
     ctx_menu_show(win, fv, NULL);
 }
 
+/* ---- User Commands (Preferences > Advanced) in the right click menu and the Tools menu ---- */
+
+#define USER_CMD_ITEM_KEY "fm-user-command" /* marks our entries; the index + 1 */
+
+static char* user_command_local_path(FmPath* path)
+{
+    GFile* gf = path ? fm_path_to_gfile(path) : NULL;
+    char* local = gf ? g_file_get_path(gf) : NULL;
+
+    if (gf)
+        g_object_unref(gf);
+    return local;
+}
+
+static void on_user_command(GtkMenuItem* item, FmMainWin* win)
+{
+    int i = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(item), USER_CMD_ITEM_KEY)) - 1;
+    FmUserCommand* cmd = &fm_user_commands_get()[i];
+    FmFolderView* fv = win->folder_view;
+    GPtrArray* paths = g_ptr_array_new_with_free_func(g_free);
+    GError* err = NULL;
+    char* folder;
+
+    if (!fv || !fm_user_command_is_active(cmd))
+    {
+        g_ptr_array_free(paths, TRUE);
+        return;
+    }
+    folder = user_command_local_path(fm_folder_view_get_cwd(fv));
+    if (fm_folder_view_get_n_selected_files(fv) > 0)
+    {
+        FmFileInfoList* files = fm_folder_view_dup_selected_files(fv);
+        GList* l;
+
+        for (l = files ? fm_file_info_list_peek_head_link(files) : NULL; l; l = l->next)
+        {
+            char* local = user_command_local_path(fm_file_info_get_path(FM_FILE_INFO(l->data)));
+
+            if (!local) /* never run on a part of the selection only */
+            {
+                fm_show_error(GTK_WINDOW(win), _("Cannot run the command"),
+                              _("A selected item has no local path."));
+                if (files)
+                    fm_file_info_list_unref(files);
+                goto out;
+            }
+            g_ptr_array_add(paths, local);
+        }
+        if (files)
+            fm_file_info_list_unref(files);
+    }
+    g_ptr_array_add(paths, NULL);
+    if (!fm_user_command_run(cmd, (char**)paths->pdata, folder, &err))
+    {
+        fm_show_error(GTK_WINDOW(win), _("Cannot run the command"), err->message);
+        g_error_free(err);
+    }
+out:
+    g_ptr_array_free(paths, TRUE);
+    g_free(folder);
+}
+
+static void user_command_items_remove(GtkWidget* menu)
+{
+    GList *kids = gtk_container_get_children(GTK_CONTAINER(menu)), *l;
+
+    for (l = kids; l; l = l->next)
+        if (g_object_get_data(G_OBJECT(l->data), USER_CMD_ITEM_KEY))
+            gtk_widget_destroy(GTK_WIDGET(l->data));
+    g_list_free(kids);
+}
+
+static const char* user_command_label(const FmUserCommand* cmd)
+{
+    return cmd->name[0] ? cmd->name : cmd->command;
+}
+
+/* whether command @i can be used on the view @fv now; @folder: the local path of its folder */
+static gboolean user_command_usable(int i, FmFolderView* fv, const char* folder)
+{
+    if (!fv)
+        return FALSE;
+    if (i >= FM_USER_CMDS_PER_KIND)
+        return folder != NULL;
+    return fm_folder_view_get_n_selected_files(fv) > 0
+           && (folder || !fm_user_command_uses_folder(&fm_user_commands_get()[i]));
+}
+
+/* Appends the active commands to @menu: those for the selection (@for_files) and/or those for
+ * the folder (@for_folder). The ones that cannot be used now are greyed out. */
+static void user_command_items_add(FmMainWin* win, FmFolderView* fv, GtkWidget* menu,
+                                   gboolean for_files, gboolean for_folder)
+{
+    FmUserCommand* cmds = fm_user_commands_get();
+    char* folder = fv ? user_command_local_path(fm_folder_view_get_cwd(fv)) : NULL;
+    int i;
+
+    for (i = 0; i < FM_USER_CMDS; i++)
+    {
+        GtkWidget* item;
+
+        if (!(i < FM_USER_CMDS_PER_KIND ? for_files : for_folder)
+            || !fm_user_command_is_active(&cmds[i]))
+            continue;
+        /* not with a mnemonic: a "_" in a name is just a "_" */
+        item = gtk_menu_item_new_with_label(user_command_label(&cmds[i]));
+        g_object_set_data(G_OBJECT(item), USER_CMD_ITEM_KEY, GINT_TO_POINTER(i + 1));
+        gtk_widget_set_sensitive(item, user_command_usable(i, fv, folder));
+        g_signal_connect(item, "activate", G_CALLBACK(on_user_command), win);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+        gtk_widget_show(item);
+    }
+    g_free(folder);
+}
+
+/* The Tools menu has its entries before it is opened: an entry added while it opens is not
+ * counted in the size of its window. They are only made anew when the commands differ. */
+static void user_command_tool_menu_update(FmMainWin* win)
+{
+    GtkWidget* title = gtk_ui_manager_get_widget(win->ui, "/menubar/ToolMenu");
+    GtkWidget* menu = title ? gtk_menu_item_get_submenu(GTK_MENU_ITEM(title)) : NULL;
+    FmUserCommand* cmds;
+    FmFolderView* fv = win->folder_view;
+    char* folder;
+    GList *kids, *l;
+    gboolean same = TRUE;
+    int i = 0;
+
+    if (!menu)
+        return;
+    cmds = fm_user_commands_get();
+    folder = fv ? user_command_local_path(fm_folder_view_get_cwd(fv)) : NULL;
+    kids = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (l = kids; l && same; l = l->next)
+    {
+        int n = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(l->data), USER_CMD_ITEM_KEY));
+
+        if (!n)
+            continue;
+        while (i < FM_USER_CMDS && !fm_user_command_is_active(&cmds[i]))
+            i++;
+        if (i != n - 1
+            || g_strcmp0(gtk_menu_item_get_label(GTK_MENU_ITEM(l->data)),
+                         user_command_label(&cmds[i])) != 0)
+            same = FALSE;
+        else
+        {
+            gtk_widget_set_sensitive(GTK_WIDGET(l->data), user_command_usable(i, fv, folder));
+            i++;
+        }
+    }
+    g_list_free(kids);
+    while (i < FM_USER_CMDS && !fm_user_command_is_active(&cmds[i]))
+        i++;
+    g_free(folder);
+    if (same && i == FM_USER_CMDS)
+        return;
+    user_command_items_remove(menu);
+    user_command_items_add(win, fv, menu, TRUE, TRUE);
+    menubar_class_menu(menu);
+}
+
+static void on_tool_menu_select(GtkMenuItem* title, FmMainWin* win)
+{
+    user_command_tool_menu_update(win);
+}
+
+void fm_main_win_user_commands_changed(void)
+{
+    GSList* l;
+
+    for (l = all_wins; l; l = l->next)
+        user_command_tool_menu_update(FM_MAIN_WIN(l->data));
+}
+
 /* @fi: the item that was clicked, NULL for the empty space (or the keyboard). The menu is the same for both
  * except "Sort", which is only shown when nothing is selected; the selection is already what it should be. */
 static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
@@ -4175,7 +4350,13 @@ static void ctx_menu_show(FmMainWin* win, FmFolderView* fv, FmFileInfo* fi)
     if (ev)
         gdk_event_free(ev);
     ctx_graft_build(win, menu, fv);
+    user_command_items_remove(menu);
     ctx_show_all_items(menu);
+    {   /* User Commands: those for the selection, or on no selection those for the folder */
+        gboolean selected = fm_folder_view_get_n_selected_files(fv) > 0;
+
+        user_command_items_add(win, fv, menu, selected, !selected);
+    }
     /* the state of the actions is that of the selection as it is now */
     on_folder_view_sel_changed(fv, fm_folder_view_get_n_selected_files(fv), win);
     {   /* The action has just set its label again, "_" included, on an item whose "_" was taken
@@ -4407,6 +4588,15 @@ static void fm_main_win_init(FmMainWin *win)
 
         if (go_menu)
             g_signal_connect(go_menu, "show", G_CALLBACK(on_go_menu_show), win);
+    }
+    {
+        GtkWidget* tool_item = gtk_ui_manager_get_widget(ui, "/menubar/ToolMenu");
+
+        if (tool_item) /* User Commands */
+        {
+            g_signal_connect(tool_item, "select", G_CALLBACK(on_tool_menu_select), win);
+            user_command_tool_menu_update(win);
+        }
     }
     /* the context menu and the color strips are built after the first
      * frame, or on first use: see ctx_menu_ensure() */

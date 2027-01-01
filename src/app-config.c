@@ -25,6 +25,7 @@
 #endif
 
 #include "app-config.h"
+#include "pcmanfm.h" /* pcmanfm_get_profile_dir() */
 
 /* "Startup flicker mitigation" (Preferences > Advanced): keep the first file
  * view invisible until it has settled, see the startup veil in tab-page.c */
@@ -1939,4 +1940,248 @@ const char *fm_app_wallpaper_get_mode_name(FmWallpaperMode mode)
         if (_wp_modes[i].mode == mode)
             return _wp_modes[i].name;
     return NULL;
+}
+
+/* ---- User Commands ----
+ * Kept in <profile dir>/user_commands.conf, groups [file1]..[file4] for the selected files
+ * and folders and [folder1]..[folder4] for the current folder. */
+
+static FmUserCommand user_cmds[FM_USER_CMDS];
+static guint user_cmds_save_id = 0;
+
+static char* user_commands_file(gboolean create_dir)
+{
+    char* dir = pcmanfm_get_profile_dir(create_dir);
+    char* file = g_build_filename(dir, "user_commands.conf", NULL);
+
+    g_free(dir);
+    return file;
+}
+
+static void user_command_group(int i, char* buf, gsize len)
+{
+    g_snprintf(buf, len, "%s%d", i < FM_USER_CMDS_PER_KIND ? "file" : "folder",
+               i % FM_USER_CMDS_PER_KIND + 1);
+}
+
+static char* user_command_read(GKeyFile* kf, const char* group, const char* key)
+{
+    char* value = g_key_file_get_string(kf, group, key, NULL);
+
+    if (!value) /* edited by hand, with a backslash that is no key file escape: as written */
+        value = g_key_file_get_value(kf, group, key, NULL);
+    return value ? value : g_strdup("");
+}
+
+FmUserCommand* fm_user_commands_get(void)
+{
+    GKeyFile* kf;
+    GError* err = NULL;
+    char* file;
+    char group[16];
+    int i;
+
+    if (user_cmds_save_id) /* what is in memory is newer than the file */
+        return user_cmds;
+    kf = g_key_file_new();
+    file = user_commands_file(FALSE);
+    if (!g_key_file_load_from_file(kf, file, G_KEY_FILE_NONE, &err))
+    {
+        if (!g_error_matches(err, G_FILE_ERROR, G_FILE_ERROR_NOENT))
+            g_warning("%s: %s", file, err->message);
+        g_clear_error(&err);
+    }
+    for (i = 0; i < FM_USER_CMDS; i++)
+    {
+        user_command_group(i, group, sizeof group);
+        user_cmds[i].enabled = g_key_file_get_boolean(kf, group, "enabled", NULL);
+        g_free(user_cmds[i].name);
+        user_cmds[i].name = user_command_read(kf, group, "name");
+        g_free(user_cmds[i].command);
+        user_cmds[i].command = user_command_read(kf, group, "command");
+    }
+    g_key_file_free(kf);
+    g_free(file);
+    return user_cmds;
+}
+
+static void user_commands_save(void)
+{
+    GKeyFile* kf = g_key_file_new();
+    GError* err = NULL;
+    char* file = user_commands_file(TRUE);
+    char* data;
+    gsize len;
+    char group[16];
+    int i;
+
+    for (i = 0; i < FM_USER_CMDS; i++)
+    {
+        user_command_group(i, group, sizeof group);
+        g_key_file_set_boolean(kf, group, "enabled", user_cmds[i].enabled);
+        g_key_file_set_string(kf, group, "name", user_cmds[i].name ? user_cmds[i].name : "");
+        g_key_file_set_string(kf, group, "command",
+                              user_cmds[i].command ? user_cmds[i].command : "");
+    }
+    data = g_key_file_to_data(kf, &len, NULL);
+    if (!g_file_set_contents(file, data, len, &err))
+    {
+        g_warning("%s: %s", file, err->message);
+        g_clear_error(&err);
+    }
+    g_free(data);
+    g_free(file);
+    g_key_file_free(kf);
+}
+
+static gboolean user_commands_save_cb(gpointer unused)
+{
+    user_cmds_save_id = 0;
+    user_commands_save();
+    return FALSE;
+}
+
+void fm_user_commands_changed(void)
+{
+    if (!user_cmds_save_id) /* not on every key typed */
+        user_cmds_save_id = g_timeout_add(500, user_commands_save_cb, NULL);
+}
+
+void fm_user_commands_flush(void)
+{
+    if (user_cmds_save_id)
+    {
+        g_source_remove(user_cmds_save_id);
+        user_commands_save_cb(NULL);
+    }
+}
+
+gboolean fm_user_command_is_active(const FmUserCommand* cmd)
+{
+    const char* p = cmd->command;
+
+    while (p && g_ascii_isspace(*p))
+        p++;
+    return cmd->enabled && p && *p;
+}
+
+/* the length of the placeholder at @p (after the '%'), 0 if there is none */
+static gsize user_command_token(const char* p, gboolean* is_folder)
+{
+    static const char* const tokens[] = { "folder", "files", "file", "f" };
+    guint i;
+
+    for (i = 0; i < G_N_ELEMENTS(tokens); i++)
+    {
+        gsize len = strlen(tokens[i]);
+
+        if (strncmp(p, tokens[i], len) == 0 && !g_ascii_isalnum(p[len]) && p[len] != '_')
+        {
+            *is_folder = (i == 0);
+            return len;
+        }
+    }
+    return 0;
+}
+
+/* The shell script of @command. A placeholder becomes a shell parameter, "$@" for the files
+ * and FM_FOLDER for the folder, so a file name is never part of the script and cannot be run
+ * by it whatever characters it has. Quotes just around a placeholder are taken as meant;
+ * inside longer double quotes it expands like a variable does, inside single quotes it stays
+ * as typed, as a variable would. "%%f" gives a literal "%f". */
+static char* user_command_script(const char* command, gboolean* uses_folder)
+{
+    GString* out = g_string_new(NULL);
+    const char* p = command;
+    char quote = 0;
+    gboolean folder;
+    gsize len;
+
+    *uses_folder = FALSE;
+    while (*p)
+    {
+        if (*p == '\\' && quote != '\'' && p[1])
+        {
+            g_string_append_len(out, p, 2);
+            p += 2;
+            continue;
+        }
+        if (!quote && (*p == '"' || *p == '\'') && p[1] == '%'
+            && (len = user_command_token(p + 2, &folder)) && p[2 + len] == *p)
+        {
+            g_string_append(out, folder ? "\"${FM_FOLDER}\"" : "\"$@\"");
+            *uses_folder |= folder;
+            p += len + 3;
+            continue;
+        }
+        if (*p == '%' && p[1] == '%' && user_command_token(p + 2, &folder))
+        {
+            g_string_append_c(out, '%');
+            p += 2;
+            len = user_command_token(p, &folder);
+            g_string_append_len(out, p, len);
+            p += len;
+            continue;
+        }
+        if (*p == '%' && quote != '\'' && (len = user_command_token(p + 1, &folder)))
+        {
+            if (folder)
+                g_string_append(out, quote ? "${FM_FOLDER}" : "\"${FM_FOLDER}\"");
+            else
+                g_string_append(out, quote ? "$@" : "\"$@\"");
+            *uses_folder |= folder;
+            p += len + 1;
+            continue;
+        }
+        if (*p == quote)
+            quote = 0;
+        else if (!quote && (*p == '"' || *p == '\''))
+            quote = *p;
+        g_string_append_c(out, *p++);
+    }
+    return g_string_free(out, FALSE);
+}
+
+gboolean fm_user_command_uses_folder(const FmUserCommand* cmd)
+{
+    gboolean uses;
+
+    g_free(user_command_script(cmd->command, &uses));
+    return uses;
+}
+
+gboolean fm_user_command_run(const FmUserCommand* cmd, char** files,
+                             const char* folder, GError** error)
+{
+    gboolean uses_folder, ok;
+    char* script = user_command_script(cmd->command, &uses_folder);
+    GPtrArray* argv = g_ptr_array_new();
+    char** envp = g_get_environ();
+    char* cwd;
+    int i;
+
+    g_ptr_array_add(argv, "/bin/sh");
+    g_ptr_array_add(argv, "-c");
+    g_ptr_array_add(argv, script);
+    g_ptr_array_add(argv, "sh"); /* $0 */
+    for (i = 0; files && files[i]; i++)
+        g_ptr_array_add(argv, files[i]);
+    g_ptr_array_add(argv, NULL);
+
+    envp = g_environ_setenv(envp, "FM_FOLDER", folder ? folder : "", TRUE);
+    if (folder)
+        cwd = g_strdup(folder);
+    else if (files && files[0]) /* search results: next to the first file */
+        cwd = g_path_get_dirname(files[0]);
+    else
+        cwd = g_strdup(g_get_home_dir());
+    envp = g_environ_setenv(envp, "PWD", cwd, TRUE);
+
+    ok = g_spawn_async(cwd, (char**)argv->pdata, envp, G_SPAWN_DEFAULT,
+                       NULL, NULL, NULL, error);
+    g_free(cwd);
+    g_strfreev(envp);
+    g_ptr_array_free(argv, TRUE);
+    g_free(script);
+    return ok;
 }

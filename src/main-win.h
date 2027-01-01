@@ -96,6 +96,9 @@ void fm_main_win_ctx_menu_tag(GtkWidget* menu, const GdkRectangle* area);
  * NULL when built without the color strips (GTK 2) */
 GtkWidget* fm_main_win_marks_item_new(FmMainWin* win, FmPath* path);
 
+/* Preferences changed the User Commands: put the new ones in the Tools menus */
+void fm_main_win_user_commands_changed(void);
+
 /* the CSS declarations for a Pango font description string; @size is used
  * when the font has none, or always without @keep_size. Freed by the caller. */
 char *font_to_css(const char *font, double size, gboolean keep_size);

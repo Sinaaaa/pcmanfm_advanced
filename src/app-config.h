@@ -210,6 +210,27 @@ void fm_app_config_set_autorun_choice(FmAppConfig *cfg,
 FmWallpaperMode fm_app_wallpaper_get_mode_by_name(const char *name);
 const char *fm_app_wallpaper_get_mode_name(FmWallpaperMode mode);
 
+/* ---- User Commands (Preferences > Advanced), <profile dir>/user_commands.conf ---- */
+#define FM_USER_CMDS_PER_KIND 4
+#define FM_USER_CMDS (2 * FM_USER_CMDS_PER_KIND) /* first for the selection, then for the folder */
+
+typedef struct
+{
+    gboolean enabled;
+    char* name;    /* never NULL after fm_user_commands_get() */
+    char* command; /* never NULL after fm_user_commands_get() */
+} FmUserCommand;
+
+/* the FM_USER_CMDS entries, read from the file again unless a change is not saved yet */
+FmUserCommand* fm_user_commands_get(void);
+void fm_user_commands_changed(void); /* save soon */
+void fm_user_commands_flush(void);   /* save now, if there is anything to save */
+gboolean fm_user_command_is_active(const FmUserCommand* cmd); /* checked and has a command */
+gboolean fm_user_command_uses_folder(const FmUserCommand* cmd);
+/* @files: NULL terminated local paths, may be NULL; @folder: local path or NULL */
+gboolean fm_user_command_run(const FmUserCommand* cmd, char** files,
+                             const char* folder, GError** error);
+
 G_END_DECLS
 
 #endif /* __APP_CONFIG_H__ */
