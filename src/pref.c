@@ -3227,7 +3227,7 @@ static void pref_restyle_advanced_section(GtkWidget* section)
                          content == section ? PREF_CAT_ITEM_INSET : 0);
 }
 
-/* ---- User Commands, its own section right under Programs ---- */
+/* ---- User Commands, its own section at the very bottom of Advanced ---- */
 
 static void on_user_cmd_toggled(GtkToggleButton* btn, GtkWidget** entries)
 {
@@ -3273,19 +3273,15 @@ static void init_user_commands_section(GtkBuilder* builder)
     };
     GtkWidget* box = find_advanced_box(builder);
     GtkWidget* terminal = pref_builder_widget(builder, "terminal");
-    GtkWidget *programs, *section, *content, *note, *grid;
+    GtkWidget *section, *content, *note, *grid;
     FmUserCommand* cmds;
-    int pos = 0, i, j;
+    int i, j;
 
     if (!box || !GTK_IS_BOX(box) || !terminal || !pref_widget_contains(box, terminal))
     {
         g_warning("pref: no place found for the User Commands section");
         return;
     }
-    programs = terminal;
-    while (gtk_widget_get_parent(programs) != box)
-        programs = gtk_widget_get_parent(programs);
-    gtk_container_child_get(GTK_CONTAINER(box), programs, "position", &pos, NULL);
 
     section = pref_new_category_section(N_("User Commands"), &content);
 
@@ -3358,15 +3354,19 @@ static void init_user_commands_section(GtkBuilder* builder)
     gtk_box_pack_start(GTK_BOX(content), grid, FALSE, FALSE, 0);
     g_signal_connect(section, "destroy", G_CALLBACK(on_user_cmds_destroy), NULL);
 
+    /* packed last, and this runs after every other Advanced row
+     * is made, so the section is at the very bottom of the tab,
+     * below Other Options: pref_categorize_advanced() only
+     * inserts its sections higher up, where Other Options was */
     gtk_box_pack_start(GTK_BOX(box), section, FALSE, FALSE, 0);
-    gtk_box_reorder_child(GTK_BOX(box), section, pos + 1);
     gtk_widget_show_all(section);
 }
 
 /* Other Options split into Animations, Flickering Mitigations,
  * Drag and Drop, Rubber Band Autoscroll and Selection Size,
- * with the rest staying in Other Options at the bottom, in
- * that order. Programs and Templates above are restyled like
+ * with the rest staying in Other Options, in that order, and
+ * User Commands below them all at the very bottom. Programs
+ * and Templates above are restyled like
  * the other tabs, so every Advanced heading has the header
  * color and the same inset, and the items line up under them. */
 static void pref_categorize_advanced(GtkBuilder* builder)
