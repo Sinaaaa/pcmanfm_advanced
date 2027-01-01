@@ -4706,6 +4706,48 @@ static void init_copy_color_row(GtkBuilder* builder)
     pref_group(box, PREF_CAT_LABELS);
 }
 
+/* Color marks on selected files: a folder/file mark (View > Marks) keeps
+ * its label color also while the file is selected, like the cut and copied
+ * file colors above. Off, a selected file keeps the theme's selection
+ * colors and the mark is seen again when it is deselected. On by default. */
+extern gboolean fm_color_marks_on_selected; /* app-config.c */
+
+static void on_color_marks_on_selected_toggled(GtkToggleButton* check, gpointer unused)
+{
+    fm_color_marks_on_selected = gtk_toggle_button_get_active(check);
+    fm_config_emit_changed(fm_config, "folder_marks"); /* tab pages redraw their labels */
+}
+
+static void init_color_marks_on_selected_row(GtkBuilder* builder)
+{
+    GObject* anchor = gtk_builder_get_object(builder, "si_unit"); /* a Display tab option */
+    GtkWidget *box = NULL, *w, *check;
+
+    for (w = anchor ? gtk_widget_get_parent(GTK_WIDGET(anchor)) : NULL; w; w = gtk_widget_get_parent(w))
+        if (GTK_IS_BOX(w) && gtk_orientable_get_orientation(GTK_ORIENTABLE(w)) == GTK_ORIENTATION_VERTICAL)
+        {
+            box = w;
+            break;
+        }
+    if (!box)
+    {
+        g_warning("pref: no place found for the color marks on selected files option");
+        return;
+    }
+
+    check = gtk_check_button_new_with_label(_("Enable color marks on selected files"));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), fm_color_marks_on_selected);
+    gtk_widget_set_tooltip_text(check, _("Show the color of a file or folder mark also while it is selected, "
+                                         "like the cut and copied file colors. Off: a selected file keeps "
+                                         "the theme's selection colors, and the mark is seen again when "
+                                         "it is deselected"));
+    g_signal_connect(check, "toggled", G_CALLBACK(on_color_marks_on_selected_toggled), NULL);
+    gtk_widget_set_margin_top(check, 6);
+    gtk_box_pack_start(GTK_BOX(box), check, FALSE, FALSE, 0);
+    gtk_widget_show(check);
+    pref_group(box, PREF_CAT_LABELS);
+}
+
 /* ---- Themes tab: bundled themes, System, installed GTK3 themes ----
  * The tab is appended last, so the page numbers of the other tabs do
  * not change. The bundled themes are in themes/nordic-darker (the
@@ -5110,6 +5152,7 @@ static void init_themes_tab(GtkBuilder* builder)
 static void init_themes_tab(GtkBuilder* builder) { }
 static void init_cut_color_row(GtkBuilder* builder) { }
 static void init_copy_color_row(GtkBuilder* builder) { }
+static void init_color_marks_on_selected_row(GtkBuilder* builder) { }
 static void init_view_font_row(GtkBuilder* builder) { }
 static void init_side_font_row(GtkBuilder* builder) { }
 static void init_startup_veil_row(GtkBuilder* builder) { }
@@ -6247,6 +6290,7 @@ INIT_BOOL(builder, FmConfig, confirm_del, NULL);
         init_side_font_row(builder); /* the row below it */
         init_cut_color_row(builder);
         init_copy_color_row(builder); /* the row below it */
+        init_color_marks_on_selected_row(builder); /* below the copied file color */
         init_startup_veil_row(builder);
         init_drop_rebuild_row(builder);
         init_search_keys_row(builder);

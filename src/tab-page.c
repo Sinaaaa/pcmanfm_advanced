@@ -5176,10 +5176,11 @@ static guint zoom_desired(FmTabPage* page, FmStandardViewMode mode)
 #define NAME_TRUNC_MAX_SIZE ((guint)((fm_zoom_sizes[0] + fm_zoom_sizes[1]) / 2)) /* icon sizes below it are level S */
 #define NAME_TRUNC_STATE    "fm-name-trunc"
 #define NAME_TRUNC_HOOKED   "fm-name-trunc-hooked"
-/* 0: a selected row keeps the theme's selection colors (a mark is not visible
- * until the row is deselected); 1: the mark color is drawn on selected rows too */
+/* 0: a selected row keeps the theme's selection colors, unless its color
+ * carries LABEL_MARK_ALSO_SELECTED; 1: every mark color is drawn on
+ * selected rows too */
 #define LABEL_MARK_ON_SELECTED 0
-#define LABEL_MARK_ALSO_SELECTED 0x02000000u /* bit in the LABEL_MARK_RGB value: paint this one on selected rows too (cut and copied files) */
+#define LABEL_MARK_ALSO_SELECTED 0x02000000u /* bit in the LABEL_MARK_RGB value: paint this one on selected rows too (cut and copied files, and folder/file marks when enabled) */
 #define LABEL_MARK_RGB      "fm-label-mark-rgb"     /* on a renderer: 0x01RRGGBB while the row being drawn is marked */
 
 /* the extension starts at the last '.'; folders and ".dotfiles" have none */
@@ -5296,8 +5297,9 @@ static void name_trunc_install_hooks(void)
  * is wrapped (like the cell layout of ExoIconView above). For a marked row the
  * label is drawn as usual into a temporary group, and the group is then painted
  * in the mark color with its own alpha as the mask. That does not depend on how
- * the renderer builds its text. Selected rows are drawn unchanged, so they keep
- * the theme's selection colors (LABEL_MARK_ON_SELECTED). The wrapper is a plain pass-through for every
+ * the renderer builds its text. Selected rows are drawn unchanged unless their
+ * color carries LABEL_MARK_ALSO_SELECTED, so they keep the theme's selection
+ * colors (LABEL_MARK_ON_SELECTED). The wrapper is a plain pass-through for every
  * renderer that has no LABEL_MARK_RGB set (all the other text in the program).
  * Only the exact class of the label renderers is patched, and only once. */
 typedef void (*LabelRenderFunc)(GtkCellRenderer*, cairo_t*, GtkWidget*,
@@ -5679,6 +5681,7 @@ static void label_render_hook(GtkCellRenderer* r)
 extern guint fm_cut_label_rgb; /* app-config.c, 0xRRGGBB */
 extern guint fm_copy_label_rgb;
 extern gboolean fm_cut_label_on, fm_copy_label_on; /* the checkboxes */
+extern gboolean fm_color_marks_on_selected; /* "Enable color marks on selected files" */
 
 static GHashTable* cut_paths = NULL; /* FmPath* (own reference) -> itself; NULL = nothing marked */
 static gboolean cut_is_copy = FALSE; /* cut_paths are copied, not cut */
@@ -6030,6 +6033,19 @@ static guint cut_label_rgb(FmPath* path)
            | ((cut_is_copy ? fm_copy_label_rgb : fm_cut_label_rgb) & 0xffffff); /* shown on selected rows too */
 }
 
+/* 0x01RRGGBB if @path carries a folder/file mark, else 0; with
+ * "Enable color marks on selected files" the color is also painted on a
+ * selected row, like the cut and copied file colors */
+static guint folder_mark_label_rgb(FmPath* path)
+{
+    guint rgb = (path && !fm_folder_marks_is_empty())
+        ? fm_folder_marks_get(path) : 0;
+
+    if (rgb && fm_color_marks_on_selected)
+        rgb |= LABEL_MARK_ALSO_SELECTED;
+    return rgb;
+}
+
 /* @data: the inner view widget */
 static void name_trunc_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
                                  GtkTreeModel* model, GtkTreeIter* it, gpointer data)
@@ -6057,8 +6073,8 @@ static void name_trunc_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
        label_cell_render() below. The data function runs right before each row
        is drawn, so the value always belongs to the row about to be rendered. */
     rgb = cut_label_rgb(fm_file_info_get_path(fi)); /* a cut or copied file wins over its mark */
-    if (!rgb && !fm_folder_marks_is_empty())
-        rgb = fm_folder_marks_get(fm_file_info_get_path(fi));
+    if (!rgb)
+        rgb = folder_mark_label_rgb(fm_file_info_get_path(fi));
     if (rgb)
         g_object_set_data(G_OBJECT(cell), LABEL_MARK_RGB, GUINT_TO_POINTER(rgb));
     else if (g_object_get_data(G_OBJECT(cell), LABEL_MARK_RGB))
@@ -6386,7 +6402,8 @@ static void on_view_font_changed(FmAppConfig* cfg, FmTabPage* page)
  * folder, and label_cell_render() (above) paints it. In the places view that
  * covers the entries that are folders (standard places and bookmarks), in the
  * directory tree every folder. The row of the current folder is selected, so
- * it shows the selection colors (see LABEL_MARK_ON_SELECTED).
+ * its mark is painted on the selection only with "Enable color marks on
+ * selected files" (see folder_mark_label_rgb()).
  * The tree view is replaced when the side pane mode changes, which is why this
  * runs on "mode-changed" and, as a safety net, whenever the file view labels
  * are updated; each renderer is only hooked once. */
@@ -6482,8 +6499,7 @@ static void side_label_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
     }
     else if (FM_IS_DIR_TREE_MODEL(model))
         path = fm_dir_tree_row_get_file_path(FM_DIR_TREE_MODEL(model), it);
-    if (path && !fm_folder_marks_is_empty())
-        rgb = fm_folder_marks_get(path);
+    rgb = folder_mark_label_rgb(path);
     if (rgb)
         g_object_set_data(G_OBJECT(cell), LABEL_MARK_RGB, GUINT_TO_POINTER(rgb));
     else if (g_object_get_data(G_OBJECT(cell), LABEL_MARK_RGB))
