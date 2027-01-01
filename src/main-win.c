@@ -93,7 +93,6 @@ static gboolean on_focus_in(GtkWidget* w, GdkEventFocus* evt);
 static gboolean on_key_press_event(GtkWidget* w, GdkEventKey* evt);
 static gboolean on_button_press_event(GtkWidget* w, GdkEventButton* evt);
 static gboolean on_scroll_event(GtkWidget* w, GdkEventScroll* evt);
-static void on_unrealize(GtkWidget* widget);
 
 static void bounce_action(GtkAction* act, FmMainWin* win);
 
@@ -250,7 +249,6 @@ static void fm_main_win_class_init(FmMainWinClass *klass)
     widget_class->key_press_event = on_key_press_event;
     widget_class->button_press_event = on_button_press_event;
     widget_class->scroll_event = on_scroll_event;
-    widget_class->unrealize = on_unrealize;
 
     fm_main_win_parent_class = (GtkWindowClass*)g_type_class_peek(GTK_TYPE_WINDOW);
 
@@ -4721,27 +4719,6 @@ static void fm_main_win_finalize(GObject *object)
     pcmanfm_unref();
 }
 
-static void on_unrealize(GtkWidget* widget)
-{
-    int w, h;
-    FmMainWin *win = FM_MAIN_WIN(widget);
-
-    gtk_window_get_size(GTK_WINDOW(widget), &w, &h);
-    if(!win->fullscreen && !win->maximized &&
-       (w != app_config->win_width || h != app_config->win_height))
-    {
-        app_config->win_width = w;
-        app_config->win_height = h;
-        pcmanfm_save_config(FALSE);
-    }
-    if (win->maximized != app_config->maximized)
-    {
-        app_config->maximized = win->maximized;
-        pcmanfm_save_config(FALSE);
-    }
-    (*GTK_WIDGET_CLASS(fm_main_win_parent_class)->unrealize)(widget);
-}
-
 static void on_about_response(GtkDialog* dlg, gint response, GtkAboutDialog **dlgptr)
 {
     g_signal_handlers_disconnect_by_func(dlg, on_about_response, dlgptr);
@@ -6253,18 +6230,7 @@ static void on_fullscreen(GtkToggleAction* act, FmMainWin* win)
         return;
     win->fullscreen = active;
     if(win->fullscreen)
-    {
-        int w, h;
-
-        gtk_window_get_size(GTK_WINDOW(win), &w, &h);
-        if(w != app_config->win_width || h != app_config->win_height)
-        {
-            app_config->win_width = w;
-            app_config->win_height = h;
-            pcmanfm_save_config(FALSE);
-        }
         gtk_window_fullscreen(GTK_WINDOW(win));
-    }
     else
         gtk_window_unfullscreen(GTK_WINDOW(win));
 }
@@ -6962,8 +6928,6 @@ static gboolean on_window_state_event(GtkWidget *widget, GdkEventWindowState *ev
 {
     if (evt->changed_mask & GDK_WINDOW_STATE_FULLSCREEN)
         win->fullscreen = ((evt->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0);
-    if (evt->changed_mask & GDK_WINDOW_STATE_MAXIMIZED)
-        win->maximized = ((evt->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) != 0);
     return FALSE;
 }
 
@@ -7273,11 +7237,9 @@ FmMainWin* fm_main_win_add_win(FmMainWin* win, FmPath* path)
 
     win = fm_main_win_new();
     pcmanfm_timing("window created");
-    gtk_window_set_default_size(GTK_WINDOW(win),
-                                app_config->win_width,
-                                app_config->win_height);
-    if (app_config->maximized)
-        gtk_window_maximize(GTK_WINDOW(win));
+    /* fixed default size, for a floating window manager that wants
+     * one: window size and state are not remembered */
+    gtk_window_set_default_size(GTK_WINDOW(win), 1000, 600);
     /* the shell first, with the folder already in the title and the
      * location bar; the tab follows from an idle, after the first frame */
     {

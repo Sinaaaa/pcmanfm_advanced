@@ -119,8 +119,6 @@ struct _FmAppConfig
     int max_tab_chars;
     char *view_font;
     char* side_pane_font;
-    int win_width;
-    int win_height;
     int splitter_pos;
     gboolean media_in_new_tab;
     gboolean desktop_folder_new_win;
@@ -129,7 +127,6 @@ struct _FmAppConfig
 #if FM_CHECK_VERSION(1, 2, 0)
     gboolean focus_previous;
 #endif
-    gboolean maximized;
     gboolean pathbar_mode_buttons;
 
     FmSidePaneMode side_pane_mode;
