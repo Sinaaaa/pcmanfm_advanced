@@ -3262,10 +3262,10 @@ static void init_user_commands_section(GtkBuilder* builder)
 {
     /* name and command, shown greyed in the empty fields */
     static const char* const examples[FM_USER_CMDS][2] = {
-        { N_("Now executable"), "chmod +x %f" },
+        { N_("Make file executable"), "chmod +x %f" },
         { N_("Open in GIMP"), "gimp %f" },
-        { N_("Save checksums"), "sha256sum %f > \"%folder/SHA256SUMS\"" },
-        { N_("Run my script"), "~/scripts/test.sh %f" },
+        { N_("Send with Localsend flatpak"), "flatpak run org.localsend.localsend_app %f" },
+        { N_("Run my script on file(s)"), "~/scripts/test.sh %f" },
         { N_("Open in VSCode"), "code %folder" },
         { N_("Git pull"), "git -C %folder pull" },
         { N_("Save file list"), "ls -l %folder > \"%folder/list.txt\"" },
