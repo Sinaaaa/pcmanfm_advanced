@@ -3307,19 +3307,31 @@ static void init_user_commands_section(GtkBuilder* builder)
 #endif
     gtk_box_pack_start(GTK_BOX(content), note, FALSE, FALSE, 3);
 
+    /* three lines per command: the check box, then the name at
+     * half width indented 18, then the command at full width
+     * indented twice that, so the name is half as wide as the
+     * command. Two homogeneous columns: the name takes one of
+     * them, the check box and the command take both, and with
+     * no column spacing the indents make the halves exact. */
     grid = gtk_grid_new();
-    gtk_grid_set_column_spacing(GTK_GRID(grid), 6);
+    gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
     gtk_grid_set_row_spacing(GTK_GRID(grid), 3);
     cmds = fm_user_commands_get();
     for (i = 0; i < FM_USER_CMDS; i++)
     {
-        GtkWidget* check = gtk_check_button_new_with_label(i < FM_USER_CMDS_PER_KIND
-                ? _("Cmd for selected file:") : _("Cmd for active folder:"));
+        const char* format = i < FM_USER_CMDS_PER_KIND
+                ? _("Command for selected file %d:")
+                : _("Command for active folder %d:");
+        char* label = g_strdup_printf(format,
+                                      i % FM_USER_CMDS_PER_KIND + 1);
+        GtkWidget* check = gtk_check_button_new_with_label(label);
         GtkWidget** entries = g_new(GtkWidget*, 2);
 
+        g_free(label);
         g_object_set_data(G_OBJECT(check), "fm-user-cmd", GINT_TO_POINTER(i));
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(check), cmds[i].enabled);
-        gtk_grid_attach(GTK_GRID(grid), check, 0, i, 1, 1);
+        gtk_widget_set_halign(check, GTK_ALIGN_START);
+        gtk_grid_attach(GTK_GRID(grid), check, 0, 3 * i, 2, 1);
         for (j = 0; j < 2; j++) /* 0: name, 1: command */
         {
             const char* example = j ? examples[i][1] : _(examples[i][0]);
@@ -3330,11 +3342,15 @@ static void init_user_commands_section(GtkBuilder* builder)
             gtk_entry_set_width_chars(GTK_ENTRY(entries[j]), j ? 30 : 14);
             gtk_entry_set_text(GTK_ENTRY(entries[j]), j ? cmds[i].command : cmds[i].name);
             gtk_widget_set_tooltip_text(entries[j], j ? _("Command") : _("Name shown in the menus"));
-            gtk_widget_set_hexpand(entries[j], j);
+            gtk_widget_set_hexpand(entries[j], TRUE);
+            gtk_widget_set_margin_start(entries[j], j ? 36 : 18);
+            if (j) /* twice the inset, else pref_compact() caps it at 18 */
+                gtk_style_context_add_class(gtk_widget_get_style_context(entries[j]),
+                                            "fm-pref-child-of-child");
             gtk_widget_set_sensitive(entries[j], cmds[i].enabled);
             g_signal_connect(entries[j], "changed", G_CALLBACK(on_user_cmd_text_changed),
                              GINT_TO_POINTER(j));
-            gtk_grid_attach(GTK_GRID(grid), entries[j], j + 1, i, 1, 1);
+            gtk_grid_attach(GTK_GRID(grid), entries[j], 0, 3 * i + 1 + j, j ? 2 : 1, 1);
         }
         g_signal_connect_data(check, "toggled", G_CALLBACK(on_user_cmd_toggled), entries,
                               (GClosureNotify)g_free, 0);
