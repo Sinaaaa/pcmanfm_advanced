@@ -458,6 +458,11 @@ static DropList* drop_list_note(FmPathList* files, gboolean own)
     return d;
 }
 
+gboolean fm_undo_is_drop_list(FmPathList* files)
+{
+    return drop_list_find(files) != NULL;
+}
+
 /* for a drop that tab-page.c completes itself, without "files-dropped" */
 void fm_undo_note_drop_list(FmPathList* files)
 {

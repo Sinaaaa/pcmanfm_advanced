@@ -115,6 +115,8 @@ static void rawsel_attach(GtkWidget* w, FmTabPage* page);
 static void rawsel_detach(GtkWidget* w);
 static void cut_note_active_page(FmTabPage* page);
 static void cut_forget_page(FmTabPage* page);
+static void paste_note(FmTabPage* page);
+static void paste_reveal_install(void);
 #if FM_CHECK_VERSION(1, 2, 0)
 static void  on_folder_view_columns_changed(FmFolderView *fv, FmTabPage *page);
 #endif
@@ -5177,7 +5179,7 @@ static guint zoom_desired(FmTabPage* page, FmStandardViewMode mode)
 /* 0: a selected row keeps the theme's selection colors (a mark is not visible
  * until the row is deselected); 1: the mark color is drawn on selected rows too */
 #define LABEL_MARK_ON_SELECTED 0
-#define LABEL_MARK_ALSO_SELECTED 0x02000000u /* bit in the LABEL_MARK_RGB value: paint this one on selected rows too (cut files) */
+#define LABEL_MARK_ALSO_SELECTED 0x02000000u /* bit in the LABEL_MARK_RGB value: paint this one on selected rows too (cut and copied files) */
 #define LABEL_MARK_RGB      "fm-label-mark-rgb"     /* on a renderer: 0x01RRGGBB while the row being drawn is marked */
 
 /* the extension starts at the last '.'; folders and ".dotfiles" have none */
@@ -5656,7 +5658,7 @@ static void label_render_hook(GtkCellRenderer* r)
 }
 
 
-/* ---- label color of cut files ----
+/* ---- label color of cut and copied files ----
  *
  * Files that were cut (Ctrl+X, "Cut" in libfm's popup menu, another program's
  * cut) get the label color of Preferences > Display > "Cut file color" until
@@ -5669,15 +5671,22 @@ static void label_render_hook(GtkCellRenderer* r)
  * of the cut files (libfm empties the clipboard then) or another program
  * taking the clipboard over. A cut that is no longer on the clipboard has no
  * mark, there is nothing else to clean up. The color is painted by
- * label_cell_render() like a folder mark and wins over it. */
+ * label_cell_render() like a folder mark and wins over it.
+ *
+ * Copied files are tracked the same way and get "Copied file color". There is
+ * one clipboard, so what is marked is either cut or copied (cut_is_copy). A
+ * paste ends a cut, but a copy stays: it can be pasted again. */
 extern guint fm_cut_label_rgb; /* app-config.c, 0xRRGGBB */
+extern guint fm_copy_label_rgb;
 
-static GHashTable* cut_paths = NULL; /* FmPath* (own reference) -> itself; NULL = no cut */
+static GHashTable* cut_paths = NULL; /* FmPath* (own reference) -> itself; NULL = nothing marked */
+static gboolean cut_is_copy = FALSE; /* cut_paths are copied, not cut */
 static gint64 cut_set_time = 0; /* when cut_paths was set (monotonic, microseconds) */
 
 static void cut_files_received(GtkClipboard* cb, GtkSelectionData* sel, gpointer user_data)
 {
     GHashTable* fresh = NULL;
+    gboolean is_copy = FALSE;
     gint len = sel ? gtk_selection_data_get_length(sel) : -1;
 
     g_debug("cut: clipboard data received, %d bytes", len);
@@ -5689,8 +5698,9 @@ static void cut_files_received(GtkClipboard* cb, GtkSelectionData* sel, gpointer
 
         g_debug("cut: first line '%s', %u lines", lines[0] ? lines[0] : "(none)", g_strv_length(lines));
 
-        if (lines[0] && strcmp(g_strstrip(lines[0]), "cut") == 0)
+        if (lines[0] && (strcmp(g_strstrip(lines[0]), "cut") == 0 || strcmp(lines[0], "copy") == 0))
         {
+            is_copy = strcmp(lines[0], "copy") == 0;
             fresh = g_hash_table_new_full((GHashFunc)fm_path_hash, (GEqualFunc)fm_path_equal,
                                           (GDestroyNotify)fm_path_unref, NULL);
             for (line = lines + 1; *line; line++)
@@ -5723,6 +5733,7 @@ static void cut_files_received(GtkClipboard* cb, GtkSelectionData* sel, gpointer
     if (cut_paths)
         g_hash_table_destroy(cut_paths);
     cut_paths = fresh;
+    cut_is_copy = is_copy;
     cut_set_time = g_get_monotonic_time();
     fm_config_emit_changed(fm_config, "cut_files"); /* every tab page redraws its labels */
 }
@@ -5755,24 +5766,56 @@ static void cut_forget_page(FmTabPage* page)
 }
 
 static int cut_pending_kind = 0; /* what was activated last: 0 nothing, 1 Cut, 2 Copy */
-static GHashTable* cut_pending = NULL; /* for a Cut: what was selected, like cut_paths */
+static GHashTable* cut_pending = NULL; /* what was selected then, like cut_paths */
 static gint64 cut_pending_time = 0;
 
-static void cut_set_replace(GHashTable* fresh)
+static void cut_set_replace(GHashTable* fresh, gboolean is_copy)
 {
     if (!fresh && !cut_paths)
         return;
     if (cut_paths)
         g_hash_table_destroy(cut_paths);
     cut_paths = fresh;
+    cut_is_copy = is_copy;
     cut_set_time = g_get_monotonic_time();
     fm_config_emit_changed(fm_config, "cut_files"); /* every tab page redraws its labels */
 }
 
 static gboolean cut_clear_idle(gpointer data)
 {
-    cut_set_replace(NULL);
+    if (!cut_is_copy)
+        cut_set_replace(NULL, FALSE);
     return FALSE;
+}
+
+/* The window of ours that got the last click or key press, popup menus not
+ * counted. Asking which window is active is not enough: none is, for a moment,
+ * while an entry of a context menu is being activated. */
+static GtkWidget* cut_input_window = NULL; /* weak pointer */
+
+static gboolean cut_input_hook(GSignalInvocationHint* hint, guint n, const GValue* params, gpointer data)
+{
+    GObject* w = n > 0 ? g_value_get_object(&params[0]) : NULL;
+    GtkWidget* top = w && GTK_IS_WIDGET(w) ? gtk_widget_get_toplevel(GTK_WIDGET(w)) : NULL;
+
+    if (top && top != cut_input_window && GTK_IS_WINDOW(top)
+        && gtk_window_get_window_type(GTK_WINDOW(top)) == GTK_WINDOW_TOPLEVEL)
+    {
+        if (cut_input_window)
+            g_object_remove_weak_pointer(G_OBJECT(cut_input_window), (gpointer*)&cut_input_window);
+        cut_input_window = top;
+        g_object_add_weak_pointer(G_OBJECT(top), (gpointer*)&cut_input_window);
+    }
+    return TRUE;
+}
+
+/* the page whose window the user is working in; NULL e.g. for an action on the
+ * desktop, where the selection of some file manager tab must not be taken */
+static FmTabPage* cut_page_in_use(void)
+{
+    GtkWidget* top = cut_active_page ? gtk_widget_get_toplevel(GTK_WIDGET(cut_active_page)) : NULL;
+
+    return (top && top == cut_input_window) ? cut_active_page : NULL;
 }
 
 /* runs for every GtkAction "activate" of the program, before the handlers */
@@ -5780,14 +5823,29 @@ static gboolean cut_action_hook(GSignalInvocationHint* hint, guint n, const GVal
 {
     GtkAction* act = (n > 0 && G_VALUE_HOLDS_OBJECT(&params[0])) ? g_value_get_object(&params[0]) : NULL;
     const char* name = act ? gtk_action_get_name(act) : NULL;
+    FmTabPage* page;
 
     if (!name)
         return TRUE;
-    if (strcmp(name, "Cut") == 0)
+    if (strcmp(name, "Paste") == 0 || strcmp(name, "PasteRename") == 0)
     {
-        FmFolderView* fv = cut_active_page ? fm_tab_page_get_folder_view(cut_active_page) : NULL;
-        FmPathList* sel = fv ? fm_folder_view_dup_selected_file_paths(fv) : NULL;
+        paste_note(cut_page_in_use());
+        if (cut_paths && !cut_is_copy)
+        {
+            g_debug("cut: action Paste, the cut is over");
+            g_idle_add(cut_clear_idle, NULL); /* libfm empties the clipboard after moving cut files */
+        }
+        return TRUE;
+    }
+    paste_note(NULL); /* a job that comes now is not from a paste */
+    if (strcmp(name, "Cut") == 0 || strcmp(name, "Copy") == 0)
+    {
+        FmFolderView* fv;
+        FmPathList* sel;
 
+        page = cut_page_in_use();
+        fv = page ? fm_tab_page_get_folder_view(page) : NULL;
+        sel = fv ? fm_folder_view_dup_selected_file_paths(fv) : NULL;
         if (cut_pending)
             g_hash_table_destroy(cut_pending);
         cut_pending = NULL;
@@ -5805,20 +5863,9 @@ static gboolean cut_action_hook(GSignalInvocationHint* hint, guint n, const GVal
             }
             fm_path_list_unref(sel);
         }
-        cut_pending_kind = 1;
+        cut_pending_kind = strcmp(name, "Cut") == 0 ? 1 : 2;
         cut_pending_time = g_get_monotonic_time();
-        g_debug("cut: action Cut, %u file(s) selected", cut_pending ? g_hash_table_size(cut_pending) : 0);
-    }
-    else if (strcmp(name, "Copy") == 0)
-    {
-        cut_pending_kind = 2;
-        cut_pending_time = g_get_monotonic_time();
-        g_debug("cut: action Copy");
-    }
-    else if ((strcmp(name, "Paste") == 0 || strcmp(name, "PasteRename") == 0) && cut_paths)
-    {
-        g_debug("cut: action Paste, the cut is over");
-        g_idle_add(cut_clear_idle, NULL); /* libfm empties the clipboard after moving cut files */
+        g_debug("cut: action %s, %u file(s) selected", name, cut_pending ? g_hash_table_size(cut_pending) : 0);
     }
     return TRUE;
 }
@@ -5838,23 +5885,31 @@ static void cut_targets_received(GtkClipboard* cb, GdkAtom* atoms, gint n, gpoin
     {
         gboolean fresh = cut_pending_kind && g_get_monotonic_time() - cut_pending_time < 3 * G_USEC_PER_SEC;
 
-        if (!has_files || !fresh)
+        if (!has_files)
+        {
+            /* e.g. "Copy Path" or text copied in an entry: the files are not on the
+             * clipboard anymore (the time limit: see cut_files_received()) */
+            if (n > 0 && !fresh && g_get_monotonic_time() - cut_set_time > 150 * 1000)
+                cut_set_replace(NULL, FALSE);
+            return;
+        }
+        if (!fresh)
             return; /* e.g. the same clipboard announced again: nothing new */
-        if (cut_pending_kind == 1 && cut_pending && g_hash_table_size(cut_pending) > 0)
+        if (cut_pending && g_hash_table_size(cut_pending) > 0)
         {
             GHashTable* set = cut_pending;
 
             cut_pending = NULL;
-            cut_set_replace(set);
+            cut_set_replace(set, cut_pending_kind == 2);
         }
-        else /* a Copy, or a Cut without files: whatever was cut is not on the clipboard anymore */
-            cut_set_replace(NULL);
+        else /* no files known: whatever was marked is not on the clipboard anymore */
+            cut_set_replace(NULL, FALSE);
         cut_pending_kind = 0;
     }
     else if (has_files)
         cut_request_clipboard(cb); /* from another program: its data can be read safely */
     else
-        cut_set_replace(NULL); /* something else was copied, or nothing is left (n == 0): no cut anymore. When
+        cut_set_replace(NULL, FALSE); /* something else was copied, or nothing is left (n == 0): no cut anymore. When
                                   there is nothing offered, pasting is not possible here either, so the mark
                                   would promise something that cannot happen. This is also how a cut that
                                   another program emptied shows up once the focus is back. */
@@ -5862,7 +5917,9 @@ static void cut_targets_received(GtkClipboard* cb, GdkAtom* atoms, gint n, gpoin
 
 static void on_cut_clipboard_owner_change(GtkClipboard* cb, GdkEventOwnerChange* ev, gpointer user_data)
 {
-    gboolean ours = gdk_selection_owner_get_for_display(gdk_display_get_default(), GDK_SELECTION_CLIPBOARD) != NULL;
+    GdkWindow* owner = gdk_selection_owner_get_for_display(gdk_display_get_default(), GDK_SELECTION_CLIPBOARD);
+    /* GDK also has a (foreign) window object for another program's owner window */
+    gboolean ours = owner && gdk_window_get_window_type(owner) != GDK_WINDOW_FOREIGN;
 
     g_debug("cut: clipboard owner changed, owned by this process: %s", ours ? "yes" : "no");
     gtk_clipboard_request_targets(cb, cut_targets_received, GINT_TO_POINTER(ours));
@@ -5879,7 +5936,11 @@ static void cut_watch_install(void)
     done = TRUE;
     if (g_getenv("FM_NO_CUT_WATCH")) /* for testing: the watcher is off, nothing touches the clipboard */
         return;
+    paste_reveal_install();
     g_type_class_ref(GTK_TYPE_ACTION);
+    g_type_class_ref(GTK_TYPE_WIDGET);
+    g_signal_add_emission_hook(g_signal_lookup("button-press-event", GTK_TYPE_WIDGET), 0, cut_input_hook, NULL, NULL);
+    g_signal_add_emission_hook(g_signal_lookup("key-press-event", GTK_TYPE_WIDGET), 0, cut_input_hook, NULL, NULL);
     g_signal_add_emission_hook(g_signal_lookup("activate", GTK_TYPE_ACTION), 0, cut_action_hook, NULL, NULL);
     cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     g_signal_connect(cb, "owner-change", G_CALLBACK(on_cut_clipboard_owner_change), NULL);
@@ -5899,7 +5960,7 @@ static void on_cut_window_active_changed(GObject* win, GParamSpec* pspec, gpoint
         fm_config_emit_changed(fm_config, "cut_files"); /* every tab page redraws its labels */
 }
 
-/* 0x01RRGGBB if @path is cut right now and @view is in the active window, else 0 */
+/* 0x01RRGGBB if @path is cut or copied right now and @view is in the active window, else 0 */
 static guint cut_label_rgb(FmPath* path, GtkWidget* view)
 {
     GtkWidget* top;
@@ -5916,7 +5977,8 @@ static guint cut_label_rgb(FmPath* path, GtkWidget* view)
     }
     if (!gtk_window_is_active(GTK_WINDOW(top)))
         return 0;
-    return 0x01000000u | LABEL_MARK_ALSO_SELECTED | (fm_cut_label_rgb & 0xffffff); /* shown on selected rows too */
+    return 0x01000000u | LABEL_MARK_ALSO_SELECTED
+           | ((cut_is_copy ? fm_copy_label_rgb : fm_cut_label_rgb) & 0xffffff); /* shown on selected rows too */
 }
 
 /* @data: the inner view widget */
@@ -5945,7 +6007,7 @@ static void name_trunc_data_func(GtkCellLayout* layout, GtkCellRenderer* cell,
     /* folder mark: only remembered on the renderer here; it is painted by
        label_cell_render() below. The data function runs right before each row
        is drawn, so the value always belongs to the row about to be rendered. */
-    rgb = cut_label_rgb(fm_file_info_get_path(fi), view); /* a cut file wins over its mark */
+    rgb = cut_label_rgb(fm_file_info_get_path(fi), view); /* a cut or copied file wins over its mark */
     if (!rgb && !fm_folder_marks_is_empty())
         rgb = fm_folder_marks_get(fm_file_info_get_path(fi));
     if (rgb)
@@ -7598,6 +7660,8 @@ static void on_folder_marks_changed(FmAppConfig* cfg, FmTabPage* page)
 static void cut_watch_install(void) { }
 static void cut_note_active_page(FmTabPage* page) { }
 static void cut_forget_page(FmTabPage* page) { }
+static void paste_note(FmTabPage* page) { }
+static void paste_reveal_install(void) { }
 static void on_folder_marks_changed(FmAppConfig* cfg, FmTabPage* page) { }
 static void side_pane_labels_update(FmTabPage* page) { }
 static void on_side_pane_mode_labels(FmSidePane* sp, FmTabPage* page) { }
@@ -8421,6 +8485,300 @@ static gboolean update_scroll(gpointer data)
     veil_touch(page); /* startup veil: the final layout is done, count down from here */
     return FALSE;
 }
+
+#if GTK_CHECK_VERSION(3, 0, 0)
+/* ---- show what was pasted ----
+ *
+ * A Paste is noted by cut_action_hook(). The copy or move job that follows is
+ * tagged when libfm has prepared it, with the names the target folder has at
+ * that moment. When the job is finished, the pasted items are found by comparing:
+ * this also finds those that got another name ("a(1).txt", or one typed in the
+ * "file exists" dialog). Then the tab that pasted goes to the target folder, if
+ * it is not there, selects them and scrolls to the topmost one. A tab that was
+ * taken elsewhere while the job ran is left alone. */
+#define PASTE_JOB_KEY "fm-paste-job"
+#define PASTE_NOTE_MAX (5 * G_USEC_PER_SEC) /* from the Paste to its job */
+#define REVEAL_TICK_MS 15 /* about a frame: the selection should not lag behind */
+#define REVEAL_RELOAD_TICK 100 /* a file still unknown to the folder: reload it once */
+#define REVEAL_GIVE_UP_TICK 270 /* select what there is (the rest may be hidden or filtered) */
+
+gboolean fm_undo_is_drop_list(FmPathList* files); /* undo.c */
+
+typedef struct
+{
+    FmTabPage* page;    /* weak pointer */
+    FmPath* from;       /* the folder the page showed when Paste was chosen */
+    GHashTable* before; /* name -> stamp, of the target folder; NULL: not listed */
+    /* after the job */
+    FmPath* dest;
+    GPtrArray* files;   /* FmPath*, what to select */
+    guint ticks;
+    gboolean arrived, reloaded;
+} PasteReveal;
+
+static FmTabPage* paste_noted_page = NULL; /* weak pointer */
+static gint64 paste_noted_time = 0;
+
+static void paste_note(FmTabPage* page)
+{
+    if (paste_noted_page)
+        g_object_remove_weak_pointer(G_OBJECT(paste_noted_page), (gpointer*)&paste_noted_page);
+    paste_noted_page = page;
+    if (page)
+    {
+        g_object_add_weak_pointer(G_OBJECT(page), (gpointer*)&paste_noted_page);
+        paste_noted_time = g_get_monotonic_time();
+    }
+}
+
+static void paste_reveal_free(gpointer data)
+{
+    PasteReveal* r = data;
+
+    if (r->page)
+        g_object_remove_weak_pointer(G_OBJECT(r->page), (gpointer*)&r->page);
+    fm_path_unref(r->from);
+    if (r->dest)
+        fm_path_unref(r->dest);
+    if (r->before)
+        g_hash_table_destroy(r->before);
+    if (r->files)
+        g_ptr_array_free(r->files, TRUE);
+    g_free(r);
+}
+
+/* name -> a string that changes when the item is written or replaced. Local
+ * folders only: listing a remote one here would freeze the window. */
+static GHashTable* paste_list_folder(FmPath* dir)
+{
+    GFile* gf = fm_path_to_gfile(dir);
+    GFileEnumerator* en = NULL;
+    GHashTable* names = NULL;
+    GFileInfo* gi;
+
+    if (g_file_is_native(gf))
+        en = g_file_enumerate_children(gf, "standard::name,standard::size,unix::inode,"
+                                       "time::changed,time::changed-usec,time::changed-nsec",
+                                       G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+    if (en)
+    {
+        names = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+        while ((gi = g_file_enumerator_next_file(en, NULL, NULL)))
+        {
+            g_hash_table_replace(names, g_strdup(g_file_info_get_name(gi)),
+                g_strdup_printf("%" G_GUINT64_FORMAT ":%" G_GUINT64_FORMAT ".%u.%u:%" G_GOFFSET_FORMAT,
+                    g_file_info_get_attribute_uint64(gi, "unix::inode"),
+                    g_file_info_get_attribute_uint64(gi, "time::changed"),
+                    g_file_info_get_attribute_uint32(gi, "time::changed-usec"),
+                    g_file_info_get_attribute_uint32(gi, "time::changed-nsec"),
+                    g_file_info_get_size(gi)));
+            g_object_unref(gi);
+        }
+        g_object_unref(en);
+    }
+    g_object_unref(gf);
+    return names;
+}
+
+/* the items of the target folder that the finished @job put there */
+static GPtrArray* paste_find_results(FmFileOpsJob* job, GHashTable* before)
+{
+    GPtrArray* found = g_ptr_array_new_with_free_func((GDestroyNotify)fm_path_unref);
+    GHashTable* after = before ? paste_list_folder(job->dest) : NULL;
+    GHashTable* taken = g_hash_table_new(g_str_hash, g_str_equal);
+    GList *l, *left = NULL;
+    GHashTableIter it;
+    gpointer name, stamp;
+    guint unmatched;
+
+    for (l = fm_path_list_peek_head_link(job->srcs); l; l = l->next)
+    {
+        FmPath* src = l->data;
+        const char* base = fm_path_get_basename(src);
+        FmPath* parent = fm_path_get_parent(src);
+        /* moved onto itself: nothing changes, but it is what was pasted */
+        gboolean in_place = job->type == FM_FILE_OP_MOVE && parent && fm_path_equal(parent, job->dest);
+        const char* now = after ? g_hash_table_lookup(after, base) : NULL;
+
+        if (!after) /* not listed: the names of the sources are the best guess */
+            g_ptr_array_add(found, fm_path_new_child(job->dest, base));
+        else if (now && !g_hash_table_contains(taken, base)
+                 && (in_place || g_strcmp0(now, g_hash_table_lookup(before, base)) != 0))
+        {
+            g_hash_table_add(taken, (gpointer)base);
+            g_ptr_array_add(found, fm_path_new_child(job->dest, base));
+        }
+        else
+            left = g_list_prepend(left, src);
+    }
+    /* renamed on the way: names that were not there before */
+    unmatched = g_list_length(left);
+    if (after)
+    {
+        g_hash_table_iter_init(&it, after);
+        while (unmatched > 0 && g_hash_table_iter_next(&it, &name, &stamp))
+            if (!g_hash_table_contains(before, name) && !g_hash_table_contains(taken, name))
+            {
+                g_ptr_array_add(found, fm_path_new_child(job->dest, name));
+                unmatched--;
+            }
+        /* a folder merged into one of the same name need not change it */
+        for (l = left; l && unmatched > 0 && !fm_job_is_cancelled(FM_JOB(job)); l = l->next)
+        {
+            const char* base = fm_path_get_basename(l->data);
+            FmPath* child = fm_path_new_child(job->dest, base);
+            GFile* gf = fm_path_to_gfile(child);
+
+            if (!fm_path_equal(child, l->data)
+                && g_file_query_file_type(gf, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL) == G_FILE_TYPE_DIRECTORY)
+            {
+                g_ptr_array_add(found, fm_path_ref(child));
+                unmatched--;
+            }
+            g_object_unref(gf);
+            fm_path_unref(child);
+        }
+        g_hash_table_destroy(after);
+    }
+    g_list_free(left);
+    g_hash_table_destroy(taken);
+    return found;
+}
+
+/* select those of r->files that the view has and scroll to the first of them in
+ * view order; FALSE and nothing done if some are missing, unless @partial */
+static gboolean paste_select(PasteReveal* r, gboolean partial)
+{
+    FmFolderView* fv = r->page->folder_view;
+    GtkTreeModel* model = GTK_TREE_MODEL(fm_folder_view_get_model(fv));
+    GHashTable* wanted = g_hash_table_new((GHashFunc)fm_path_hash, (GEqualFunc)fm_path_equal);
+    GPtrArray* shown = g_ptr_array_new(); /* in view order */
+    GtkTreeIter it;
+    gboolean valid, done;
+    guint i;
+
+    for (i = 0; i < r->files->len; i++)
+        g_hash_table_add(wanted, g_ptr_array_index(r->files, i));
+    for (valid = gtk_tree_model_get_iter_first(model, &it); valid; valid = gtk_tree_model_iter_next(model, &it))
+    {
+        FmFileInfo* fi = NULL;
+
+        gtk_tree_model_get(model, &it, FM_FOLDER_MODEL_COL_INFO, &fi, -1);
+        if (fi && g_hash_table_contains(wanted, fm_file_info_get_path(fi)))
+            g_ptr_array_add(shown, fm_file_info_get_path(fi));
+    }
+    done = partial || shown->len >= g_hash_table_size(wanted);
+    if (done && shown->len > 0)
+    {
+        fm_folder_view_unselect_all(fv);
+        /* first: in the list view moving the cursor drops the rest of the selection */
+        fm_folder_view_scroll_to_path(fv, g_ptr_array_index(shown, 0), TRUE);
+        for (i = 0; i < shown->len; i++)
+            fm_folder_view_select_file_path(fv, g_ptr_array_index(shown, i));
+    }
+    g_ptr_array_free(shown, TRUE);
+    g_hash_table_destroy(wanted);
+    return done;
+}
+
+static gboolean paste_reveal_tick(gpointer data)
+{
+    PasteReveal* r = data;
+    FmPath* cwd = r->page ? fm_tab_page_get_cwd(r->page) : NULL;
+    FmFolder* folder;
+    guint i;
+
+    if (!cwd)
+        return FALSE;
+    if (!r->arrived)
+    {
+        if (!fm_path_equal(cwd, r->dest))
+        {
+            if (!fm_path_equal(cwd, r->from))
+                return FALSE; /* the user went somewhere else meanwhile */
+            fm_tab_page_chdir(r->page, r->dest); /* pasted into another folder */
+            r->arrived = TRUE;
+            return TRUE; /* let the folder start loading */
+        }
+        r->arrived = TRUE; /* already there: go on at once */
+    }
+    if (!fm_path_equal(cwd, r->dest))
+        return FALSE;
+    folder = r->page->folder;
+    /* also wait for update_scroll(), it would move the view back */
+    if (!folder || !fm_folder_is_loaded(folder) || r->page->update_scroll_id
+        || !r->page->folder_view || !fm_folder_view_get_model(r->page->folder_view))
+        return TRUE;
+    r->ticks++;
+    if (paste_select(r, r->ticks >= REVEAL_GIVE_UP_TICK))
+        return FALSE;
+    if (r->ticks == REVEAL_RELOAD_TICK && !r->reloaded)
+        for (i = 0; i < r->files->len; i++)
+            if (!fm_folder_get_file_by_name(folder, fm_path_get_basename(g_ptr_array_index(r->files, i))))
+            {
+                r->reloaded = TRUE; /* a folder without change notices */
+                fm_folder_reload(folder);
+                break;
+            }
+    return TRUE;
+}
+
+static gboolean paste_job_prepared(GSignalInvocationHint* hint, guint n, const GValue* pv, gpointer data)
+{
+    GObject* obj = n > 0 ? g_value_get_object(&pv[0]) : NULL;
+    FmFileOpsJob* job;
+    PasteReveal* r;
+    FmPath* from;
+
+    if (!obj || !FM_IS_FILE_OPS_JOB(obj) || !paste_noted_page)
+        return TRUE;
+    job = FM_FILE_OPS_JOB(obj);
+    if ((job->type != FM_FILE_OP_COPY && job->type != FM_FILE_OP_MOVE) || !job->dest || !job->srcs
+        || fm_undo_is_drop_list(job->srcs)
+        || g_get_monotonic_time() - paste_noted_time > PASTE_NOTE_MAX
+        || !(from = fm_tab_page_get_cwd(paste_noted_page)))
+        return TRUE;
+    r = g_new0(PasteReveal, 1);
+    r->page = paste_noted_page;
+    g_object_add_weak_pointer(G_OBJECT(r->page), (gpointer*)&r->page);
+    r->from = fm_path_ref(from);
+    r->before = paste_list_folder(job->dest);
+    g_object_set_data_full(obj, PASTE_JOB_KEY, r, paste_reveal_free);
+    paste_note(NULL);
+    return TRUE;
+}
+
+static gboolean paste_job_finished(GSignalInvocationHint* hint, guint n, const GValue* pv, gpointer data)
+{
+    GObject* obj = n > 0 ? g_value_get_object(&pv[0]) : NULL;
+    PasteReveal* r = obj ? g_object_steal_data(obj, PASTE_JOB_KEY) : NULL;
+    FmFileOpsJob* job;
+
+    if (!r)
+        return TRUE;
+    job = FM_FILE_OPS_JOB(obj);
+    r->files = paste_find_results(job, r->before);
+    r->dest = fm_path_ref(job->dest);
+    if (r->files->len == 0 || !r->page) /* e.g. cancelled or all skipped */
+        paste_reveal_free(r);
+    else
+        g_timeout_add_full(G_PRIORITY_DEFAULT, REVEAL_TICK_MS, paste_reveal_tick, r, paste_reveal_free);
+    return TRUE;
+}
+
+static void paste_reveal_install(void)
+{
+    guint id;
+
+    g_type_class_ref(fm_file_ops_job_get_type()); /* the signals exist from now on */
+    id = g_signal_lookup("prepared", fm_file_ops_job_get_type());
+    if (id)
+        g_signal_add_emission_hook(id, 0, paste_job_prepared, NULL, NULL);
+    id = g_signal_lookup("finished", FM_TYPE_JOB);
+    if (id)
+        g_signal_add_emission_hook(id, 0, paste_job_finished, NULL, NULL);
+}
+#endif
 
 static void on_folder_finish_loading(FmFolder* folder, FmTabPage* page)
 {

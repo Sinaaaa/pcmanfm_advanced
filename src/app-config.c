@@ -148,6 +148,7 @@ const char* const fm_default_pref_font = "SauceCodePro Nerd Font Bold 8";
 const char* const fm_default_hover_popup_font = "SauceCodePro Nerd Font 8"; /* Regular */
 
 guint fm_cut_label_rgb = 0x000000; /* label color of files that are cut (waiting to be pasted), 0xRRGGBB */
+guint fm_copy_label_rgb = 0x98d8a0; /* the same for copied files, pastel green */
 
 #include <libfm/fm-gtk.h>
 #include <stdio.h>
@@ -716,6 +717,7 @@ static void fm_app_config_init(FmAppConfig *cfg)
     fm_menubar_pad_right = 8;
     fm_mark_strip_width = 132;
     fm_cut_label_rgb = 0x000000;
+    fm_copy_label_rgb = 0x98d8a0;
     cfg->splitter_pos = 123; /* width of the side pane, Preferences > Display */
     cfg->max_tab_chars = 32;
     g_free(cfg->view_font);
@@ -1081,6 +1083,17 @@ void fm_app_config_load_from_key_file(FmAppConfig* cfg, GKeyFile* kf)
 
             if (gdk_rgba_parse(&rgba, sf))
                 fm_cut_label_rgb = (((guint)(rgba.red * 255.0 + 0.5) & 0xff) << 16)
+                                 | (((guint)(rgba.green * 255.0 + 0.5) & 0xff) << 8)
+                                 |  ((guint)(rgba.blue * 255.0 + 0.5) & 0xff);
+            g_free(sf);
+        }
+        sf = g_key_file_get_string(kf, "ui", "copy_label_color", NULL);
+        if (sf)
+        {
+            GdkRGBA rgba;
+
+            if (gdk_rgba_parse(&rgba, sf))
+                fm_copy_label_rgb = (((guint)(rgba.red * 255.0 + 0.5) & 0xff) << 16)
                                  | (((guint)(rgba.green * 255.0 + 0.5) & 0xff) << 8)
                                  |  ((guint)(rgba.blue * 255.0 + 0.5) & 0xff);
             g_free(sf);
@@ -1779,6 +1792,7 @@ void fm_app_config_save_profile(FmAppConfig* cfg, const char* name)
         g_string_append_printf(buf, "location_text_offset=%d\nzoom_text_offset=%d\n",
                                fm_location_text_offset, fm_zoom_text_offset);
         g_string_append_printf(buf, "cut_label_color=#%06X\n", fm_cut_label_rgb & 0xffffff);
+        g_string_append_printf(buf, "copy_label_color=#%06X\n", fm_copy_label_rgb & 0xffffff);
         g_string_append_printf(buf, "menubar_pad_top=%d\nmenubar_pad_bottom=%d\n"
                                "menubar_pad_left=%d\nmenubar_pad_right=%d\n",
                                fm_menubar_pad_top, fm_menubar_pad_bottom,
